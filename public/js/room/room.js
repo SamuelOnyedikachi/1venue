@@ -345,7 +345,6 @@ class Room {
     paint();
     paintJoin();
     runProbe();
-    setTimeout(() => name.focus(), 60);
   }
   /* ------------------------------------------------------------------ join */
   async join({ name, spk = true, creating }) {
