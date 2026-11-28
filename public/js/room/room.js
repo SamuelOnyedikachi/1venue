@@ -330,17 +330,12 @@ class Room {
       joinB,
       h('div', { class: 'row gap-s tiny muted center' }, h('span', { html: icon('lock', { size: 12 }) }), 'Recordings stay on your device. Captions are processed privately.'));
     this.view.replaceChildren(h('div', { class: 'prejoin' }, h('div', { class: 'pj-art', 'aria-hidden': 'true' }), pv, form));
-    this.cleanupPrejoin = ({ keepInputs = false, keepAudioEnabled = false } = {}) => {
+    this.cleanupPrejoin = ({ keepInputs = false } = {}) => {
       this.cleanupPrejoin = null;
       setupClosed = true;
       this.prejoinInputs = keepInputs ? [setupTrack('audio'), setupTrack('video')].filter(Boolean) : [];
       for (const track of setupTracks.values()) {
-        if (this.prejoinInputs.includes(track)) {
-          // Keep an approved, active mic capture alive across direct room entry.
-          // iOS may suspend it if disabled between staging and its first publish.
-          if (!keepAudioEnabled || track.kind !== 'audio') track.enabled = false;
-        }
-        else track.stop();
+        if (!this.prejoinInputs.includes(track)) track.stop();
       }
       setupTracks.clear();
       devPicker.destroy();
@@ -401,7 +396,7 @@ class Room {
     this.enter(r);
   }
   waitingScreen(r) {
-    this.cleanupPrejoin?.({ keepInputs: true, keepAudioEnabled: true });
+    this.cleanupPrejoin?.({ keepInputs: true });
     this.view.replaceChildren(h('div', { class: 'waiting' }, h('div', { class: 'wait-orb', html: LOGO(64) }), h('h2', null, r.venue ? `You’re at ${r.venue.name}` : 'Waiting for the host to let you in'), h('p', { class: 'muted' }, r.venue ? `The host will let you in to ${r.name || 'the meeting'} shortly - this venue always uses a waiting room.` : r.paidEntry?.enabled ? (r.paidEntry.model === 'usage' ? 'The host must accept you. You will be billed per minute from your credits once you are in.' : `The host must accept you. ${r.paidEntry.paid ? 'Your entry is paid; rejoining this meeting will not charge you again.' : `${r.paidEntry.entryCredits} credits will be charged when the host accepts you.`}`) : `${r.name || fmtCode(this.code)} · we’ll bring you in automatically.`),
       h('div', { class: 'dots-loader' }, h('i'), h('i'), h('i')), h('button', { class: 'btn ghost', onclick: () => { this.destroy(); navigate('/'); } }, 'Cancel')));
     this.waitingMode = true;
@@ -489,7 +484,7 @@ Object.assign(Room.prototype, {
   enter(r) {
     if (!this.alive) return;
     this.creditControl?.unsubscribe();
-    this.cleanupPrejoin?.({ keepInputs: true, keepAudioEnabled: true });
+    this.cleanupPrejoin?.({ keepInputs: true });
     this.inRoom = true;
     this.eventId = r.eventId || this.eventId || (this.event && this.event.id) || null;
     this.settings = { ...(this.settings || {}), certs: r.certs || (this.settings && this.settings.certs) || {} };
@@ -520,8 +515,8 @@ Object.assign(Room.prototype, {
         this.stageR.paintAll(); refreshBar(); this.paintHead();
       },
     });
-    // Preserve only the staged audio capture; video remains off until enabled in-room.
-    this.media.prepareInputs(this.prejoinInputs || [], { keepAudioEnabled: true });
+    // Keep staging captures in their current state. They stay local until the user turns them on.
+    this.media.prepareInputs(this.prejoinInputs || [], { preserveEnabled: true });
     this.prejoinInputs = null;
     this.captioner = new Captioner(this);
     // Voice typing in the / bar: muted -> local-only capture (never published); mic open -> clone of the
