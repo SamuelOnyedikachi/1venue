@@ -326,6 +326,9 @@ body[data-page="home"] .main {
 }
 
 @media (max-width: 560px) {
+  body[data-page="home"] .hero-join-first {
+    padding-bottom: calc(var(--nav-h, 64px) + 50px + var(--safe-b, 0px));
+  }
   .hero-join-first .hero-layout { grid-template-columns: minmax(0, 1fr); }
   .hero-join-first .hero-preview { display: none; }
   .hero-join-first h1 { font-size: 30px; }
@@ -338,7 +341,7 @@ body[data-page="home"] .main {
     direction: ltr;
     width: 100%;
     height: clamp(120px, 48vw, 220px);
-    margin: 1.25rem auto 0;
+    margin: 1.75rem auto 0;
     overflow: hidden;
     scroll-behavior: auto;
   }
