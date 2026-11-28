@@ -80,6 +80,11 @@ test('all routed pages fit across responsive breakpoints at default and largest 
         await page.evaluate((value) => document.documentElement.style.setProperty('--font-scale', String(value)), scale);
         for (const width of widths) {
           await page.setViewport({ width, height: 900, deviceScaleFactor: 1 });
+          // The contact details drawer on a message thread slides in from the right.
+          // Measure its fields after the entrance animation, not mid-transition.
+          if (route === '/messages/1' && width <= 820) {
+            await new Promise((resolve) => setTimeout(resolve, 240));
+          }
           const m = await page.evaluate(() => {
             const clippedFields = [...document.querySelectorAll('input, textarea, select')].filter((el) => {
               const rect = el.getBoundingClientRect();

@@ -115,6 +115,16 @@
 
 /* Theme row: icon + title + hint on one line, the Light/Dark/Auto switch on its own line (mobile). */
 @media (max-width: 640px) {
+  .settings-view .set-row .row {
+    width: 100%;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+  .settings-view .set-row .row > .input {
+    flex: 1 1 7rem;
+    width: auto;
+    min-width: 0;
+  }
   .settings-view .set-row {
     flex-wrap: wrap;
   }

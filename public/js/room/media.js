@@ -114,9 +114,9 @@ export class Media {
     this.sharing = lp.isScreenShareEnabled;
     this.onLocal && this.onLocal({ mic: this.mic, cam: this.cam, sharing: this.sharing });
   }
-  prepareInputs(tracks) {
+  prepareInputs(tracks, { keepAudioEnabled = false } = {}) {
     for (const track of tracks) {
-      track.enabled = false;
+      if (!keepAudioEnabled || track.kind !== 'audio') track.enabled = false;
       this.preparedInputs.set(track.kind, track);
     }
   }

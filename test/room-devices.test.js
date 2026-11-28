@@ -174,6 +174,58 @@ it('keeps setup devices off until the user enables them and reuses them across L
   assert.ok(retained.every((input) => input.readyState === 'ended'));
 });
 
+it('preserves an approved staged microphone through entry without changing camera startup', async (t) => {
+  const roomSource = read('public/js/room/room.js');
+  assert.equal((roomSource.match(/cleanupPrejoin\?\.\(\{ keepInputs: true, keepAudioEnabled: true \}\)/g) || []).length, 2);
+  assert.match(roomSource, /prepareInputs\(this\.prejoinInputs \|\| \[\], \{ keepAudioEnabled: true \}\)/);
+  const { Media } = await import(pathToFileURL(path.join(root, 'public/js/room/media.js')));
+  const makeTrack = (kind) => Object.assign(new EventTarget(), {
+    kind, readyState: 'live', enabled: true, muted: false,
+    clone() { return makeTrack(kind); },
+    stop() { this.readyState = 'ended'; },
+  });
+  const mic = makeTrack('audio');
+  const camera = makeTrack('video');
+  const mutedSetupMic = makeTrack('audio');
+  mutedSetupMic.enabled = false;
+  let captureRequests = 0;
+  t.mock.getter(globalThis, 'navigator', () => ({ mediaDevices: {
+    async getUserMedia() { captureRequests++; throw new Error('Unexpected second capture request'); },
+  } }));
+
+  const publications = new Map();
+  const participant = {
+    identity: 'host',
+    get isMicrophoneEnabled() { return !!publications.get('microphone') && !publications.get('microphone').isMuted; },
+    get isCameraEnabled() { return !!publications.get('camera') && !publications.get('camera').isMuted; },
+    getTrackPublication: (source) => publications.get(source),
+    async publishTrack(input, { source }) {
+      const publication = {
+        track: { isUserProvided: true, mediaStreamTrack: input }, isMuted: false,
+        async mute() { this.isMuted = true; input.enabled = false; },
+        async unmute() { this.isMuted = false; input.enabled = true; },
+      };
+      publications.set(source, publication);
+      return publication;
+    },
+  };
+  const media = new Media();
+  media.LK = { Track: { Source: { Microphone: 'microphone', Camera: 'camera' } } };
+  media.room = { localParticipant: participant };
+  media.prepareInputs([mic, camera], { keepAudioEnabled: true });
+  const mutedMedia = new Media();
+  mutedMedia.prepareInputs([mutedSetupMic], { keepAudioEnabled: true });
+
+  assert.deepEqual([mic.enabled, camera.enabled, media.mic, media.cam], [true, false, false, false]);
+  assert.equal(mutedSetupMic.enabled, false, 'a mic disabled in staging stays off during room entry');
+  assert.equal(await media.setMic(true), true);
+  assert.equal(mic.readyState, 'live');
+  assert.equal(captureRequests, 0);
+  assert.equal(await media.setCam(true), true);
+  assert.equal(camera.readyState, 'live');
+  assert.equal(captureRequests, 0);
+});
+
 it('recovers a stalled setup camera on the first tap without reopening the microphone', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { Media } = await import(pathToFileURL(path.join(root, 'public/js/room/media.js')));

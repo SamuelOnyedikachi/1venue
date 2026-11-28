@@ -29,23 +29,26 @@ test('out17 create layout, gift currency, and versions', () => {
   const css = read('public/css/src/20-pages/create.css');
   assert.match(css, /grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\) minmax\(260px, 360px\)/);
   assert.match(css, /@media \(max-width: 1100px\)/);
-  assert.match(css, /@media \(max-width: 720px\)/);
+  assert.match(css, /@media \(max-width: 860px\)/);
 
   const ev = read('public/js/pages/event.js');
-  assert.match(ev, /currencyParts/);
-  assert.match(ev, /gift-cur-prefix/);
-  assert.match(ev, /gift-cur-suffix/);
-  assert.match(ev, /majorToBaseMinor/);
+  assert.match(ev, /openGiftSheet/);
+  assert.match(ev, /onclick: \(\) => openGiftSheet/);
   assert.doesNotMatch(ev, /real money/);
   assert.doesNotMatch(ev, /not wallet credits/);
   assert.doesNotMatch(ev, /processing fee is added at checkout/);
+  const gift = read('public/js/gift.js');
+  assert.match(gift, /currencyParts/);
+  assert.match(gift, /gift-cur-prefix/);
+  assert.match(gift, /gift-cur-suffix/);
+  assert.match(gift, /majorToBaseMinor/);
   const money = read('public/js/money.js');
   assert.match(money, /export function currencyParts/);
   assert.match(money, /export function majorToBaseMinor/);
 
-  assert.match(read('public/sw.js'), /VERSION = 'v97-2026-11-26'/);
-  assert.match(read('public/index.html'), /app\.css\?v=83/);
-  assert.match(read('public/index.html'), /app\.js\?v=83/);
+  assert.match(read('public/sw.js'), /VERSION = 'v98-2026-11-28'/);
+  assert.match(read('public/index.html'), /app\.css\?v=84/);
+  assert.match(read('public/index.html'), /app\.js\?v=84/);
   assert.match(read('src/config.js'), /NOTIFY_RETURN_AFTER_DAYS/);
 });
 

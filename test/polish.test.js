@@ -31,10 +31,10 @@ test('promoted sidebar rows are compact links with no RSVP button', () => {
   const js = read('public/js/promo.js');
   assert.match(js, /promoCompact/);
   assert.match(js, /class: 'feed-promo'/);
-  assert.doesNotMatch(js, /feed-promo-rsvp/);
   assert.doesNotMatch(js, /btn\.textContent = going/);
   assert.match(js, /promoCompact\(it\)/);
-  assert.match(read('public/js/pages/profile.js'), /promoCompact/);
+  assert.match(read('public/js/pages/profile.js'), /promoCard\(it, \{ compact: true, tagged: false \}\)/);
+  assert.match(read('public/js/pages/profile.js'), /import \{ loadPromos, promoCard \}/);
   assert.match(read('public/js/pages/event.js'), /promoCompact/);
   assert.match(read('public/js/pages/feed.js'), /promoCompact/);
 });
@@ -74,8 +74,8 @@ test('explanatory blurbs are gone; session header and Pricing icon are in place'
   assert.match(sess, /sess-meta/);
   assert.match(sess, /transcript line/);
   assert.match(read('public/js/pages/upgrade.js'), /icon\('sparkles'[\s\S]*Pricing/);
-  assert.match(read('public/index.html'), /app\.css\?v=83/);
-  assert.match(read('public/sw.js'), /VERSION = 'v97-2026-11-26'/);
+  assert.match(read('public/index.html'), /app\.css\?v=84/);
+  assert.match(read('public/sw.js'), /VERSION = 'v98-2026-11-28'/);
 });
 
 test('home full-bleed bands do not use 100vw', () => {

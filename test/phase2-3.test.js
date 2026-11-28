@@ -223,7 +223,7 @@ test('exports: host gets CSV and XLSX attendance; others are refused', { skip, t
 });
 
 test('tickets: free tier cap, paid checkout with 5% fee ledger, ticket gate, refund and payout', { skip, timeout: 90000 }, async () => {
-  const ev = await newEvent(alice);
+  const ev = await newEvent(alice, { startsAt: new Date(Date.now() - 1000).toISOString() });
   const t = await put(alice, `/api/events/${ev.id}/tickets/tiers`, { tiers: [{ name: 'Free', priceKobo: 0, quantity: 1 }, { name: 'VIP', priceKobo: 10000, quantity: 5 }] });
   assert.equal(t.status, 200, JSON.stringify(t.body));
   const [free, vip] = t.body.tiers;

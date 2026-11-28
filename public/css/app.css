@@ -5668,6 +5668,7 @@ body[data-page="attendance"] .main {
 }
 .verify-banner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.6rem;
   margin: 0.6rem auto 0;
@@ -5677,6 +5678,10 @@ body[data-page="attendance"] .main {
   background: color-mix(in srgb, #d97706 10%, var(--s1));
   border: 1px solid color-mix(in srgb, #d97706 30%, transparent);
   font-size: 0.9rem;
+}
+.verify-banner .grow {
+  min-width: min(100%, 12rem);
+  overflow-wrap: anywhere;
 }
 .verify-banner > span:first-child {
   color: #d97706;
@@ -6832,7 +6837,7 @@ body[data-page="books"] .main {
   }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 860px) {
   .create-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -11132,7 +11137,7 @@ body[data-page="messages"] .main { display: flex; flex-direction: column; min-he
 .page-messages .msg-stat { display: flex; flex-direction: column; gap: .1rem; padding: .6rem .7rem; border-radius: var(--r-md); background: var(--s2); }
 .page-messages .msg-stat b { font-size: 1.1rem; letter-spacing: -.01em; }
 .page-messages .msg-stat span { font-size: .72rem; color: var(--muted); }
-.page-messages .msg-note { min-height: 92px; resize: vertical; font-size: .86rem; background: color-mix(in srgb, #f5b301 8%, var(--s1)); }
+.page-messages .msg-note { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; min-height: 92px; resize: vertical; font-size: .86rem; background: color-mix(in srgb, #f5b301 8%, var(--s1)); }
 .page-messages .msg-side-list { display: flex; flex-direction: column; gap: .1rem; }
 .page-messages .msg-side-item { display: flex; align-items: center; gap: .55rem; padding: .4rem .35rem; border-radius: var(--r-sm); color: var(--text); text-align: left; font-size: .86rem; min-width: 0; }
 .page-messages .msg-side-item:hover { background: var(--s2); }
@@ -12405,6 +12410,16 @@ body[data-page="session"] .main {
 
 /* Theme row: icon + title + hint on one line, the Light/Dark/Auto switch on its own line (mobile). */
 @media (max-width: 640px) {
+  .settings-view .set-row .row {
+    width: 100%;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+  .settings-view .set-row .row > .input {
+    flex: 1 1 7rem;
+    width: auto;
+    min-width: 0;
+  }
   .settings-view .set-row {
     flex-wrap: wrap;
   }

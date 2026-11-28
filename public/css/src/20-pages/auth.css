@@ -92,6 +92,7 @@
 }
 .verify-banner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.6rem;
   margin: 0.6rem auto 0;
@@ -101,6 +102,10 @@
   background: color-mix(in srgb, #d97706 10%, var(--s1));
   border: 1px solid color-mix(in srgb, #d97706 30%, transparent);
   font-size: 0.9rem;
+}
+.verify-banner .grow {
+  min-width: min(100%, 12rem);
+  overflow-wrap: anywhere;
 }
 .verify-banner > span:first-child {
   color: #d97706;

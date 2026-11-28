@@ -36,9 +36,13 @@ async function boot(env = {}) {
   await serializePoolForPglite();
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
+  const childEnv = { ...process.env, PORT: String(port), JWT_SECRET: 'test-secret', PUBLIC_URL: base, AI_MOCK: 'true', METRICS_LOG: 'false', NODE_ENV: 'test', BCRYPT_COST: '4', AUTH_RATE_PER_MIN: '1000', ...env };
+  // A developer's .env may set PAYSTACK_BASE_URL. When a test supplies the
+  // legacy API_URL fixture, keep the local mock gateway ahead of that setting.
+  if (env.PAYSTACK_API_URL && env.PAYSTACK_BASE_URL === undefined) childEnv.PAYSTACK_BASE_URL = '';
   const child = spawn(process.execPath, ['server.js'], {
     cwd: path.join(__dirname, '..', '..'),
-    env: { ...process.env, PORT: String(port), JWT_SECRET: 'test-secret', PUBLIC_URL: base, AI_MOCK: 'true', METRICS_LOG: 'false', NODE_ENV: 'test', BCRYPT_COST: '4', AUTH_RATE_PER_MIN: '1000', ...env },
+    env: childEnv,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let out = '';

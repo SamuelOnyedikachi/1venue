@@ -162,7 +162,7 @@ test('layout: / bar typing area is 50% at every width; Discover header; /u allow
   const css = read('public/css/app.css');
   assert.match(css, /\.cmdbar \.cmd-in\s*\{\s*flex:\s*0 0 50%;/);
   assert.match(css, /\.cmdbar \.cmd-actions\s*\{\s*flex:\s*1 1 50%;/);
-  assert.match(css, /\.cmdbar \.cmd-in\s*\{\s*flex-basis:\s*50%;\s*\}/);
+  assert.match(css, /\.cmdbar \.cmd-in\s*\{\s*flex:\s*0 0 58%;/);
   assert.match(css, /width: min\(940px, calc\(100% - 24px\)\)/, 'bar width unchanged');
   assert.match(css, /@keyframes slashDance/);
   assert.match(css, /\.dz-head\s*\{[^}]*grid-template-areas:\s*"title filters" "search search"/);

@@ -288,9 +288,11 @@ test('rejoin / join of an existing code does not create a new meeting', { skip }
     assert.equal(detail.body.isHost, true);
     assert.equal(String(detail.body.code).toLowerCase().replace(/[^a-z0-9]/g, ''), String(code).toLowerCase().replace(/[^a-z0-9]/g, ''));
 
+    // The host is already connected as this account. A second participant session for
+    // the same account is intentionally rejected by the one-account-per-room guard.
     const joined = await host.post('/api/join', { code, participantName: 'Host Person' });
-    assert.equal(joined.status, 200, JSON.stringify(joined.body));
-    assert.equal(String(joined.body.code).toLowerCase().replace(/[^a-z0-9]/g, ''), String(code).toLowerCase().replace(/[^a-z0-9]/g, ''));
+    assert.equal(joined.status, 409, JSON.stringify(joined.body));
+    assert.match(joined.body.error, /already in this meeting or venue on another device/i);
 
     const createAgain = await host.post('/api/create', { name: 'Should not replace', participantName: 'Host Person' });
     assert.equal(createAgain.status, 409, JSON.stringify(createAgain.body));

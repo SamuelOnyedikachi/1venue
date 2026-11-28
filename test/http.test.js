@@ -19,7 +19,7 @@ test.before(async () => {
   if (process.env.DB_DRIVER === 'sqlite') sqliteDir = fs.mkdtempSync(path.join(os.tmpdir(), 'venue-http-'));
   const port = 3990 + Math.floor(Math.random() * 9);
   base = `http://127.0.0.1:${port}`;
-  child = spawn(process.execPath, ['server.js'], { cwd: path.join(__dirname, '..'), env: { ...process.env, ...(sqliteDir ? { SQLITE_PATH: path.join(sqliteDir, 'test.sqlite'), DATA_DIR: sqliteDir, STORAGE_DIR: path.join(sqliteDir, 'uploads'), ACCOUNTS_URL: '', ACCOUNTS_LOGIN_URL: '' } : {}), PORT: String(port), AI_MOCK: 'true', JWT_SECRET: process.env.JWT_SECRET || 'test-secret', PUBLIC_URL: base }, stdio: 'ignore' });
+  child = spawn(process.execPath, ['server.js'], { cwd: path.join(__dirname, '..'), env: { ...process.env, ...(sqliteDir ? { SQLITE_PATH: path.join(sqliteDir, 'test.sqlite'), DATA_DIR: sqliteDir, STORAGE_DIR: path.join(sqliteDir, 'uploads'), ACCOUNTS_URL: '', ACCOUNTS_LOGIN_URL: '' } : {}), PORT: String(port), AI_MOCK: 'true', NODE_ENV: 'test', JWT_SECRET: 'test-secret', PUBLIC_URL: base }, stdio: 'ignore' });
   for (let i = 0; i < 60; i++) { try { if ((await fetch(base + '/health')).ok) return; } catch {} await new Promise((r) => setTimeout(r, 250)); }
   throw new Error('server did not start');
 });
