@@ -99,7 +99,7 @@ test('POST /api/tts: auth, language gating, caching, limits, polling (mock Repli
     assert.match(j1.url, /^\/files\/[\w-]+\/tts-[0-9a-f]{16}\.mp3$/);
     const create = mock.calls.find((c) => c.method === 'POST');
     assert.equal(create.headers.authorization, 'Bearer r8_test_token');
-    assert.equal(create.headers.prefer, 'wait=60');
+    assert.equal(create.headers.prefer, 'wait=10');
     assert.deepEqual(create.body, { input: { text: 'Na mmalite, Chineke kere eluigwe na ụwa.' + n, voice: 'Kore', output_format: 'mp3' } });
     const audio = await fetch(base + j1.url);
     assert.equal(audio.status, 200);

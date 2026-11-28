@@ -60,7 +60,8 @@ describe('out25 PiP search/composer/media, scripture search, captions, auto-reco
   it('renders PiP images, files and voice notes with absolute URLs and scrolls to the last message', () => {
     const pip = read('public/js/app-pip.js');
     assert.match(pip, /function scrollEnd/);
-    assert.match(pip, /app-pip-voice-wrap/);
+    assert.match(pip, /if \(voice\) return voiceSlot\(voice,/);
+    assert.match(pip, /hydrateVoicePlayers\(root, win\.document\)/);
     assert.match(pip, /app-pip-file/);
     assert.match(pip, /target: '_blank'/);
     assert.match(pip, /absUrl\(a\.url\)/);
@@ -83,7 +84,7 @@ describe('out25 PiP search/composer/media, scripture search, captions, auto-reco
 
   it('keeps meeting STT auto-running, hides the overlay by default, and adds settings plus an in-meeting CC toggle', () => {
     const cap = read('public/js/room/captions.js');
-    assert.match(cap, /const want = !this\.optOut && supported && R\.isSpeaker\(R\.me\.id\) && !!R\.media/);
+    assert.match(cap, /const want = !this\.optOut && this\.usesServer && R\.isSpeaker\(R\.me\.id\) && !!R\.media/);
     const room = read('public/js/room/room.js');
     assert.match(room, /extraPref\('showMeetingCaptions'/);
     assert.match(room, /setShowCaptions/);
@@ -121,8 +122,8 @@ describe('out25 PiP search/composer/media, scripture search, captions, auto-reco
   });
 
   it('bumps the cache versions', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v97-2026-11-26'/);
-    assert.match(read('public/index.html'), /app\.css\?v=83/);
-    assert.match(read('public/index.html'), /app\.js\?v=83/);
+    assert.match(read('public/sw.js'), /VERSION = 'v98-2026-11-28'/);
+    assert.match(read('public/index.html'), /app\.css\?v=84/);
+    assert.match(read('public/index.html'), /app\.js\?v=84/);
   });
 });

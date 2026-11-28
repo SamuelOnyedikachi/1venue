@@ -12,9 +12,11 @@ describe('out10 prejoin and messages contrast', () => {
     assert.match(room, /class: 'au-pill pj-field'/);
     assert.match(room, /pj-icons' \}, micB, camB, outB, tryB/);
     assert.match(room, /Checking devices/);
-    assert.match(room, /No working microphone found/);
+    assert.match(room, /Couldn’t open your microphone/);
     assert.match(room, /Continue without mic/);
     assert.match(room, /skipMissing/);
+    assert.doesNotMatch(room, /setTimeout\(\(\) => name\.focus\(\)/);
+    assert.match(read('public/css/src/30-responsive.css'), /font-size: max\(16px, 1em\)/);
     const css = read('public/css/room.css');
     assert.match(css, /\.pj-form \.pj-field \{/);
     assert.match(css, /prefers-reduced-motion: no-preference/);

@@ -17,7 +17,7 @@ describe('out37 seed reload, promotions types, marketplace card and cart', () =>
     assert.match(seed, /DELETE FROM material_purchases/);
     assert.match(seed, /DELETE FROM credit_wallets/);
     assert.doesNotMatch(seed, /require\('\.\.\/wallet\/data'\)\.assertCanDelete/);
-    assert.match(read('src/features/wallet/data.js'), /Resolve your credit balance and unfinished purchases/);
+    assert.match(read('src/features/wallet/data.js'), /Resolve purchased credits and unfinished payments or meetings/);
     assert.match(read('src/features/auth/deletion.js'), /assertCanDelete/);
   });
 
@@ -32,16 +32,16 @@ describe('out37 seed reload, promotions types, marketplace card and cart', () =>
 
   it('exports materialCard and uses a cart icon for Marketplace', () => {
     assert.match(read('public/js/material-sale.js'), /export function materialCard/);
-    assert.match(read('public/js/pages/market.js'), /import \{ materialCard \}/);
+    assert.match(read('public/js/pages/market.js'), /import \{ materialCard, takeMaterialReturnScroll \}/);
     assert.match(read('public/js/icons.js'), /\bcart:/);
     const app = read('public/js/app.js');
     assert.match(app, /id: 'market'[\s\S]*icon: 'cart'/);
     assert.doesNotMatch(app, /id: 'market'[\s\S]*icon: 'grid'/);
     assert.match(read('public/js/pages/market.js'), /icon\('cart'\)/);
     assert.doesNotMatch(read('public/js/pages/market.js'), /icon\('grid'\)/);
-    assert.match(read('public/sw.js'), /VERSION = 'v97-2026-11-26'/);
-    assert.match(read('public/index.html'), /app\.css\?v=83/);
-    assert.match(read('public/index.html'), /app\.js\?v=83/);
+    assert.match(read('public/sw.js'), /VERSION = 'v98-2026-11-28'/);
+    assert.match(read('public/index.html'), /app\.css\?v=84/);
+    assert.match(read('public/index.html'), /app\.js\?v=84/);
   });
 
   it('named ESM imports in public/js all resolve to an export', () => {
@@ -80,10 +80,12 @@ test('reloading demo data works after seed users have credits; the delete guard 
     assert.equal(reloaded.body.users, 10);
 
     const me = (await c.get('/api/session')).body.user;
+    await db.q(`INSERT INTO credit_payments (reference, user_id, payer_email, credit_units, price_kobo, provider_mode, status)
+      VALUES ($1, $2, $3, 60000, 10000, 'test', 'paid')`, ['test-paid-' + Date.now(), me.id, me.email]);
     await db.tx(async (txc) => {
       await assert.rejects(
         () => require('../src/features/wallet/data').assertCanDelete(txc, me.id),
-        (e) => e && e.status === 409 && /Resolve your credit balance/.test(e.message),
+        (e) => e && e.status === 409 && /Resolve purchased credits/.test(e.message),
       );
     });
 

@@ -226,7 +226,7 @@ body[data-page="messages"] .main { display: flex; flex-direction: column; min-he
 .page-messages .msg-stat { display: flex; flex-direction: column; gap: .1rem; padding: .6rem .7rem; border-radius: var(--r-md); background: var(--s2); }
 .page-messages .msg-stat b { font-size: 1.1rem; letter-spacing: -.01em; }
 .page-messages .msg-stat span { font-size: .72rem; color: var(--muted); }
-.page-messages .msg-note { min-height: 92px; resize: vertical; font-size: .86rem; background: color-mix(in srgb, #f5b301 8%, var(--s1)); }
+.page-messages .msg-note { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; min-height: 92px; resize: vertical; font-size: .86rem; background: color-mix(in srgb, #f5b301 8%, var(--s1)); }
 .page-messages .msg-side-list { display: flex; flex-direction: column; gap: .1rem; }
 .page-messages .msg-side-item { display: flex; align-items: center; gap: .55rem; padding: .4rem .35rem; border-radius: var(--r-sm); color: var(--text); text-align: left; font-size: .86rem; min-width: 0; }
 .page-messages .msg-side-item:hover { background: var(--s2); }

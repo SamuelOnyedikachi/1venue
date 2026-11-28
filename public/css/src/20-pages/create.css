@@ -306,7 +306,7 @@
   }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 860px) {
   .create-grid {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -8,10 +8,39 @@ let shell = { setRoomMode() {} };
 let pendingWin = null;
 let noGesture = false;
 let guardsOn = false;
+let clearToastAnchor = () => {};
+
+function anchorMeetingToasts(header) {
+  clearToastAnchor();
+  if (!header) return;
+  const body = header.ownerDocument.body;
+  const win = header.ownerDocument.defaultView;
+  const update = () => body.style.setProperty('--meeting-header-bottom', `${Math.ceil(header.getBoundingClientRect().bottom)}px`);
+  const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : null;
+  update();
+  body.classList.add('meeting-toasts');
+  observer?.observe(header);
+  win.addEventListener('resize', update);
+  clearToastAnchor = () => {
+    observer?.disconnect();
+    win.removeEventListener('resize', update);
+    body.style.removeProperty('--meeting-header-bottom');
+    body.classList.remove('meeting-toasts');
+    clearToastAnchor = () => {};
+  };
+}
 
 export function bindShell(s) { if (s) shell = { ...shell, ...s }; }
 export function getLive() { return live; }
 export function liveUrl(room) { return '/' + fmtCode((room && room.code) || (live && live.code) || ''); }
+export function trackLiveMeeting(room) {
+  if (live?.room === room) return;
+  if (live?.room) {
+    try { live.room.destroy(); } catch { /* A stale room must not block the new one. */ }
+  }
+  live = { room, code: room.code, url: liveUrl(room), autoPip: null };
+  anchorMeetingToasts(room.headEl);
+}
 export function isLiveMeeting(room) {
   const r = room || (live && live.room);
   return !!(r && r.alive && r.inRoom && r.root && !r._leaving);
@@ -69,19 +98,18 @@ export function primeAutoPip(reason, dest) {
     dbg('no-gesture', reason);
     return null;
   }
+  if (hasVideoPip() || live?.videoPipRequest) return null;
   if (pendingWin) { dbg('already-pending'); return pendingWin; }
   if (hasPip()) { dbg('already-open'); return Promise.resolve(currentPip()); }
   const api = typeof documentPictureInPicture !== 'undefined' ? documentPictureInPicture : null;
   if (!api || typeof api.requestWindow !== 'function') { dbg('unsupported'); return null; }
   try {
     dbg('requestWindow', reason);
+    const otherPopOut = api.window;
+    if (otherPopOut && !otherPopOut.closed) otherPopOut.close();
     const p = api.requestWindow({ width: 420, height: 300 });
-    pendingWin = Promise.resolve(p).then((w) => {
-      if (live) live.autoPip = w;
-      return w;
-    }).catch((err) => {
+    pendingWin = Promise.resolve(p).catch((err) => {
       dbg('request-rejected', err && (err.message || err));
-      pendingWin = null;
       return null;
     });
     return pendingWin;
@@ -120,15 +148,17 @@ export function park(room) {
     dbg('park-skipped', 'not-live');
     return false;
   }
-  if (live && live.room && live.room !== room) {
-    try { live.room.destroy(); } catch { /* ignore */ }
-  }
+  trackLiveMeeting(room);
   if (room.root && room.root.parentNode !== holder()) holder().append(room.root);
+  anchorMeetingToasts();
   try { shell.setRoomMode && shell.setRoomMode(false); } catch { /* ignore */ }
-  live = live && live.room === room ? live : { room, code: room.code, url: liveUrl(room), autoPip: live && live.autoPip };
-  live.room = room;
   live.code = room.code;
   live.url = liveUrl(room);
+  if (hasVideoPip() || live.videoPipRequest) {
+    closeMini();
+    noGesture = false;
+    return true;
+  }
   const skipWin = noGesture;
   noGesture = false;
   if (skipWin) {
@@ -152,12 +182,14 @@ export async function resume(view, params) {
   closeAutoPip();
   try { shell.setRoomMode && shell.setRoomMode(true); } catch { /* ignore */ }
   try { room.renderStage(true); room.paintHead(true); } catch { /* ignore */ }
+  anchorMeetingToasts(room.headEl);
   try { document.title = (room.code ? fmtCode(room.code) : 'New room') + ' · 1venue'; } catch { /* ignore */ }
   return pageApi(room);
 }
 
 export function release(room) {
   if (!live || (room && live.room !== room)) return;
+  anchorMeetingToasts();
   restoreStage(live.room);
   closeMini();
   closeAutoPip();
@@ -200,7 +232,7 @@ export function bindMediaSession(room) {
     if (!room.alive || !room.inRoom || room._leaving) return;
     setTimeout(() => {
       if (document.visibilityState !== 'hidden' || !room.alive || room._leaving) return;
-      if (hasPip()) return;
+      if (hasPip() || hasVideoPip() || live?.videoPipRequest) return;
       dbg('visibility-fallback-notify');
       notifyReturn(room);
     }, 500);
@@ -222,41 +254,163 @@ function hasPip() {
 function currentPip() {
   try {
     if (live && live.autoPip && !live.autoPip.closed) return live.autoPip;
-    const w = typeof documentPictureInPicture !== 'undefined' && documentPictureInPicture.window;
-    return (w && !w.closed) ? w : null;
+    return null;
   } catch { return null; }
 }
 
 export function startAutoPip(room, reason = 'start') {
   if (!room || !room.alive) return Promise.resolve('none');
   if (hasPip()) { dbg('already-open', reason); return Promise.resolve('auto'); }
+  if (hasVideoPip()) return Promise.resolve('video');
+  const explicit = reason === 'command' || reason === 'shortcut';
+  if (explicit) noGesture = false;
   if (reason === 'popstate' || noGesture) {
     noGesture = false;
-    showMini(room);
-    return Promise.resolve('mini');
+    return Promise.resolve(showMini(room) ? 'mini' : 'none');
+  }
+  const videoFallback = explicit || reason === 'mediasession';
+  if (videoFallback && (room.isMobile || window.matchMedia?.('(pointer: coarse)').matches)) {
+    // Ask for the phone's native video window before anything can consume the tap.
+    return attachAutoPip(room, null, { videoFallback: true, preferWebKit: true });
   }
   const p = pendingWin || primeAutoPip(reason);
-  return attachAutoPip(room, p);
+  return attachAutoPip(room, p, { videoFallback });
 }
 
-function attachAutoPip(room, winP) {
-  if (!winP) { showMini(room); return Promise.resolve('mini'); }
+function attachAutoPip(room, winP, { videoFallback = false, preferWebKit = false } = {}) {
+  const session = live;
+  const fallback = async () => {
+    if (!isLiveMeeting(room) || live !== session) return 'none';
+    if (videoFallback && await openVideoPip(room, preferWebKit)) {
+      closeMini();
+      return 'video';
+    }
+    return live === session && showMini(room) ? 'mini' : 'none';
+  };
+  if (!winP) return fallback();
   return Promise.resolve(winP).then((w) => {
+    if (w && currentPip() === w && live === session) return 'auto';
+    if (pendingWin !== winP || live !== session || !isLiveMeeting(room)) {
+      if (w && !w.closed && currentPip() !== w) w.close();
+      return 'none';
+    }
     pendingWin = null;
-    if (!w || w.closed) { dbg('window-missing'); showMini(room); return 'mini'; }
-    if (live) live.autoPip = w;
-    fillAutoPip(w, room);
-    moveStage(w, room);
+    if (!w || w.closed) return fallback();
+    try {
+      fillAutoPip(w, room);
+      moveStage(w, room);
+    } catch (err) {
+      dbg('attach-failed', err && err.message);
+      restoreStage(room);
+      w.close();
+      return fallback();
+    }
+    session.autoPip = w;
     closeMini();
     if (!w._autoPipHide) {
       w._autoPipHide = true;
       w.addEventListener('pagehide', () => {
-        if (live) live.autoPip = null;
-        onPipClosed(room);
+        if (live === session && session.autoPip === w) {
+          session.autoPip = null;
+          onPipClosed(room);
+        }
       });
     }
     return 'auto';
-  }).catch((err) => { dbg('attach-failed', err && (err.message || err)); showMini(room); return 'mini'; });
+  });
+}
+
+function openVideoPip(room, preferWebKit) {
+  const session = live;
+  const stage = room.stageR?.el;
+  if (!stage || session?.room !== room) return false;
+  if (hasVideoPip()) return true;
+  if (session.videoPipRequest) return session.videoPipRequest;
+  const videos = [...stage.querySelectorAll('video')].filter((video) => {
+    const tracks = video.srcObject?.getVideoTracks?.();
+    return video.readyState >= 1 && video.videoWidth > 0 && !video.disablePictureInPicture
+      && (!tracks || tracks.some((track) => track.readyState === 'live' && track.enabled));
+  });
+  const remote = videos.filter((video) => {
+    const tile = video.closest('.tile');
+    return tile && tile.dataset.id !== room.me?.id;
+  });
+  const video = videos.find((candidate) => candidate.closest('.present:not([hidden]), .tile.screen'))
+    || remote.find((candidate) => candidate.closest('.tile-main'))
+    || remote.find((candidate) => candidate.closest('.tile.speaking'))
+    || remote[0] || videos[0];
+  if (!video) return false;
+
+  session.videoPip = video;
+  const request = requestVideoWindow(video, preferWebKit).then((opened) => {
+    if (live !== session || session.videoPip !== video) {
+      if (opened) exitVideoWindow(video);
+      return false;
+    }
+    if (!opened) {
+      session.videoPip = null;
+      return false;
+    }
+    const cleanup = () => {
+      video.removeEventListener('leavepictureinpicture', closed);
+      video.removeEventListener('webkitpresentationmodechanged', modeChanged);
+      session.videoPipCleanup = null;
+    };
+    const closed = () => {
+      cleanup();
+      if (live !== session || session.videoPip !== video) return;
+      session.videoPip = null;
+      if (isParked(room)) showMini(room);
+    };
+    const modeChanged = () => {
+      if (document.pictureInPictureElement !== video && video.webkitPresentationMode !== 'picture-in-picture') closed();
+    };
+    video.addEventListener('leavepictureinpicture', closed);
+    video.addEventListener('webkitpresentationmodechanged', modeChanged);
+    session.videoPipCleanup = cleanup;
+    return true;
+  }).finally(() => { if (session.videoPipRequest === request) session.videoPipRequest = null; });
+  session.videoPipRequest = request;
+  return request;
+}
+
+async function requestVideoWindow(video, preferWebKit) {
+  try {
+    const webKit = typeof video.webkitSetPresentationMode === 'function'
+      && video.webkitSupportsPresentationMode?.('picture-in-picture');
+    if (preferWebKit && webKit) return await requestWebKitVideoWindow(video);
+    if (document.pictureInPictureEnabled && typeof video.requestPictureInPicture === 'function') {
+      try {
+        await video.requestPictureInPicture();
+        return document.pictureInPictureElement === video;
+      } catch { /* Try the WebKit video API when available. */ }
+    }
+    if (webKit) return await requestWebKitVideoWindow(video);
+  } catch { /* Keep the meeting controls available when the browser declines. */ }
+  return false;
+}
+
+function requestWebKitVideoWindow(video) {
+  return new Promise((resolve) => {
+    const finish = (opened) => {
+      clearTimeout(timer);
+      video.removeEventListener('webkitpresentationmodechanged', changed);
+      resolve(opened);
+    };
+    const inPip = () => video.webkitPresentationMode === 'picture-in-picture';
+    const changed = () => { if (inPip()) finish(true); };
+    const timer = setTimeout(() => finish(inPip()), 1000);
+    video.addEventListener('webkitpresentationmodechanged', changed);
+    try {
+      video.webkitSetPresentationMode('picture-in-picture');
+      changed();
+    } catch { finish(false); }
+  });
+}
+
+function hasVideoPip() {
+  const video = live?.videoPip;
+  return !!video && (document.pictureInPictureElement === video || video.webkitPresentationMode === 'picture-in-picture');
 }
 
 function isParked(room) {
@@ -449,7 +603,8 @@ export function syncChrome(room) {
   if (!r) return;
   const nodes = [];
   const mini = document.getElementById('live-call-mini');
-  if (mini) nodes.push(mini);
+  if (mini && isParked(r)) nodes.push(mini);
+  else if (mini) closeMini();
   try {
     const w = currentPip();
     if (w && w.document) w.document.querySelectorAll('.live-call-bar').forEach((el) => nodes.push(el));
@@ -464,10 +619,15 @@ function timerText(room) {
 }
 
 function showMini(room) {
+  if (!isLiveMeeting(room) || !isParked(room)) {
+    closeMini();
+    return false;
+  }
   closeMini();
   const bar = h('div', { id: 'live-call-mini', class: 'live-call-mini live-call-bar', role: 'dialog', 'aria-label': 'Meeting in progress' });
   document.body.append(bar);
   paintBar(bar, room, document);
+  return true;
 }
 
 function closeMini() {
@@ -475,7 +635,17 @@ function closeMini() {
   if (el) el.remove();
 }
 
+function exitVideoWindow(video) {
+  try {
+    if (document.pictureInPictureElement === video) document.exitPictureInPicture().catch(() => {});
+    else if (video?.webkitPresentationMode === 'picture-in-picture') video.webkitSetPresentationMode('inline');
+  } catch { /* The browser may have already closed the video. */ }
+}
+
 function closeAutoPip() {
+  const video = live?.videoPip;
+  if (live) { live.videoPipCleanup?.(); live.videoPip = null; }
+  if (video) exitVideoWindow(video);
   try {
     if (live && live.autoPip && !live.autoPip.closed) live.autoPip.close();
   } catch { /* */ }

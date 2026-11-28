@@ -31,7 +31,8 @@ test('compact promo and event rail sources have no per-row Promoted tag or Spons
   assert.doesNotMatch(compact, /promo-tag/);
   assert.doesNotMatch(compact, /Sponsored/i);
   assert.doesNotMatch(compact, /btn sm/);
-  assert.match(compact, /feed-promo-rsvp/);
+  assert.match(compact, /class: 'feed-promo'/);
+  assert.doesNotMatch(compact, /feed-promo-rsvp/);
   assert.doesNotMatch(promo, /Sponsored/i);
 
   const eventJs = src('public/js/pages/event.js');

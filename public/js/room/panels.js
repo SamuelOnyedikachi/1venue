@@ -1,6 +1,6 @@
 // Room side panel: Chat (everyone / direct / groups), People (stage, waiting, hands, roster + moderation),
 // Engage (polls, Q&A, comments) and Tools (Bible, Qur’an, captions, AI, boards, content, breakouts, …).
-import { h, esc, api, toast, toastErr, avatar, timeAgo, menu, confirmDlg, promptDlg, readFileAsDataUrl, copy, debounce, md, uploadFile, sheet, profilePath, linkify as linkifyText } from '../ui.js';
+import { h, esc, api, toast, toastErr, avatar, timeAgo, menu, confirmDlg, promptDlg, readFileAsDataUrl, copy, debounce, md, uploadFile, sheet, swipeToClose, profilePath, linkify as linkifyText } from '../ui.js';
 import { downloadAtt, canDownloadAtt, syncList, nearBottom, markEnter } from '../msg-sync.js';
 import { icon } from '../icons.js';
 import { isVideoAtt, videoPlayer } from '../video-player.js';
@@ -37,11 +37,7 @@ export function createPanel(R) {
   head.append(h('div', { class: 'rp-tabs', role: 'tablist' }, TABS.map(([id, label, ic, g]) => (tabBtns[id] = h('button', { role: 'tab', 'data-group': g, type: 'button', onclick: () => open(id), html: icon(ic, { size: 17 }) + `<span>${label}</span><em class="badge" hidden></em>` })))),
     ibtn('x', 'Close panel', () => close(), { cls: 'rp-close' }));
 
-  // swipe down to close on mobile
-  let sy = null;
-  grab.addEventListener('pointerdown', (e) => { sy = e.clientY; grab.setPointerCapture(e.pointerId); });
-  grab.addEventListener('pointermove', (e) => { if (sy != null) el.style.transform = `translateY(${Math.max(0, e.clientY - sy)}px)`; });
-  grab.addEventListener('pointerup', (e) => { const d = e.clientY - (sy ?? e.clientY); sy = null; el.style.transform = ''; if (d > 90) close(); });
+  swipeToClose(el, close, { grip: grab, maxWidth: 820 });
 
   function open(id, s) {
     if (s) sub[id] = s;
@@ -65,18 +61,26 @@ export function createPanel(R) {
     if (!tab) return;
     const hadFocus = document.activeElement && body.contains(document.activeElement) && document.activeElement.matches('[data-focus]');
     if (hadFocus) R.focusNext = true;
-    const keep = body.scrollTop, stick = body.scrollHeight - body.clientHeight - body.scrollTop < 40;
+    const previousList = body.querySelector('.chat-thread .msgs');
+    const keep = previousList?.scrollTop ?? body.scrollTop;
+    const stick = !previousList || nearBottom(previousList, 40);
     const view = { chat: chatView, people: peopleView, engage: engageView, tools: toolsView }[tab]();
-    body.replaceChildren(view);
-    if (body.querySelector('[data-autoscroll]') && (stick || R.justSent)) body.scrollTop = body.scrollHeight; else body.scrollTop = keep;
+    // Keep the composer attached during chat updates so the mobile keyboard stays open.
+    if (body.firstChild !== view) body.replaceChildren(view);
+    const list = view.matches('.chat-thread') ? chatDom.list : null;
+    if (list) list.scrollTop = list !== previousList || stick || R.justSent ? list.scrollHeight : keep;
+    else body.scrollTop = previousList ? 0 : keep;
     R.justSent = false;
-    const f = body.querySelector('[data-focus]'); if (f && R.focusNext) { f.focus(); R.focusNext = false; }
+    const f = body.querySelector('[data-focus]');
+    if (f && R.focusNext) {
+      if (document.activeElement !== f) f.focus({ preventScroll: true });
+      R.focusNext = false;
+    }
   }
   const isOpen = (id) => tab === id;
   const refresh = (area) => { badges(); if (!tab) return; if (!area || area === tab || (area === 'dm' && tab === 'chat')) render(); };
   const seg = (items, cur, onPick) => h('div', { class: 'seg block' }, items.map(([v, l, n]) => h('button', { class: v === cur ? 'on' : '', type: 'button', onclick: () => onPick(v) }, l, n != null ? h('em', { class: 'badge', 'data-badge': v, hidden: !n }, n > 99 ? '99+' : n) : null)));
   let chatDom = { key: '', wrap: null, list: null, newBtn: null };
-  body.addEventListener('scroll', () => { if (chatDom.newBtn && nearBottom(body, 40)) chatDom.newBtn.hidden = true; }, { passive: true });
 
   /* ------------------------------------------------------------ CHAT */
   function msgEl(m, { mine, name, at }) {
@@ -133,7 +137,7 @@ export function createPanel(R) {
       c = pillComposer({ placeholder, disabled, drafts: R.drafts, draftKey: 'draft:' + placeholder, limits: R.config.storage?.limits,
         upload: (f, purpose, opts) => uploadFile(f, { purpose, headers: R.headers(), ...(opts || {}) }),
         suggest: (t) => (t.length <= 24 ? searchSounds(t).map((sd) => ({ glyph: sd.emoji, label: sd.label, tip: `Play ${sd.label} for everyone`, run: () => { R.playRoomSound(sd.id); c.clear(); } })) : []),
-        onSend: (text, att) => { (c.onSend)(text, att); R.justSent = true; R.focusNext = true; } });
+        onSend: (text, att) => { (c.onSend)(text, att); R.justSent = true; } });
       composers.set(key, c);
     }
     c.onSend = onSend;
@@ -141,8 +145,9 @@ export function createPanel(R) {
   }
   function threadChrome(list, composerEl, head) {
     const newBtn = h('button', { class: 'chat-new-btn', type: 'button', hidden: true }, 'New messages');
-    newBtn.addEventListener('click', () => { newBtn.hidden = true; body.scrollTop = body.scrollHeight; });
-    const wrap = h('div', { class: 'chat-view' });
+    newBtn.addEventListener('click', () => { newBtn.hidden = true; list.scrollTop = list.scrollHeight; });
+    list.addEventListener('scroll', () => { if (nearBottom(list, 40)) newBtn.hidden = true; }, { passive: true });
+    const wrap = h('div', { class: 'chat-view chat-thread' });
     if (head) wrap.append(head);
     wrap.append(h('div', { class: 'chat-msgs-wrap' }, list, newBtn), composerEl);
     return { wrap, list, newBtn };
@@ -217,7 +222,7 @@ export function createPanel(R) {
       return wrap;
     }
     if (chatDom.key !== key || !chatDom.wrap) {
-      const list = h('div', { class: 'msgs', 'data-autoscroll': '' });
+      const list = h('div', { class: 'msgs' });
       const built = threadChrome(list, composer({ placeholder, onSend: send, disabled: !canChat }), null);
       // tabs + optional thread head sit above the message list
       built.wrap.prepend(tabs); if (head) built.wrap.insertBefore(head, built.list.parentNode || built.list);
@@ -535,9 +540,9 @@ export function createPanel(R) {
     if (list.querySelector(`[data-id="${mid}"]`)) return true;
     node.dataset.sig = msgSig(m);
     markEnter([node]);
+    const stick = R.justSent || nearBottom(list, 40);
     list.append(node);
-    const stick = R.justSent || nearBottom(body, 40);
-    if (stick) { body.scrollTop = body.scrollHeight; if (chatDom.newBtn) chatDom.newBtn.hidden = true; }
+    if (stick) { list.scrollTop = list.scrollHeight; if (chatDom.newBtn) chatDom.newBtn.hidden = true; }
     else if (chatDom.newBtn) chatDom.newBtn.hidden = false;
     R.justSent = false;
     return true;

@@ -327,7 +327,9 @@ async function canJoinEvent(eventId, user) {
   if (!ev) return { ok: true };
   if (ev.meeting_access_mode === 'paid_entry') return { ok: true };
   const has = await one('SELECT 1 FROM ticket_tiers WHERE event_id=$1 AND active LIMIT 1', [eventId]);
-  const isHost = !!(user && user.id === ev.host_user_id);
+  // PostgreSQL returns BIGINT IDs as numbers through our adapter; SQLite can
+  // return the same ID as a numeric string. Compare by value across drivers.
+  const isHost = !!(user && String(user.id) === String(ev.host_user_id));
   const isSpeaker = !!(user && await one('SELECT 1 FROM event_speakers WHERE event_id=$1 AND user_id=$2 LIMIT 1', [eventId, user.id]));
   let ticket = user ? await ticketFor(eventId, user.id) : null;
   if (has) {

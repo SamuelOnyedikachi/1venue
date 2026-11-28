@@ -37,7 +37,7 @@ test('messages end to end', { skip, timeout: 120000 }, async (t) => {
     assert.equal((await A.post('/api/messages/dm', { userId: B.me.id })).status, 403);
     assert.equal((await A.get(`/api/dm/with-user?userId=${B.me.id}`)).status, 403);
     assert.equal((await A.get(`/api/messages/can?userId=${B.me.id}`)).body.ok, false);
-    assert.equal((await one('SELECT COUNT(*) AS n FROM dm_threads WHERE (user_a_id=$1 OR user_b_id=$1)', [A.me.id])).n * 1, 0, 'no thread was created');
+    assert.equal((await one('SELECT COUNT(*) AS n FROM dm_threads WHERE user_a_id=LEAST($1,$2) AND user_b_id=GREATEST($1,$2) AND peer_is_guest=FALSE', [A.me.id, B.me.id])).n * 1, 0, 'no thread was created between A and B');
     await A.post(`/api/users/${B.me.id}/follow`); // one-way is not enough
     assert.equal((await A.post('/api/messages/dm', { userId: B.me.id })).status, 403);
     await B.post(`/api/users/${A.me.id}/follow`);
@@ -52,16 +52,18 @@ test('messages end to end', { skip, timeout: 120000 }, async (t) => {
     const ws = new WebSocket(s.base.replace('http', 'ws') + '/ws/me', { headers: { cookie: B.jar.header() } });
     const got = new Promise((resolve, reject) => { ws.on('message', (d) => { const m = JSON.parse(d); if (m.type === 'message') resolve(m); }); ws.on('error', reject); });
     await new Promise((r) => ws.once('open', r));
+    const baselineUnread = await unread(B); // includes the signup welcome thread
+    const baselineUnreadA = await unread(A);
     const sent = await A.post(`/api/messages/conversations/${conv.id}/messages`, { text: 'hello B' });
     assert.equal(sent.status, 201);
     const evt = await got; ws.close();
     assert.equal(evt.message.text, 'hello B'); assert.equal(evt.conversationId, conv.id);
     await A.post(`/api/messages/conversations/${conv.id}/messages`, { text: 'second' });
-    assert.equal(await unread(B), 2); assert.equal(await unread(A), 0);
+    assert.equal(await unread(B), baselineUnread + 2); assert.equal(await unread(A), baselineUnreadA);
     const list = (await B.get('/api/messages/conversations')).body.conversations;
     assert.equal(list.find((c) => c.id === conv.id).unread, 2);
     await B.post(`/api/messages/conversations/${conv.id}/read`, {});
-    assert.equal(await unread(B), 0, 'read state survives (stored server side)');
+    assert.equal(await unread(B), baselineUnread, 'reading this thread preserves other unread conversations');
     const msgs = (await B.get(`/api/messages/conversations/${conv.id}/messages`)).body.messages;
     assert.deepEqual(msgs.map((m) => m.text), ['hello B', 'second']);
     // reactions and edits (M2)
@@ -107,7 +109,7 @@ test('messages end to end', { skip, timeout: 120000 }, async (t) => {
     const list = (await E.get('/api/messages/conversations')).body.conversations;
     const mt = list.find((c) => c.type === 'meeting');
     assert.ok(mt, 'attendee sees the meeting chat'); assert.equal(mt.title, 'Team sync');
-    assert.equal(list.filter((c) => c.type === 'dm').length, 0, 'guest DM threads stay out of the inbox');
+    assert.equal(list.filter((c) => c.type === 'dm' && c.peer?.deleted).length, 0, 'guest DM threads stay out of the inbox');
     assert.equal(mt.readOnly, true); assert.equal(mt.live, false);
     const msgs = (await E.get(`/api/messages/conversations/${mt.id}/messages`)).body.messages;
     assert.deepEqual(msgs.map((m) => m.text), ['welcome all', 'hi from a guest'], 'public chat only, read from chat_messages');
@@ -151,7 +153,8 @@ test('messages end to end', { skip, timeout: 120000 }, async (t) => {
     assert.deepEqual({ ...row }, { state: 'ended', end_reason: 'completed' });
     const last = (await A.get(`/api/messages/conversations/${conv.id}/messages`)).body.messages.pop();
     assert.equal(last.kind, 'call'); assert.match(last.text, /^Audio call, /);
-    assert.equal((await one('SELECT COUNT(*) AS n FROM credit_ledger WHERE user_id=$1', [A.me.id]).catch(() => ({ n: 0 }))).n * 1, 0, 'no wallet movement');
+    const movement = await one('SELECT COUNT(*) AS n FROM credit_ledger WHERE user_id=$1', [A.me.id]).catch(() => ({ n: 0 }));
+    assert.equal(Number(movement.n), 1, 'the signup welcome grant remains the only wallet movement');
     // unanswered -> missed after the ring timeout
     const st2 = await A.post(`/api/messages/conversations/${conv.id}/calls`, { kind: 'audio' });
     assert.equal(st2.status, 201);

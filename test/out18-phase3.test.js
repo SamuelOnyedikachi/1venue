@@ -77,9 +77,9 @@ describe('out18 gift note, materials, certs, perks, pip', () => {
   });
 
   it('bumps the cache versions', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v97-2026-11-26'/);
-    assert.match(read('public/index.html'), /app\.css\?v=83/);
-    assert.match(read('public/index.html'), /app\.js\?v=83/);
+    assert.match(read('public/sw.js'), /VERSION = 'v98-2026-11-28'/);
+    assert.match(read('public/index.html'), /app\.css\?v=84/);
+    assert.match(read('public/index.html'), /app\.js\?v=84/);
   });
 });
 
@@ -104,16 +104,18 @@ test('material credit purchase, 20% host cut, and certificate dedupe', { skip, t
       const row = (await db.q("INSERT INTO materials(owner_user_id,title,kind,payload) VALUES($1,'Deck','slides',$2) RETURNING id", [hid, JSON.stringify({ pages: ['https://example.com/p.png'] })])).rows[0];
       mid = row.id;
     }
-    const sale = await host.post(`/api/materials/${mid}/sale`, { forSale: true, priceKobo: PRICE_PER_CREDIT_KOBO, callDiscountPct: 0 });
+    const salePrice = Math.max(5000, PRICE_PER_CREDIT_KOBO);
+    const sale = await host.post(`/api/materials/${mid}/sale`, { forSale: true, priceKobo: salePrice, callDiscountPct: 0 });
     assert.equal(sale.status, 200, JSON.stringify(sale.body));
     const before = (await db.q('SELECT balance_units FROM credit_wallets WHERE user_id=$1', [bid])).rows[0];
     const buy = await buyer.post(`/api/materials/${mid}/buy`, { method: 'credits' });
     assert.equal(buy.status, 200, JSON.stringify(buy.body) + ' ' + s.output());
-    assert.equal(buy.body.feeKobo, Math.round(PRICE_PER_CREDIT_KOBO * 0.2));
+    assert.equal(buy.body.feeKobo, Math.round(salePrice * 0.2));
     const after = (await db.q('SELECT balance_units FROM credit_wallets WHERE user_id=$1', [bid])).rows[0];
-    assert.equal(Number(after.balance_units), Number(before.balance_units) - U);
+    const saleCredits = Math.ceil(salePrice / PRICE_PER_CREDIT_KOBO);
+    assert.equal(Number(after.balance_units), Number(before.balance_units) - saleCredits * U);
     const ledger = (await db.q("SELECT COALESCE(SUM(net_kobo),0) AS n FROM host_ledger WHERE host_user_id=$1 AND kind='sale'", [hid])).rows[0];
-    assert.equal(Number(ledger.n), PRICE_PER_CREDIT_KOBO - Math.round(PRICE_PER_CREDIT_KOBO * 0.2));
+    assert.equal(Number(ledger.n), salePrice - Math.round(salePrice * 0.2));
     const again = await buyer.post(`/api/materials/${mid}/buy`, { method: 'credits' });
     assert.equal(again.status, 409);
 

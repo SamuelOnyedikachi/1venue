@@ -13,9 +13,12 @@ describe('out22 event page parse, PiP actions, in-PiP call', () => {
     const r = spawnSync(process.execPath, ['--check', path.join(root, 'public/js/pages/event.js')], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr || r.stdout);
     const ev = read('public/js/pages/event.js');
-    assert.match(ev, /class: 'gift-amount'/);
-    assert.match(ev, /gift-cur-suffix' \}, giftCode\)\)\);/);
-    assert.doesNotMatch(ev, /gift-cur-suffix' \}, giftCode\)\);/);
+    assert.match(ev, /openGiftSheet/);
+    assert.match(ev, /onclick: \(\) => openGiftSheet/);
+    const gift = read('public/js/gift.js');
+    assert.match(gift, /class: 'gift-amount'/);
+    assert.match(gift, /gift-cur-suffix' \}, giftCode\)\)\);/);
+    assert.doesNotMatch(gift, /gift-cur-suffix' \}, giftCode\)\);/);
   });
 
   it('keeps header call/video/meeting icons and drops the second pill row', () => {
@@ -49,8 +52,8 @@ describe('out22 event page parse, PiP actions, in-PiP call', () => {
   });
 
   it('bumps the cache versions', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v97-2026-11-26'/);
-    assert.match(read('public/index.html'), /app\.css\?v=83/);
-    assert.match(read('public/index.html'), /app\.js\?v=83/);
+    assert.match(read('public/sw.js'), /VERSION = 'v98-2026-11-28'/);
+    assert.match(read('public/index.html'), /app\.css\?v=84/);
+    assert.match(read('public/index.html'), /app\.js\?v=84/);
   });
 });

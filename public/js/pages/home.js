@@ -7,6 +7,24 @@ let heroCarouselFrame = 0;
 
 /** Homepage hero visual - lightweight preview cards around the join-first hero. */
 function previewCards() {
+  const previewImage = '/img/hero/meeting-preview.webp';
+  const source = h('source', { media: 'not all and (max-width: 560px)', srcset: previewImage });
+  const livePreview = h('div', { class: 'hero-preview preview-live', style: { visibility: 'hidden' } },
+    h('div', { class: 'live-thumb' },
+      h('span', { class: 'live-badge' }, '● LIVE'),
+      h('picture', null, source,
+        h('img', {
+          alt: '', width: 726, height: 409, fetchpriority: 'high',
+          onload: async ({ currentTarget: image }) => {
+            try { await image.decode(); } catch { /* The image has already loaded. */ }
+            if (image.naturalWidth) livePreview.style.visibility = 'visible';
+          },
+          onerror: () => {
+            if (source.srcset === previewImage) source.srcset = '/img/hero/meeting.png';
+          },
+        }))),
+    h('div', { class: 'preview-row' }, h('span', null, '128 viewers'), h('b', null, '16:45')));
+
   return [
     h('div', { class: 'hero-preview preview-poll' },
       h('div', { class: 'preview-kicker' }, 'POLL · 24 VOTES'),
@@ -15,31 +33,27 @@ function previewCards() {
       h('div', { class: 'preview-meter' }, h('i', { style: { width: '62%' } })),
       h('div', { class: 'preview-row' }, h('span', null, 'Testimony'), h('b', null, '38%')),
       h('div', { class: 'preview-meter lavender' }, h('i', { style: { width: '38%' } }))),
-    h('div', { class: 'hero-preview preview-live' },
-      h('div', { class: 'live-thumb' }, h('span', { class: 'live-badge' }, '● LIVE'), h('img', { src: '/img/hero/meeting.png', alt: '' })),
-      h('div', { class: 'preview-row' }, h('span', null, '128 viewers'), h('b', null, '16:45'))),
+    livePreview,
   ];
 }
 
-function mobileImageCards() {
+function mobileImages() {
   const images = [
-    ['/img/hero/messages.png', 'messages'],
-    ['/img/hero/amara-call.png', 'amara-call'],
-    ['/img/hero/people-follow.png', 'people-follow'],
+    ['messages.png', 460, 752],
+    ['amara-call-light.png', 1223, 1286],
+    ['people-follow.png', 445, 493],
   ];
-  return [...images, ...images].map(([src, name]) => h('article', { class: `mobile-image-card mobile-image-card--${name}` },
-    h('img', { src, alt: '', loading: 'eager', decoding: 'async', draggable: 'false' })));
+  return images.map(([file, width, height]) => h('img', {
+    src: '/img/hero/' + file, width, height, alt: '', loading: 'eager', decoding: 'async', draggable: 'false',
+  }));
 }
 
-function heroVisual(extraClass = '') {
-  const cards = previewCards();
-  const children = extraClass
-    ? [h('div', { class: 'hero-carousel-track', 'aria-hidden': 'true' },
-      h('div', { class: 'hero-carousel-group' }, ...mobileImageCards()),
-      h('div', { class: 'hero-carousel-group', 'aria-hidden': 'true' }, ...mobileImageCards()))]
-    : cards;
-  return h('div', { class: `hero-visual ${extraClass}`.trim(), 'aria-label': 'Preview of a 1venue room' },
-    ...children);
+function mobileCarousel() {
+  return h('div', { class: 'hero-visual hero-mobile-carousel', 'aria-hidden': 'true' },
+    h('div', { class: 'hero-carousel-track' },
+      h('div', { class: 'hero-carousel-group' }, ...mobileImages()),
+      h('div', { class: 'hero-carousel-group' }, ...mobileImages()),
+      h('div', { class: 'hero-carousel-group' }, ...mobileImages())));
 }
 
 function band(cls, ...kids) {
@@ -52,23 +66,30 @@ function startHeroCarousel(root) {
   const group = carousel?.querySelector('.hero-carousel-group');
   if (!carousel || !group) return;
 
-  const systemReduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  let lastFrame = 0;
+  const phoneWidth = matchMedia('(max-width: 560px)');
+  let lastFrame = null;
+  let loopWidth = 0;
+  let phase = 0;
   const step = (now) => {
     if (!carousel.isConnected) {
       heroCarouselFrame = 0;
       return;
     }
-    const reduceMotion = systemReduceMotion.matches || document.documentElement.classList.contains('reduce-motion');
-    if (!reduceMotion && document.visibilityState === 'visible') {
-      const loopWidth = group.getBoundingClientRect().width;
-      const elapsed = lastFrame ? Math.min(now - lastFrame, 50) : 0;
-      if (loopWidth > 0 && elapsed > 0) {
-        const next = carousel.scrollLeft + elapsed * 0.03;
-        carousel.scrollLeft = next >= loopWidth ? next % loopWidth : next;
+    if (phoneWidth.matches && document.visibilityState === 'visible') {
+      const width = group.getBoundingClientRect().width;
+      if (width > 0) {
+        if (loopWidth && width !== loopWidth) phase *= width / loopWidth;
+        loopWidth = width;
+        const elapsed = lastFrame === null ? 0 : Math.min(now - lastFrame, 50);
+        // Wrap between matching views of the repeated images. The scroll position
+        // stays away from both ends, with a full copy available on either side.
+        phase = ((phase - elapsed * 0.03) % loopWidth + loopWidth) % loopWidth;
+        carousel.scrollLeft = loopWidth + phase;
       }
+      lastFrame = now;
+    } else {
+      lastFrame = null;
     }
-    lastFrame = now;
     heroCarouselFrame = requestAnimationFrame(step);
   };
   heroCarouselFrame = requestAnimationFrame(step);
@@ -82,7 +103,7 @@ export async function mount(view) {
   document.body.dataset.page = 'home';
   const hero = h('section', { class: 'hero hero-join-first' },
     h('div', { class: 'hero-layout' },
-      heroVisual(),
+      ...previewCards(),
       h('div', { class: 'hero-copy' },
         h('div', { class: 'eyebrow', html: esc(hello) }),
         h('h1', null, 'Host it. Stream it.', h('br', { class: 'hero-break', 'aria-hidden': 'true' }), ' ', h('span', { class: 'grad-text' }, 'Gather Everyone. Workspace Collaboration.')),
@@ -92,7 +113,7 @@ export async function mount(view) {
           h('a', { class: 'btn primary lg', href: '/create', 'data-link': '', html: icon('radio', { size: 20 }) + 'Go live' }),
           h('a', { class: 'btn lg hero-cta-icon', href: '/create?instant=1', 'data-link': '', 'data-group': 'media', 'data-tip': 'Instant meeting', 'aria-label': 'Instant meeting', html: icon('zap', { size: 20 }) + '<span class="lbl">Instant meeting</span>' }),
           h('a', { class: 'btn lg hero-cta-icon', href: '/venues', 'data-link': '', 'data-group': 'media', 'data-tip': 'Venue', 'aria-label': 'Venue', html: icon('door', { size: 20 }) + '<span class="lbl">Venue</span>' })),
-        heroVisual('hero-mobile-carousel'))));
+        mobileCarousel())));
 
   const liveWrap = h('div', null, skeletonCards(3));
   const upWrap = h('div', null, skeletonCards(3));

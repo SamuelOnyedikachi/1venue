@@ -18,7 +18,7 @@ import { maybeShowBanner } from '../pwa.js';
 import { setRoomBridge, roomMicChanged } from '../voice.js';
 import { fmtCode, wantsCreate } from './intent.js';
 import { surahCommands, loadSurahs, looksLikeQuran } from '../quran-cmd.js';
-import { pageApi, bindMediaSession, release as releaseSession, syncChrome, startAutoPip } from './session.js';
+import { pageApi, bindMediaSession, release as releaseSession, syncChrome, startAutoPip, trackLiveMeeting } from './session.js';
 import { openGiftSheet } from '../gift.js';
 
 export const isRoom = true;
@@ -73,7 +73,7 @@ class Room {
     const prefs = lsGet('venue.prejoin', { mic: true, cam: false, spk: true });
     const stageEvent = (ev && ev.category && ev.category !== 'meeting') || (this.intent && this.intent.stage);
     const audience = stageEvent && !creating && !(ev && ev.isHost);
-    let mic = audience ? false : prefs.mic !== false, cam = audience ? false : !!prefs.cam, spk = prefs.spk !== false, stream = null, reports = { audioinput: [], videoinput: [] };
+    let mic = audience ? false : prefs.mic !== false, cam = audience ? false : !!prefs.cam, spk = prefs.spk !== false, reports = { audioinput: [], videoinput: [] };
     let devKind = 'audioinput';
     let probeDone = !!audience, checking = !audience, skipMissing = false, picked = {};
     const video = h('video', { autoplay: true, playsinline: true, muted: true, class: 'pj-video mirror' });
@@ -85,8 +85,22 @@ class Room {
     const warnAgain = h('button', { class: 'btn sm', type: 'button' }, 'Try again');
     const warnGo = h('button', { class: 'btn sm primary', type: 'button' }, 'Continue without mic/camera');
     const warn = h('div', { class: 'pj-warn', hidden: true }, warnMsg, h('div', { class: 'row wrap gap-s' }, warnAgain, warnGo));
-    let ac, raf, lists = {};
-    const stopPrev = () => { cancelAnimationFrame(raf); ac && ac.close().catch(() => {}); ac = null; stream && stream.getTracks().forEach((t) => t.stop()); stream = null; video.srcObject = null; };
+    let ac, raf, lists = {}, previewRequest = 0, setupClosed = false;
+    const setupTracks = new Map();
+    const resetPreview = () => {
+      previewRequest++;
+      cancelAnimationFrame(raf);
+      ac?.close().catch(() => {});
+      ac = null;
+      video.srcObject = null;
+    };
+    const setupTrack = (kind) => {
+      const t = setupTracks.get(kind);
+      const selected = devicePrefs()[kind === 'audio' ? 'audioinput' : 'videoinput'];
+      const actual = t?.getSettings?.().deviceId;
+      if (t?.readyState === 'live' && (!selected || selected === 'default' || !actual || actual === selected)) return t;
+      return null;
+    };
     const fillSel = (sel, kind, items, pickedId) => {
       const cur = pickedId || (kind === 'audiooutput' ? lsGet('venue.speaker', '') : devicePrefs()[kind]);
       const reps = reports[kind] || [];
@@ -100,7 +114,7 @@ class Room {
       devPicker && devPicker.refresh();
     };
     const refreshSels = async () => { lists = await listDevices().catch(() => ({})); showDev(); };
-    const hasWorking = (kind) => !!(picked[kind] || (reports[kind] || []).some((r) => r.ok === true));
+    const hasWorking = (kind) => !!picked[kind];
     const missingList = () => {
       const out = [];
       if (mic && !hasWorking('audioinput')) out.push('mic');
@@ -117,26 +131,70 @@ class Room {
       if (!miss.length || skipMissing || checking || audience) { warn.hidden = true; return; }
       warn.hidden = false;
       const lines = [];
-      if (miss.includes('mic')) lines.push('No working microphone found.');
+      if (miss.includes('mic')) lines.push('Couldn’t open your microphone. Check browser permissions or choose another input.');
       if (miss.includes('camera')) lines.push('No working camera found.');
       warnMsg.replaceChildren(...lines.map((t) => h('p', null, t)));
       warnGo.textContent = miss.includes('mic') && miss.includes('camera') ? 'Continue without mic/camera' : miss.includes('mic') ? 'Continue without mic' : 'Continue without camera';
     };
     const preview = async () => {
-      stopPrev();
-      if (!mic && !cam) { pv.classList.remove('has-video'); return; }
+      if (setupClosed) return;
+      resetPreview();
+      const request = previewRequest;
+      pv.classList.remove('has-video');
+      for (const t of setupTracks.values()) t.enabled = false;
+      if (!mic && !cam) return;
+      let captured, captureError;
       try {
         const d = devicePrefs();
-        stream = await navigator.mediaDevices.getUserMedia({ audio: mic ? { ...AUDIO_CONSTRAINTS, deviceId: d.audioinput } : false, video: cam ? { width: { ideal: 1280 }, height: { ideal: 720 }, deviceId: d.videoinput } : false });
-        video.srcObject = stream; pv.classList.toggle('has-video', cam);
-        if (mic) { ac = new AudioContext(); await ac.resume().catch(() => {}); const an = ac.createAnalyser(); an.fftSize = 256; ac.createMediaStreamSource(stream).connect(an); const b = new Uint8Array(an.fftSize);
-          const loop = () => { an.getByteTimeDomainData(b); let p = 0; for (const v of b) p = Math.max(p, Math.abs(v - 128)); meter.firstChild.style.width = Math.min(100, p * 1.6) + '%'; raf = requestAnimationFrame(loop); }; loop(); }
-      } catch (e) {
-        toast('Camera/mic blocked - you can still continue without them', { icon: 'alert', ms: 4500 });
-        if (mic) picked.audioinput = null;
-        if (cam) picked.videoinput = null;
-        paintJoin();
+        const audio = mic && !setupTrack('audio') ? { ...AUDIO_CONSTRAINTS, deviceId: d.audioinput === 'default' ? undefined : d.audioinput } : false;
+        const videoOptions = cam && !setupTrack('video') ? { width: { ideal: 1280 }, height: { ideal: 720 }, deviceId: d.videoinput } : false;
+        if (audio || videoOptions) {
+          try {
+            captured = await navigator.mediaDevices.getUserMedia({ audio, video: videoOptions });
+          } catch (error) {
+            if (!audio || !videoOptions || request !== previewRequest || error.name === 'NotAllowedError') throw error;
+            captured = await navigator.mediaDevices.getUserMedia({ audio, video: false });
+          }
+        }
+      } catch (error) { captureError = error; }
+      if (request !== previewRequest) {
+        captured?.getTracks().forEach((track) => track.stop());
+        return;
       }
+      for (const track of captured?.getTracks() || []) {
+        setupTracks.get(track.kind)?.stop();
+        setupTracks.set(track.kind, track);
+      }
+      const micTrack = mic && setupTrack('audio');
+      const camTrack = cam && setupTrack('video');
+      const previewTracks = [micTrack, camTrack].filter(Boolean);
+      for (const t of previewTracks) t.enabled = true;
+      const stream = previewTracks.length ? new MediaStream(previewTracks) : null;
+      video.srcObject = stream;
+      pv.classList.toggle('has-video', !!camTrack);
+      if (cam) picked.videoinput = camTrack ? (camTrack.getSettings?.().deviceId || devicePrefs().videoinput || 'default') : null;
+      if (mic) picked.audioinput = micTrack ? (micTrack.getSettings?.().deviceId || devicePrefs().audioinput || 'default') : null;
+      paintJoin();
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!micTrack || !AudioCtx) return captureError;
+      try {
+        ac = new AudioCtx();
+        // Safari and Chromium can defer this until the user interacts with the page.
+        ac.resume().catch(() => {});
+        const an = ac.createAnalyser();
+        an.fftSize = 256;
+        ac.createMediaStreamSource(stream).connect(an);
+        const samples = new Uint8Array(an.fftSize);
+        const loop = () => {
+          an.getByteTimeDomainData(samples);
+          let peak = 0;
+          for (const sample of samples) peak = Math.max(peak, Math.abs(sample - 128));
+          meter.firstChild.style.width = Math.min(100, peak * 1.6) + '%';
+          raf = requestAnimationFrame(loop);
+        };
+        loop();
+      } catch { /* Capturing audio does not depend on the optional level meter. */ }
+      return captureError;
     };
     devSel.onchange = async (e) => {
       const id = e.target.value;
@@ -151,9 +209,9 @@ class Room {
     const tryKind = async (kind = devKind) => {
       status.textContent = 'Trying the next device…';
       tryB.classList.add('busy');
-      stopPrev();
       const cur = kind === 'audiooutput' ? (devSel.value || lsGet('venue.speaker', '')) : (devSel.value || devicePrefs()[kind]);
       const next = await tryNext(kind, cur);
+      if (setupClosed) return;
       status.textContent = '';
       tryB.classList.remove('busy');
       if (!next) return toast('No other working ' + (kind === 'audioinput' ? 'microphone' : kind === 'videoinput' ? 'camera' : 'speaker') + ' found', { icon: 'alert' });
@@ -183,15 +241,20 @@ class Room {
       paintJoin();
       status.textContent = 'Finding a working mic and camera…';
       try {
-        const r = await pickWorking({ wantAudio: true, wantVideo: true });
-        reports = r.reports || reports;
-        picked = { audioinput: r.audioinput || null, videoinput: r.videoinput || null };
+        const error = await preview();
+        const wantAudio = mic && !setupTrack('audio');
+        const wantVideo = cam && !setupTrack('video');
+        if (!setupClosed && (wantAudio || wantVideo) && !['NotAllowedError', 'SecurityError'].includes(error?.name)) {
+          const r = await pickWorking({ wantAudio, wantVideo });
+          reports = r.reports || reports;
+          await preview();
+        }
       } catch { /* keep last-known prefs */ }
+      if (setupClosed) return;
       status.textContent = '';
       tryB.classList.remove('busy');
-      checking = false; probeDone = true;
       await refreshSels();
-      await preview();
+      checking = false; probeDone = true;
       paintJoin();
     };
     const micB = h('button', { class: 'pj-circ', type: 'button', 'data-group': 'media', 'aria-label': 'Choose microphone', onclick: () => selectKind('audioinput') });
@@ -215,7 +278,10 @@ class Room {
       spkB.innerHTML = icon(spk ? 'volume' : 'volumeOff'); spkB.classList.toggle('off', !spk); spkB.dataset.tip = spk ? 'Mute speaker' : 'Unmute speaker'; spkB.setAttribute('aria-label', spkB.dataset.tip);
       meter.hidden = !mic;
     };
-    const pv = h('div', { class: 'pj-preview' }, status, h('div', { class: 'pj-av' }, avatar(name.value || 'You', state.user?.avatarUrl, 'xl')), video, h('div', { class: 'pj-ctl' }, muteB, camTB, spkB), meter);
+    const pv = h('div', { class: 'pj-preview' }, status,
+      h('div', { class: 'pj-av' }, avatar(name.value || 'You', state.user?.avatarUrl, 'xl')),
+      video,
+      h('div', { class: 'pj-controls' }, meter, h('div', { class: 'pj-ctl' }, muteB, camTB, spkB)));
     name.addEventListener('input', () => pv.querySelector('.pj-av').replaceChildren(avatar(name.value || 'You', state.user?.avatarUrl, 'xl')));
     const rawCode = fmtCode(this.code || this.intent?.code || ev?.code || '');
     const codeTxt = rawCode.length === 6 ? rawCode.slice(0, 3) + '-' + rawCode.slice(3) : rawCode;
@@ -233,13 +299,19 @@ class Room {
       e.preventDefault();
       const n = name.value.trim(); if (n.length < 1) { name.focus(); return toast('Enter your name', { icon: 'user' }); }
       if (!audience && !probeDone) return toast('Still checking devices…', { icon: 'headphones' });
+      if ((mic && !setupTrack('audio')) || (cam && !setupTrack('video'))) {
+        if (mic && !setupTrack('audio')) picked.audioinput = null;
+        if (cam && !setupTrack('video')) picked.videoinput = null;
+        paintJoin();
+        return;
+      }
       if (!audience && missingList().length && !skipMissing) { paintJoin(); return; }
       lsSet('venue.name', n); if (!audience) lsSet('venue.prejoin', { mic, cam, spk });
       saveWorkingPair({ ...devicePrefs(), audiooutput: devKind === 'audiooutput' ? devSel.value : (lsGet('venue.speaker', '') || undefined) });
       joinB.disabled = true; joinB.classList.add('loading');
-      stopPrev();
-      try { await this.join({ name: n, mic, cam, spk, creating }); }
-      catch (err) { if (err.status === 401) requireLogin(); paintJoin(); toastErr(err); preview(); }
+      try { await this.join({ name: n, spk, creating }); }
+      catch (err) { if (err.status === 401) requireLogin(); toastErr(err); }
+      finally { if (this.alive && !this.inRoom && !this.waitingMode) paintJoin(); }
     } },
       h('div', { class: 'eyebrow' }, 'Joining'),
       h('h1', { class: 'pj-title' }, title),
@@ -258,14 +330,23 @@ class Room {
       joinB,
       h('div', { class: 'row gap-s tiny muted center' }, h('span', { html: icon('lock', { size: 12 }) }), 'Recordings stay on your device. Captions are processed privately.'));
     this.view.replaceChildren(h('div', { class: 'prejoin' }, h('div', { class: 'pj-art', 'aria-hidden': 'true' }), pv, form));
-    this.cleanupPrejoin = () => { devPicker.destroy(); stopPrev(); };
+    this.cleanupPrejoin = ({ keepInputs = false } = {}) => {
+      this.cleanupPrejoin = null;
+      setupClosed = true;
+      this.prejoinInputs = keepInputs ? [setupTrack('audio'), setupTrack('video')].filter(Boolean) : [];
+      for (const track of setupTracks.values()) {
+        if (!this.prejoinInputs.includes(track)) track.stop();
+      }
+      setupTracks.clear();
+      devPicker.destroy();
+      resetPreview();
+    };
     paint();
     paintJoin();
     runProbe();
-    setTimeout(() => name.focus(), 60);
   }
   /* ------------------------------------------------------------------ join */
-  async join({ name, mic, cam, spk = true, creating }) {
+  async join({ name, spk = true, creating }) {
     const saved = this.code ? roomsStore()[this.code] : null;
     const pid = saved?.participantId || undefined;
     let r;
@@ -275,7 +356,12 @@ class Room {
         r = await api('/api/create', { method: 'POST', body: { name: it.name || 'Meeting', participantName: name, eventId: it.eventId, venue: it.venue || undefined, code: it.venue ? (it.code || this.code || undefined) : undefined, stage: !!it.stage, speakerSeats: it.speakerSeats, waitingRoom: !!it.waitingRoom, meetingAccessMode: it.meetingAccessMode, meetingDurationMin: it.meetingDurationMin, meetingEntryPriceCredits: it.meetingEntryPriceCredits, device: deviceKind() } });
       } catch (e) {
         if (e.status === 401) { requireLogin(); return; }
-        if (e.status === 409 && (e.data?.code || it.code)) { this.code = e.data?.code || it.code; sessionStorage.removeItem('venue.intent'); return this.join({ name, mic, cam, creating: false }); }
+        if (e.status === 409 && e.data?.activeMeeting?.historyId) {
+          const { historyId } = e.data.activeMeeting;
+          toast(e.message, { icon: 'alert', group: 'admin', ms: 10000, action: { label: 'Open session', run: () => navigate('/session/' + historyId) } });
+          return;
+        }
+        if (e.status === 409 && (e.data?.code || it.code)) { this.code = e.data?.code || it.code; sessionStorage.removeItem('venue.intent'); return this.join({ name, spk, creating: false }); }
         throw e;
       }
       sessionStorage.removeItem('venue.intent');
@@ -285,35 +371,50 @@ class Room {
       history.replaceState({}, '', '/' + fmtCode(r.code));
     } else {
       try {
-        r = await api('/api/join', { method: 'POST', body: { code: this.code, participantName: name, key: this.params.key, participantId: pid, device: deviceKind() } });
+        r = await api('/api/join', { method: 'POST', body: { code: this.code, participantName: name, key: this.params.key, participantId: pid, wsCredential: saved?.wsCredential, device: deviceKind() } });
       } catch (e) {
         if (e.status === 401 && e.data?.signInRequired) { requireLogin(); return; }
         if (e.status === 404 && this.event && this.event.isHost) {
-          if (await confirmDlg('This event isn’t live yet. Start it now?', { ok: 'Go live' })) { this.intent = { create: true, eventId: this.event.id, name: this.event.title, stage: this.event.category !== 'meeting', speakerSeats: this.event.speakerSeats, code: this.event.code, meetingAccessMode: this.event.meetingAccessMode, meetingDurationMin: this.event.meetingDurationMin, meetingEntryPriceCredits: this.event.meetingEntryPriceCredits }; return this.join({ name, mic, cam, creating: true }); }
+          if (await confirmDlg('This event isn’t live yet. Start it now?', { ok: 'Go live' })) { this.intent = { create: true, eventId: this.event.id, name: this.event.title, stage: this.event.category !== 'meeting', speakerSeats: this.event.speakerSeats, code: this.event.code, meetingAccessMode: this.event.meetingAccessMode, meetingDurationMin: this.event.meetingDurationMin, meetingEntryPriceCredits: this.event.meetingEntryPriceCredits }; return this.join({ name, spk, creating: true }); }
         }
-        if (e.status === 404 && this.venueOwnerSlug) { this.intent = { create: true, venue: this.venueOwnerSlug, code: this.code, waitingRoom: true, name: this.venueName || 'Meeting' }; return this.join({ name, mic, cam, creating: true }); }
+        if (e.status === 404 && this.venueOwnerSlug) { this.intent = { create: true, venue: this.venueOwnerSlug, code: this.code, waitingRoom: true, name: this.venueName || 'Meeting' }; return this.join({ name, spk, creating: true }); }
         if (e.status === 404 && this.event) throw new Error('This event hasn’t started yet - we’ll be here when it goes live.');
         if (e.status === 403 && e.data && e.data.ticketRequired && e.data.eventSlug) { toast('You need a ticket for this event', { icon: 'ticket' }); location.assign('/e/' + e.data.eventSlug); return; }
         throw e;
       }
       if (this.params.key) this.inviteKey = this.params.key;
     }
+    if (!this.alive) return;
     this.joinRes = r;
     this.billingFreeUntil = Number(r.freeUntilMs || 0) || null;
     this.paidEntry = r.paidEntry || this.paidEntry || null;
     this.me = { id: r.participantId, name, role: r.role || 'participant' };
     this.wsCredential = r.wsCredential;
     saveRoom(this.code, { participantId: r.participantId, wsCredential: r.wsCredential, name });
-    this.want = { mic, cam, spk };
+    this.want = { spk };
     if (r.status === 'WAITING') return this.waitingScreen(r);
     this.enter(r);
   }
   waitingScreen(r) {
+    this.cleanupPrejoin?.({ keepInputs: true });
     this.view.replaceChildren(h('div', { class: 'waiting' }, h('div', { class: 'wait-orb', html: LOGO(64) }), h('h2', null, r.venue ? `You’re at ${r.venue.name}` : 'Waiting for the host to let you in'), h('p', { class: 'muted' }, r.venue ? `The host will let you in to ${r.name || 'the meeting'} shortly - this venue always uses a waiting room.` : r.paidEntry?.enabled ? (r.paidEntry.model === 'usage' ? 'The host must accept you. You will be billed per minute from your credits once you are in.' : `The host must accept you. ${r.paidEntry.paid ? 'Your entry is paid; rejoining this meeting will not charge you again.' : `${r.paidEntry.entryCredits} credits will be charged when the host accepts you.`}`) : `${r.name || fmtCode(this.code)} · we’ll bring you in automatically.`),
       h('div', { class: 'dots-loader' }, h('i'), h('i'), h('i')), h('button', { class: 'btn ghost', onclick: () => { this.destroy(); navigate('/'); } }, 'Cancel')));
     this.waitingMode = true;
     this.connectWs((m) => {
-      if (m.type === 'admitted') { this.waitingMode = false; chime(880); api('/api/join', { method: 'POST', body: { code: this.code, participantName: this.me.name, participantId: this.me.id, key: this.params.key, device: deviceKind() } }).then((r2) => { this.wsCredential = r2.wsCredential || this.wsCredential; this.joinRes = r2; this.ws && this.ws.close(); this.ws = null; this.enter(r2); }).catch(toastErr); return true; }
+      if (m.type === 'admitted') {
+        chime(880);
+        api('/api/join', { method: 'POST', body: { code: this.code, participantName: this.me.name, participantId: this.me.id, wsCredential: this.wsCredential, key: this.params.key, device: deviceKind() } }).then((r2) => {
+          this.waitingMode = false;
+          this.wsCredential = r2.wsCredential || this.wsCredential;
+          saveRoom(this.code, { participantId: this.me.id, wsCredential: this.wsCredential, name: this.me.name });
+          this.joinRes = r2;
+          const waitingSocket = this.ws;
+          this.ws = null;
+          waitingSocket?.close();
+          this.enter(r2);
+        }).catch(toastErr);
+        return true;
+      }
       if (m.type === 'admission-payment-failed') { toast(m.reason || 'The host could not admit you. Check your wallet and ask them to try again.', { icon: 'wallet', group: 'people', ms: 7000 }); return true; }
       if (m.type === 'declined') { this.view.replaceChildren(h('div', { class: 'waiting' }, h('h2', null, 'The host declined your request'), h('a', { class: 'btn primary', href: '/' }, 'Back home'))); this.destroy(); return true; }
       return false;
@@ -381,8 +482,9 @@ Object.assign(Room.prototype, {
     finally { this.billingClaimBusy = false; }
   },
   enter(r) {
+    if (!this.alive) return;
     this.creditControl?.unsubscribe();
-    this.cleanupPrejoin && this.cleanupPrejoin();
+    this.cleanupPrejoin?.({ keepInputs: true });
     this.inRoom = true;
     this.eventId = r.eventId || this.eventId || (this.event && this.event.id) || null;
     this.settings = { ...(this.settings || {}), certs: r.certs || (this.settings && this.settings.certs) || {} };
@@ -398,6 +500,7 @@ Object.assign(Room.prototype, {
     this.content = r.content || null; this.scripture = null; this.stageView = null;
     this.layout = lsGet('venue.layout', 'grid'); this.pinned = null; this.mirror = lsGet('venue.mirror', true);
     this.isMobile = isMobile(); this.showCaptions = extraPref('showMeetingCaptions', lsGet('venue.showCaptions', false)); this.remoteRecorders = new Set();
+    this.cameraSwitchOnMobile = matchMedia('(pointer: coarse)').matches;
     this.myBoard = lsGet('venue.myboard2', null) || { strokes: lsGet('venue.myboard', []) }; this.myBoardRef = state.user ? lsGet('venue.myboard.ref', null) : null; this.boardSharing = false; this.teamStrokes = [];
     this.peopleMap = new Map(); this.setPeople(r.participants || []);
     this.startedAt = Date.now(); this.recording = null; this.transcribe = false;
@@ -406,9 +509,15 @@ Object.assign(Room.prototype, {
       onTrackGone: (id, track, source) => this.onTrackGone(id === '__local' ? this.me.id : id, track, source),
       onSpeakers: (ids) => { this.speaking = new Set(ids); this.stageR.paintAll(); if (this.panel.tab === 'people') this.panel.refresh(); },
       onQuality: (id, q) => { this.quality[id] = String(q).toLowerCase(); this.stageR.paintAll(); },
-      onState: (s) => { this.mediaStatus = s; this.paintHead(); if (s === 'disconnected' && this.alive && !this.switchingRoom) this.netBanner(true, 'Media disconnected - reconnecting…'); else if (s === 'connected') this.netBanner(false); },
-      onLocal: () => { this.stageR.paintAll(); refreshBar(); this.paintHead(); },
+      onState: (status, reason) => this.onMediaState(status, reason),
+      onLocal: ({ mic }) => {
+        if (!mic) this.captioner?.onMic(false);
+        this.stageR.paintAll(); refreshBar(); this.paintHead();
+      },
     });
+    // Keep staging captures in their current state. They stay local until the user turns them on.
+    this.media.prepareInputs(this.prejoinInputs || [], { preserveEnabled: true });
+    this.prejoinInputs = null;
     this.captioner = new Captioner(this);
     // Voice typing in the / bar: muted -> local-only capture (never published); mic open -> clone of the
     // published track, or your own caption lines when captions are already transcribing you.
@@ -425,9 +534,11 @@ Object.assign(Room.prototype, {
     this.panel = createPanel(this);
     this.stageR = createStage(this);
     this.buildUi();
+    trackLiveMeeting(this);
     this.connectWs();
-    this.connectMedia().then(() => {
-      this.applyWant();
+    if (this.want?.spk === false) this.setCallMuted(true, { silent: true });
+    this.mediaReady = this.connectMedia().then(() => {
+      if (!this.alive) return;
       saveWorkingPair(devicePrefs());
       this.stopDeviceWatch && this.stopDeviceWatch();
       this.stopDeviceWatch = startWatchdog(this);
@@ -435,6 +546,10 @@ Object.assign(Room.prototype, {
       bindMediaSession(this);
     });
     this.registerCmds();
+    if (this.cameraSwitchOnMobile) {
+      this.onCameraDeviceChange = () => { this.cameraDevices = null; this.refreshCameraDevices(); };
+      navigator.mediaDevices?.addEventListener?.('devicechange', this.onCameraDeviceChange);
+    }
     this.tick = setInterval(() => this.paintHead(), 1000);
     if (this.me.role === 'host' && this.billingFreeUntil) {
       this.billingSyncTimer = setInterval(() => this.syncBilling(), 8000);
@@ -444,11 +559,11 @@ Object.assign(Room.prototype, {
     this.onUnload = () => {
       try { if (this.recorder && this.recorder.state !== 'idle') this.recorder.trySave(); } catch { /* may be blocked */ }
       this.announceRecording(false);
-      navigator.sendBeacon && navigator.sendBeacon('/api/leave', new Blob([JSON.stringify({ code: this.code, participantId: this.me.id })], { type: 'application/json' }));
+      navigator.sendBeacon && navigator.sendBeacon('/api/leave', new Blob([JSON.stringify({ code: this.code, participantId: this.me.id, wsCredential: this.wsCredential })], { type: 'application/json' }));
     };
     window.addEventListener('pagehide', this.onUnload);
     this.onResize = () => { const m = isMobile(); if (m !== this.isMobile) { this.isMobile = m; this.renderStage(true); } }; window.addEventListener('resize', this.onResize);
-    if (this.peopleMap.size <= 1) setTimeout(() => this.peopleMap.size <= 1 && this.alive && toast('You’re the first one here - share the invite to bring people in', { icon: 'userPlus', group: 'people', ms: 5000 }), 1500);
+    if (this.peopleMap.size <= 1) setTimeout(() => this.peopleMap.size <= 1 && this.alive && toast('You’re first here. Share an invite.', { icon: 'userPlus', group: 'people', ms: 4000 }), 1500);
     bindMediaSession(this);
   },
   setPeople(list) { this.peopleMap = new Map(list.filter((p) => p.status !== 'WAITING').map((p) => [p.id, p])); const mp = this.peopleMap.get(this.me.id); if (mp) this.me.role = mp.role; if (this.remoteRecorders) for (const id of [...this.remoteRecorders]) if (!this.peopleMap.has(id)) this.remoteRecorders.delete(id); this.maybeAutoRecord && this.maybeAutoRecord(); },
@@ -579,18 +694,42 @@ Object.assign(Room.prototype, {
     if (this.isMod() && this.security?.forceLayout) this.send('force-layout', { layout: l, presentKey: this.stageR?.presentKey || null, pick: this.stageR?.pick || null });
     if (!fromHost) toast({ grid: 'Grid view', spotlight: 'Spotlight view', speaker: 'Speaker view', screenshare: 'Screenshare view' }[l] || 'Layout', { icon: l === 'grid' ? 'grid' : l === 'spotlight' ? 'spotlight' : 'speaker', group: 'media', ms: 1200 });
   },
-  pin(id) { this.pinned = id; if (id && this.layout === 'grid') this.layout = 'spotlight'; if (id && this.stageR.screens().length) return this.stageR.setPick('cameras'); this.renderStage(true); },
-  applyWant() { const w = this.want || {}; if (w.spk === false) this.setCallMuted(true, { silent: true }); if (!this.isSpeaker(this.me.id)) return; if (w.mic && this.perm('microphone')) this.toggleMic(true); if (w.cam && this.perm('camera')) this.toggleCam(true); },
-  applyPerms() { if (!this.perm('microphone') && this.media.mic) this.media.setMic(false); if (!this.perm('camera') && this.media.cam) this.media.setCam(false); if (!this.perm('screenShare') && this.media.sharing) this.toggleShare(false); },
+  pin(id) {
+    this.pinned = id;
+    if (id && (this.layout === 'grid' || this.layout === 'screenshare')) {
+      this.layout = 'spotlight';
+      this.paintHead();
+    }
+    if (id && this.stageR.screens().length) this.stageR.setPick('cameras');
+    else this.renderStage(true);
+  },
+  applyPerms() {
+    if (!this.perm('microphone') && (this.media.mic || this.media.pendingInputs.has('audio'))) this.media.setMic(false);
+    if (!this.perm('camera') && (this.media.cam || this.media.pendingInputs.has('video'))) this.media.setCam(false);
+    if (!this.perm('screenShare') && this.media.sharing) this.toggleShare(false);
+  },
   promoted() { this.reconnectMedia(true); this.maybeAutoRecord && this.maybeAutoRecord(); },
   demoted() { this.media.setMic(false).catch(() => {}); this.media.setCam(false).catch(() => {}); if (this.media.sharing) this.toggleShare(false); },
 
   /* --------------------------------------------------------------- media */
+  onMediaState(status, reason) {
+    if (!this.alive || this._leaving) return;
+    this.mediaStatus = status;
+    this.paintHead();
+    if (status === 'connected') {
+      this.netBanner(false);
+    } else if (status === 'disconnected' && !this.switchingRoom
+      && !(this.endingUntil > Date.now()) && !this.media.isExpectedDisconnect(reason)) {
+      this.netBanner(true, 'Media disconnected - reconnecting…');
+    }
+  },
   async connectMedia(roomOverride) {
     if (!this.config.livekitConfigured) { await this.media.fallback(); this.mediaStatus = 'local'; this.netNote = 'Live audio/video server not configured - local preview only'; this.paintHead(); return; }
     try {
       const t = await api('/api/livekit-token', { method: 'POST', body: { code: this.code, participantId: this.me.id, participantName: this.me.name, wsCredential: this.wsCredential, room: roomOverride || undefined } });
+      if (!this.alive) return;
       await this.media.connect({ url: t.url, token: t.token, media: t.media || this.config.media });
+      if (!this.alive) { await this.media.disconnect(); return; }
       const lr = this.media.room;
       if (lr && lr.canPlaybackAudio === false) this.audioBlocked();
       if (lr) lr.on && lr.on('audioPlaybackChanged', () => { if (lr.canPlaybackAudio === false) this.audioBlocked(); });
@@ -598,14 +737,34 @@ Object.assign(Room.prototype, {
       lr && lr.remoteParticipants && lr.remoteParticipants.forEach((rp) => rp.trackPublications.forEach((pub) => pub.track && pub.isSubscribed && this.onTrack(rp.identity, pub.track, pub.source)));
       this.captioner && this.captioner.autoSync();
       this.maybeAutoRecord();
-    } catch (e) { console.warn('media', e); toast('Couldn’t connect audio/video - retrying from Tools › Diagnostics', { icon: 'wifi', group: 'media' }); await this.media.fallback().catch(() => {}); }
+    } catch (e) {
+      if (!this.alive) return;
+      console.warn('media', e);
+      toast('Couldn’t connect audio/video - retrying from Tools › Diagnostics', { icon: 'wifi', group: 'media' });
+      await this.media.disconnect({ keepInputs: true });
+      if (this.alive) await this.media.fallback().catch(() => {});
+    }
   },
   audioBlocked() {
     if (this.audioBtn) return;
     this.audioBtn = h('button', { class: 'audio-unlock btn primary', onclick: async () => { await this.media.room.startAudio().catch(() => {}); this.audioBtn.remove(); this.audioBtn = null; }, html: icon('volume', { size: 18 }) + '<span>Tap to hear the room</span>' });
     this.root.append(this.audioBtn);
   },
-  async reconnectMedia(silent) { this.switchingRoom = true; this.stopDeviceWatch && this.stopDeviceWatch(); await this.media.disconnect().catch(() => {}); this.audioEls && this.audioEls.forEach((a) => a.remove()); this.audioEls = new Map(); await this.connectMedia(this.breakoutRoom); this.switchingRoom = false; this.stopDeviceWatch = startWatchdog(this); if (!silent) toast('Media reconnected', { icon: 'refresh', group: 'settings' }); },
+  async reconnectMedia(silent) {
+    this.switchingRoom = true;
+    this.captioner?.onMic(false);
+    this.stopDeviceWatch?.();
+    this.mediaReady = this.media.disconnect({ keepInputs: true }).then(async () => {
+      if (!this.alive) return;
+      this.audioEls?.forEach((a) => a.remove());
+      this.audioEls = new Map();
+      await this.connectMedia(this.breakoutRoom);
+      if (!this.alive) return;
+      this.stopDeviceWatch = startWatchdog(this);
+      if (!silent) toast('Media reconnected', { icon: 'refresh', group: 'settings' });
+    }).finally(() => { this.switchingRoom = false; });
+    await this.mediaReady;
+  },
   onTrack(id, track, source) {
     if (track.kind === 'audio') {
       if (id === this.me.id) return;
@@ -623,11 +782,13 @@ Object.assign(Room.prototype, {
     this.stageR.clearTrack(id, source);
   },
   async toggleMic(force) {
+    await this.mediaReady;
+    if (!this.alive) return;
     const on = typeof force === 'boolean' ? force : !this.media.mic;
     if (on && !this.isSpeaker(this.me.id)) { toast('You’re in the audience - request to speak first', { icon: 'stage', group: 'engage' }); return; }
     if (on && !this.perm('microphone') && !this.isMod()) { toast('The host has disabled microphones', { icon: 'micOff' }); return; }
     if (on && this.meP()?.mutedByHost && !this.isMod()) this.send('unmute-self', {});
-    try { await this.media.setMic(on); this.captioner.onMic(on); this.captioner.autoSync(); roomMicChanged(); } catch (e) { toastErr(e); }
+    try { await this.media.setMic(on); this.captioner.autoSync(); roomMicChanged(); } catch (e) { toastErr(e); }
     this.changed();
     bindMediaSession(this);
     syncChrome(this);
@@ -656,12 +817,29 @@ Object.assign(Room.prototype, {
     this.setCallMuted(on);
   },
   async toggleCam(force) {
+    await this.mediaReady;
+    if (!this.alive) return;
     const on = typeof force === 'boolean' ? force : !this.media.cam;
     if (on && !this.isSpeaker(this.me.id)) { toast('You’re in the audience - request to speak first', { icon: 'stage', group: 'engage' }); return; }
     if (on && !this.perm('camera') && !this.isMod()) { toast('The host has disabled cameras', { icon: 'videoOff' }); return; }
-    try { await this.media.setCam(on); } catch (e) { toastErr(e); }
+    try {
+      if (await this.media.setCam(on)) await this.refreshCameraDevices();
+    } catch (e) { toastErr(e); }
     this.changed();
     bindMediaSession(this);
+  },
+  async refreshCameraDevices() {
+    if (!this.cameraSwitchOnMobile || !this.media.cam) return;
+    const { videoinput } = await listDevices();
+    if (!this.alive) return;
+    this.cameraDevices = videoinput;
+    refreshBar();
+  },
+  async switchCamera() {
+    if (!this.alive || !this.cameraSwitchOnMobile || !this.media.cam || this.media.cameraSwitch) return;
+    try { await this.media.switchCamera(this.media.nextCamera(this.cameraDevices || [])); }
+    catch { if (this.alive) toast('Couldn’t switch cameras', { icon: 'alert', group: 'media' }); }
+    if (this.alive) this.changed();
   },
   async toggleShare(force) {
     if (typeof force !== 'boolean' && this.media.sharing) return this.confirmStopShare();
@@ -913,12 +1091,14 @@ Object.assign(Room.prototype, {
     }
     const lay = (l, ic, tip) => h('button', { class: 'seg-b', 'data-lay': l, 'data-group': 'media', 'data-tip': tip, type: 'button', onclick: () => this.setLayout(l), html: icon(ic, { size: 20 }) });
     this.headEl.replaceChildren(
+      h('div', { class: 'rh-info' },
       h('a', { class: 'rh-logo', href: '/', 'aria-label': '1venue home', onclick: (e) => { e.preventDefault(); this.leave(); }, html: LOGO(26) }),
       h('div', { class: 'rh-title' }, h('b', { class: 'ellipsis' }, this.roomName), h('div', { class: 'tiny muted row gap-xs' }, h('span', { class: 'rh-timer' }, tstr), '·', h('button', { class: 'linkish', type: 'button', 'data-tip': 'Copy room code', 'data-group': 'people', onclick: () => copy(location.origin + '/' + fmtCode(this.code)).then(() => toast('Link copied', { icon: 'link' })) }, fmtCode(this.code)))),
       h('span', { class: 'pill rec rh-rec', hidden: !this.anyoneRecording() }, h('i', { class: 'rec-dot' }), 'Recording'),
       h('span', { class: 'pill rh-call-muted', hidden: !this.callMuted }, 'Call muted'),
-      h('span', { class: 'pill rh-lock', 'data-group': 'admin', hidden: true, html: icon('lock', { size: 13 }) }),
+      h('span', { class: 'pill rh-lock', 'data-group': 'admin', hidden: true, html: icon('lock', { size: 13 }) })),
       h('div', { class: 'grow' }),
+      h('div', { class: 'rh-controls' },
       this.creditControl.badge,
       h('div', { class: 'seg rh-lay hide-sm' }, lay('grid', 'grid', 'Grid'), lay('spotlight', 'spotlight', 'Spotlight'), lay('speaker', 'speaker', 'Speaker'), lay('screenshare', 'screen', 'Screenshare')),
       h('button', { class: 'icon-btn rh-cams', 'data-group': 'media', 'data-tip': 'Cameras on the big screen', 'aria-label': 'Cameras', type: 'button', hidden: true, onclick: () => this.stageR.setPick(this.stageR.pick === 'cameras' ? null : 'cameras'), html: icon('video', { size: 16 }) }),
@@ -926,9 +1106,9 @@ Object.assign(Room.prototype, {
       ibtn(this.callMuted ? 'volumeOff' : 'volume', this.callMuted ? 'Unmute call audio' : 'Mute call audio', () => this.toggleCallAudio(), { group: 'media', cls: 'rh-spk' + (this.callMuted ? ' off' : '') }),
       ibtn('userPlus', 'Invite', () => this.invite(), { group: 'people', cls: 'rh-invite hide-xs' }),
       this.bellBtn = h('button', { class: 'icon-btn rh-bell', 'data-tip': 'Activity', type: 'button', onclick: () => this.openActivity(), html: icon('bell', { size: 16 }) + '<em class="badge rh-bell-badge"></em>' }),
-      ibtn('pip', 'Pop out', () => this.popOutMeeting(), { group: 'media', cls: 'rh-pip hide-xs', kbd: 'O' }),
+      ibtn('pip', 'Picture-in-Picture', () => this.popOutMeeting(), { group: 'media', cls: 'rh-pip', kbd: 'O' }),
       this.menuBtn = h('button', { class: 'icon-btn rh-menu', 'data-group': 'nav', 'data-tip': 'Meeting menu', 'aria-label': 'Meeting menu', 'aria-haspopup': 'menu', type: 'button', onclick: () => this.openRoomMenu(), html: icon('menu', { size: 19 }) }),
-      ibtn('phoneOff', 'Leave', () => this.leaveMenu(), { group: 'danger', cls: 'danger' }));
+      ibtn('phoneOff', 'Leave', () => this.leaveMenu(), { group: 'danger', cls: 'danger' })));
     this.paintHead(); this.updateBell && this.updateBell();
   },
   openRoomMenu() {
@@ -956,7 +1136,7 @@ Object.assign(Room.prototype, {
       { label: `People (${this.peopleMap.size})`, icon: 'users', group: 'people', run: () => this.panel.toggle('people') },
       { label: 'Invite people', icon: 'userPlus', group: 'people', run: () => this.invite() },
       { label: this.callMuted ? 'Unmute call audio' : 'Mute call audio', icon: this.callMuted ? 'volumeOff' : 'volume', group: 'media', run: () => this.toggleCallAudio() },
-      { label: 'Pop out', icon: 'pip', group: 'media', kbd: 'O', run: () => this.popOutMeeting() },
+      { label: 'Picture-in-Picture', icon: 'pip', group: 'media', kbd: 'O', run: () => this.popOutMeeting() },
       { label: 'Fullscreen', icon: 'maximize', group: 'media', run: () => this.fullscreen() },
     ].filter(Boolean));
   },
@@ -1014,29 +1194,7 @@ Object.assign(Room.prototype, {
       h('label', { class: 'switch-row' }, h('span', { class: 'grow' }, 'Mirror my camera'), h('span', { class: 'switch' }, h('input', { type: 'checkbox', checked: this.mirror, onchange: (e) => { this.mirror = e.target.checked; lsSet('venue.mirror', this.mirror); this.stageR?.paintAll(); } }), h('span'))),
       h('label', { class: 'field' }, h('span', { class: 'lbl' }, 'Screen share quality'), h('select', { class: 'input', onchange: (e) => lsSet('venue.shareQuality', e.target.value) }, [['auto', 'Auto (balanced)'], ['text', 'Sharp text & slides'], ['motion', 'Smooth video']].map(([v, l]) => h('option', { value: v, selected: lsGet('venue.shareQuality', 'auto') === v }, l))))));
   },
-  async pip() {
-    if (window.documentPictureInPicture) {
-      try {
-        if (this.pipWin) { this.pipWin.close(); return; }
-        const w = await documentPictureInPicture.requestWindow({ width: 380, height: 300 });
-        this.pipWin = w;
-        [...document.styleSheets].forEach((ss) => { try { const st = w.document.createElement('style'); st.textContent = [...ss.cssRules].map((r) => r.cssText).join('\n'); w.document.head.append(st); } catch { const l = w.document.createElement('link'); l.rel = 'stylesheet'; l.href = ss.href; w.document.head.append(l); } });
-        w.document.documentElement.dataset.theme = document.documentElement.dataset.theme;
-        w.document.body.className = 'pip-body';
-        const stageEl = this.stageR.el; const ph = h('div', { class: 'pip-placeholder' }, h('span', { html: icon('pip', { size: 28 }) }), 'Playing in picture-in-picture', h('button', { class: 'btn sm', onclick: () => w.close() }, 'Bring back'));
-        stageEl.replaceWith(ph);
-        const mini = w.document.createElement('div'); mini.className = 'pip-dock';
-        const mk = (ic, fn, on) => { const b = w.document.createElement('button'); b.className = 'icon-btn' + (on() ? '' : ' off'); b.innerHTML = icon(ic(), { size: 18 }); b.onclick = async () => { await fn(); b.innerHTML = icon(ic(), { size: 18 }); b.className = 'icon-btn' + (on() ? '' : ' off'); }; return b; };
-        mini.append(mk(() => (this.media.mic ? 'mic' : 'micOff'), () => this.toggleMic(), () => this.media.mic), mk(() => (this.media.cam ? 'video' : 'videoOff'), () => this.toggleCam(), () => this.media.cam), mk(() => (this.callMuted ? 'volumeOff' : 'volume'), () => this.toggleCallAudio(), () => !this.callMuted), mk(() => 'hand', () => this.raiseHand(), () => true), mk(() => 'phoneOff', () => { w.close(); this.leave(); }, () => true));
-        w.document.body.append(stageEl, mini);
-        w.addEventListener('pagehide', () => { ph.replaceWith(stageEl); this.pipWin = null; this.renderStage(true); });
-        return;
-      } catch (e) { console.warn('docPiP', e); }
-    }
-    const v = [...this.stageR.el.querySelectorAll('video')].find((x) => x.srcObject && x.readyState >= 2 && !x.closest('.tile[data-id="' + this.me.id + '"]')) || this.stageR.el.querySelector('video');
-    if (!v || !document.pictureInPictureEnabled) return toast('Picture-in-picture needs someone’s video on screen', { icon: 'pip' });
-    try { if (document.pictureInPictureElement) await document.exitPictureInPicture(); else await v.requestPictureInPicture(); } catch (e) { toastErr(e); }
-  },
+
   /* boards / timeline / breakouts */
   openMyBoard() { this.stageView = this.stageView === 'my-board' ? null : 'my-board'; this.renderStage(true); refreshBar(); },
   openTeamBoard() { this.stageView = this.stageView === 'team-board' ? null : 'team-board'; this.renderStage(true); refreshBar(); },
@@ -1102,23 +1260,34 @@ Object.assign(Room.prototype, {
     s.body.append(h('div', { class: 'stack' }, h('button', { class: 'btn block', onclick: () => { s.close(); this.leave(); }, html: icon('logout', { size: 16 }) + 'Leave (room stays open)' }),
       h('button', { class: 'btn danger block', onclick: () => { s.close(); this.endForAll(); }, html: icon('phoneOff', { size: 16 }) + 'End for everyone' })));
   },
-  async endForAll() { if (await confirmDlg('End the session for everyone? Transcripts and summaries will be saved.', { ok: 'End session', danger: true })) this.send('end-meeting', {}); },
+  async endForAll() {
+    if (!await confirmDlg('End the session for everyone? Transcripts and summaries will be saved.', { ok: 'End session', danger: true })) return;
+    this.endingUntil = Date.now() + 10000;
+    this.send('end-meeting', {});
+  },
   async leave() {
     if (!(await confirmDlg('Leave this meeting? You will be disconnected from the call. You can rejoin while it is still active.', { ok: 'Leave meeting', danger: true }))) return;
     this._leaving = true;
     if (this.recorder.state !== 'idle') { this.announceRecording(false); this.recorder.stop(); await new Promise((r) => setTimeout(r, 600)); }
-    api('/api/leave', { method: 'POST', body: { code: this.code, participantId: this.me.id } }).catch(() => {});
+    api('/api/leave', { method: 'POST', body: { code: this.code, participantId: this.me.id, wsCredential: this.wsCredential } }).catch(() => {});
     const s = roomsStore(); delete s[this.code]; localStorage.setItem('venue.rooms', JSON.stringify(s));
     this.destroy(); navigate(state.user ? '/dashboard' : '/'); setTimeout(() => maybeShowBanner('after-room'), 1200);
   },
   ended(m) {
+    if (!this.alive) return;
     this._leaving = true;
-    if (this.recorder.state !== 'idle') { this.announceRecording(false); this.recorder.stop(); }
+    const openWallet = m.reason === 'credits-exhausted' && this.me?.role === 'host';
+    if (this.recorder.state !== 'idle') {
+      this.announceRecording(false);
+      if (m.historyId && !openWallet) this.recorder.stopForSession(m.historyId);
+      else this.recorder.stop();
+    }
     const s = roomsStore(); delete s[this.code]; localStorage.setItem('venue.rooms', JSON.stringify(s));
     this.destroy();
     refreshCredits();
-    toast(m.reason === 'credits-exhausted' ? 'The meeting ended because the host ran out of credits.' : m.reason === 'credits-required' ? 'The free 15 minutes ended. Sign in and use credits before starting another meeting.' : 'The session has ended', { icon: 'phoneOff', ms: 7000 });
-    if (m.reason === 'credits-exhausted' && this.me?.role === 'host') { navigate('/wallet'); return; }
+    const creditEnded = m.reason === 'credits-exhausted' || m.reason === 'credits-required';
+    toast(m.reason === 'credits-exhausted' ? 'The meeting ended because the host ran out of credits.' : m.reason === 'credits-required' ? 'The free 15 minutes ended. Sign in and use credits before starting another meeting.' : 'The session has ended', { icon: 'phoneOff', ms: creditEnded ? 7000 : 3000 });
+    if (openWallet) { navigate('/wallet'); return; }
     navigate(m.historyId ? '/session/' + m.historyId : m.eventSlug ? '/e/' + m.eventSlug : '/'); setTimeout(() => maybeShowBanner('after-room'), 1500);
   },
   kicked(m) {
@@ -1131,13 +1300,15 @@ Object.assign(Room.prototype, {
     releaseSession(this);
     if (this._visPip) document.removeEventListener('visibilitychange', this._visPip);
     this.stopDeviceWatch && this.stopDeviceWatch();
+    if (this.onCameraDeviceChange) navigator.mediaDevices?.removeEventListener?.('devicechange', this.onCameraDeviceChange);
     this.creditControl?.unsubscribe();
     this.cleanupPrejoin && this.cleanupPrejoin();
+    this.prejoinInputs?.forEach((track) => track.stop());
+    this.prejoinInputs = null;
     clearInterval(this.tick); clearInterval(this.billingSyncTimer); clearInterval(this.paidEntrySyncTimer); window.removeEventListener('keydown', this.onKey); window.removeEventListener('pagehide', this.onUnload); window.removeEventListener('resize', this.onResize);
     try { this.ws && this.ws.close(); } catch { /* */ }
     this.captioner && this.captioner.stop(); this.media && this.media.disconnect().catch(() => {});
     setRoomBridge(null);
-    this.pipWin && this.pipWin.close();
     unregisterCommands('room');
     if (this.onFsChange) { document.removeEventListener('fullscreenchange', this.onFsChange); document.documentElement.classList.remove('room-fs'); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
     this.stopShareEl && this.stopShareEl.remove();
@@ -1151,9 +1322,8 @@ Object.assign(Room.prototype, {
     const map = { m: () => this.toggleMic(), v: () => this.toggleCam(), s: () => this.toggleShare(), h: () => this.raiseHand(), c: () => this.panel.toggle('chat'), p: () => this.panel.toggle('people'), e: () => this.panel.toggle('engage'), t: () => this.panel.toggle('tools'), g: () => this.cycleLayout(1), f: () => this.fullscreen(), i: () => this.invite() };
     if (map[k]) { e.preventDefault(); map[k](); }
   },
-  popOutMeeting() {
-    if (typeof documentPictureInPicture !== 'undefined') return startAutoPip(this, 'command');
-    return this.pip();
+  popOutMeeting(reason = 'command') {
+    return startAutoPip(this, reason);
   },
   // Fullscreen the whole page (not just .room): keeps the soft site background, the top rail and the
   // dynamic search / command bar, plus menus & toasts that live on <body>. CSS pads it (html.room-fs).
@@ -1230,6 +1400,9 @@ Object.assign(Room.prototype, {
     const cmds = [
       { id: 'r-mic', label: 'Microphone on/off', short: () => (R.media.mic ? 'Mute' : 'Unmute'), icon: () => (R.media.mic ? 'mic' : 'micOff'), group: 'media', kbd: 'M', active: () => R.media.mic, keywords: 'mute unmute audio voice talk sound', run: () => R.toggleMic() },
       { id: 'r-cam', label: 'Camera on/off', short: () => (R.media.cam ? 'Stop video' : 'Video'), icon: () => (R.media.cam ? 'video' : 'videoOff'), group: 'media', kbd: 'V', active: () => R.media.cam, keywords: 'camera webcam face video', run: () => R.toggleCam() },
+      { id: 'r-switch-camera', label: 'Switch camera', short: 'Flip camera', icon: 'cameraSwitch', group: 'media',
+        when: () => R.cameraSwitchOnMobile && !!R.media.nextCamera(R.cameraDevices || []),
+        keywords: 'flip switch front back rear camera', run: () => R.switchCamera() },
       { id: 'r-spk', label: 'Mute call audio', short: () => (R.callMuted ? 'Call muted' : 'Mute call'), icon: () => (R.callMuted ? 'volumeOff' : 'volume'), group: 'media', active: () => !!R.callMuted, keywords: 'speaker volume mute call audio listen headphone deafen', run: () => R.toggleCallAudio() },
       { id: 'r-share', label: 'Share screen', short: () => (R.media.sharing ? 'Stop share' : 'Share'), icon: () => (R.media.sharing ? 'screenOff' : 'screen'), group: 'media', kbd: 'S', active: () => R.media.sharing, keywords: 'present screen share display slides', when: () => !R.stage.enabled || R.isSpeaker(R.me.id), run: () => R.toggleShare() },
       { id: 'r-hand', label: 'Raise hand / request to speak', short: () => (R.stage.enabled && !R.isSpeaker(R.me.id) ? ((R.stage.requests || []).some((q) => q.id === R.me.id) ? 'Queued' : 'Ask to speak') : R.meP()?.handRaised ? 'Lower' : 'Hand'), icon: () => (R.stage.enabled && !R.isSpeaker(R.me.id) ? 'stage' : 'hand'), group: 'engage', kbd: 'H', active: () => !!R.meP()?.handRaised || (R.stage.requests || []).some((q) => q.id === R.me.id), keywords: 'raise hand question speak stage queue mic request', run: () => R.raiseHand() },
@@ -1255,7 +1428,7 @@ Object.assign(Room.prototype, {
       { id: 'r-captions', label: 'Live captions & transcript', icon: 'captions', group: 'content', keywords: 'subtitles cc transcript speech text stt transcription yoruba igbo hausa pidgin', run: () => { if (!R.captioner.on) R.captioner.start(); R.panel.open('tools', 'captions'); } },
       { id: 'r-cc-toggle', label: 'Show/hide captions overlay', icon: 'captions', group: 'content', keywords: 'subtitles hide show', run: () => R.setShowCaptions(!R.showCaptions) },
       { id: 'r-record', label: 'Record on this device', icon: 'record', group: 'media', keywords: 'record recording save video audio capture', run: tool('record') },
-      { id: 'r-pip', label: 'Pop out', short: 'Pop out', icon: 'pip', group: 'media', kbd: 'O', keywords: 'pip float mini window popout', run: () => R.popOutMeeting() },
+      { id: 'r-pip', label: 'Picture-in-Picture', short: 'PiP', icon: 'pip', group: 'media', kbd: 'O', keywords: 'pip float mini window popout', run: () => R.popOutMeeting() },
       { id: 'r-invite', label: 'Invite people / QR code', icon: 'qr', group: 'people', kbd: 'I', keywords: 'invite link share qr code add people', run: () => R.invite() },
       { id: 'r-copy', label: 'Copy room link', icon: 'link', group: 'people', keywords: 'copy link url code', run: () => copy(location.origin + '/' + fmtCode(R.code)).then(() => toast('Link copied', { icon: 'link' })) },
       { id: 'r-bible', label: 'Bible', icon: 'bookOpen', group: 'faith', keywords: 'bible scripture verse kjv web passage sermon john psalm', run: tool('bible') },
@@ -1294,7 +1467,7 @@ Object.assign(Room.prototype, {
     const by = (id) => cmds.find((c) => c.id === id);
     setBarContext({
       placeholders: ['Search meeting controls…', 'Search people in this meeting…', 'Search scripture and verses…', 'Search sounds and reactions…', 'Search tools and shared content…'],
-      pinned: () => ['r-mic', 'r-cam', 'r-spk', 'r-share', 'r-hand', 'r-react', 'r-again', 'r-chat', 'r-people', 'r-engage', 'r-tools', 'r-layout', 'r-more', 'r-leave'].map(by),
+      pinned: () => ['r-mic', 'r-cam', 'r-switch-camera', 'r-spk', 'r-share', 'r-hand', 'r-react', 'r-again', 'r-chat', 'r-people', 'r-engage', 'r-tools', 'r-layout', 'r-more', 'r-leave'].map(by),
       dynamic: (q) => {
         const out = [];
         const em = q.match(/^(\p{Extended_Pictographic}\uFE0F?)$/u); if (em) out.push({ id: 'dyn-react', label: 'React ' + em[1], glyph: em[1], short: 'React', group: 'engage', run: () => R.react(em[1]) });
@@ -1322,7 +1495,7 @@ Object.assign(Room.prototype, {
       R.me.role !== 'host' ? it('heart', 'Send a gift', 'wallet', () => openGiftSheet({ eventId: (R.event && R.event.id), meetingCode: R.code })) : null,
       R.isMod() && R.recorder.state !== 'idle' ? it('download', 'Stop & save recording', 'media', () => { R.announceRecording(false); R.recorder.stop(); }) : null,
       it('record', 'Record', 'media', () => R.panel.open('tools', 'record')),
-      it('pip', 'Pop out', 'media', () => R.popOutMeeting()),
+      it('pip', 'Picture-in-Picture', 'media', () => R.popOutMeeting()),
       it('qr', 'Invite & QR', 'people', () => R.invite()),
       it('pen', 'My board', 'content', () => R.openMyBoard()),
       it('board', 'Team board', 'content', () => R.openTeamBoard()),

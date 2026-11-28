@@ -45,8 +45,7 @@ export function createStage(R) {
       h('div', { class: 'tile-av' }), video,
       h('div', { class: 'tile-meta' }, h('span', { class: 'tile-mic' }), h('b', { class: 'tile-name ellipsis' }), h('span', { class: 'tile-q' })),
       h('div', { class: 'tile-badges' }),
-      kind === 'screen' ? null : h('button', { class: 'tile-more', type: 'button', 'aria-label': 'More', 'data-tip': 'More', onclick: (e) => { e.stopPropagation(); tileMenu(e.currentTarget, id); }, html: icon('more', { size: 14 }) }),
-      kind === 'screen' ? null : h('button', { class: 'tile-pin icon-btn sm glass', type: 'button', 'data-tip': 'Pin', 'data-group': 'media', onclick: (e) => { e.stopPropagation(); R.pin(R.pinned === id ? null : id); }, html: icon('pin', { size: 14 }) }));
+      kind === 'screen' ? null : h('button', { class: 'tile-more', type: 'button', 'aria-label': 'More', 'data-tip': 'More', onclick: (e) => { e.stopPropagation(); tileMenu(e.currentTarget, id); }, html: icon('more', { size: 14 }) }));
     // Clicking a sharer's small card puts their screen on the big stage.
     if (kind !== 'screen') tile.addEventListener('click', (e) => { if (e.target.closest('button')) return; const sc = tiles.get(id + ':screen'); if (sc && sc.track) setPick(id); });
     t = { el: tile, video, kind, id, track: null };
@@ -57,6 +56,7 @@ export function createStage(R) {
     const p = R.p(t.id) || (t.id === R.me.id ? R.me : { name: 'Guest' });
     const st = R.mediaState(t.id);
     const self = t.id === R.me.id;
+    t.el.classList.toggle('mirror', self && t.kind === 'camera' && mirrorCamera());
     t.el.querySelector('.tile-name').textContent = (t.kind === 'screen' ? `${p.name}’s screen` : p.name + (self ? ' (you)' : ''));
     const av = t.el.querySelector('.tile-av');
     if (av.dataset.n !== p.name) { av.dataset.n = p.name; av.replaceChildren(avatar(p.name, p.avatarUrl, 'xl')); t.el.style.setProperty('--av-url', p.avatarUrl ? `url("${String(p.avatarUrl).replace(/"/g, '%22')}")` : 'none'); }
@@ -99,13 +99,15 @@ export function createStage(R) {
       if (!R.p(id)) { try { s.track && s.track.detach && s.track.detach(s.video); } catch { /* */ } sideCams.delete(id); continue; }
       const tr = tiles.get(id)?.track || null;
       if (tr !== s.track) { try { s.track && s.track.detach && s.track.detach(s.video); } catch { /* */ } s.track = tr; if (tr && tr.attach) tr.attach(s.video); else s.video.srcObject = null; }
+      s.video.closest('.cam-side-tile')?.classList.toggle('mirror', id === R.me.id && mirrorCamera());
     }
     sideEl.hidden = !sideCams.size; sideEl.dataset.n = Math.min(sideCams.size, 4);
     const sig = [...sideCams.keys()].join(',');
     if (sideEl.dataset.sig === sig) return; sideEl.dataset.sig = sig;
     sideEl.replaceChildren(h('div', { class: 'cam-side-head' }, h('span', { html: icon('video', { size: 14 }) }), h('b', { class: 'grow' }, 'Cameras'), h('button', { class: 'icon-btn sm', type: 'button', 'aria-label': 'Close', 'data-tip': 'Close', onclick: () => { [...sideCams.keys()].forEach(toggleSide); }, html: icon('x', { size: 14 }) })),
-      h('div', { class: 'cam-side-grid' }, [...sideCams].map(([id, s]) => { const p = R.p(id) || { name: 'Guest' }; return h('div', { class: 'cam-side-tile' + (id === R.me.id && R.mirror ? ' mirror' : '') }, s.video, h('span', { class: 'cst-name ellipsis' }, p.name), h('button', { class: 'tile-more', type: 'button', 'aria-label': 'Remove', onclick: () => toggleSide(id), html: icon('x', { size: 12 }) })); })));
+      h('div', { class: 'cam-side-grid' }, [...sideCams].map(([id, s]) => { const p = R.p(id) || { name: 'Guest' }; return h('div', { class: 'cam-side-tile' + (id === R.me.id && mirrorCamera() ? ' mirror' : '') }, s.video, h('span', { class: 'cst-name ellipsis' }, p.name), h('button', { class: 'tile-more', type: 'button', 'aria-label': 'Remove', onclick: () => toggleSide(id), html: icon('x', { size: 12 }) })); })));
   }
+  const mirrorCamera = () => R.mirror && R.media.cameraFacing() !== 'environment';
   function setTrack(id, track, source) {
     const kind = source === 'screen_share' || source === 'screenShare' ? 'screen' : 'camera';
     const t = tileFor(id, kind);
@@ -113,7 +115,6 @@ export function createStage(R) {
     t.track = track;
     if (track && track.attach) track.attach(t.video); else t.video.srcObject = null;
     t.video.muted = true;
-    t.el.classList.toggle('mirror', id === R.me.id && kind === 'camera' && R.mirror);
     render();
   }
   function clearTrack(id, source) {
@@ -355,8 +356,13 @@ export function createStage(R) {
 
     let main = null;
     if (!key && (layout === 'spotlight' || layout === 'speaker')) {
-      const focusId = R.pinned || [...R.speaking].find((x) => x !== R.me.id && ids.includes(x)) || R.lastSpeaker || ids.find((x) => x !== R.me.id) || R.me.id;
-      if (focusId && ids.includes(focusId)) { R.lastSpeaker = focusId; main = tileFor(focusId); }
+      const pinned = ids.includes(R.pinned) ? R.pinned : null;
+      const focusId = pinned || [...R.speaking].find((x) => x !== R.me.id && ids.includes(x))
+        || (ids.includes(R.lastSpeaker) ? R.lastSpeaker : null) || ids.find((x) => x !== R.me.id) || ids[0];
+      if (focusId) {
+        if (!pinned) R.lastSpeaker = focusId;
+        main = tileFor(focusId);
+      }
     }
 
     const list = ids.map((id) => tileFor(id));

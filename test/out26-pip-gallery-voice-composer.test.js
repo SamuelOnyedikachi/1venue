@@ -21,9 +21,9 @@ describe('out26 gallery, bubble gap, voice player, STT mic, send button', () => 
   });
 
   it('bumps the service worker and cache-bust query', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v97-2026-11-26'/);
-    assert.match(read('public/index.html'), /app\.css\?v=83/);
-    assert.match(read('public/index.html'), /app\.js\?v=83/);
+    assert.match(read('public/sw.js'), /VERSION = 'v98-2026-11-28'/);
+    assert.match(read('public/index.html'), /app\.css\?v=84/);
+    assert.match(read('public/index.html'), /app\.js\?v=84/);
   });
 
   it('opens chat images in an in-document lightbox with download, and not a new tab', () => {
@@ -33,7 +33,7 @@ describe('out26 gallery, bubble gap, voice player, STT mic, send button', () => 
     assert.match(lb, /function initLightbox\(doc = document\)/);
     assert.match(lb, /WeakSet/);
     assert.match(lb, /Download/);
-    assert.match(lb, /a\.download/);
+    assert.match(lb, /downloadUrl\(image\.src, fileName\(image\)\)/);
     const pip = read('public/js/app-pip.js');
     assert.match(pip, /initLightbox\(win\.document\)/);
     assert.match(pip, /class: 'app-pip-att msg-img'/);

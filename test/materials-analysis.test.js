@@ -108,7 +108,7 @@ test('materials analysis calls Replicate Llama (Prefer: wait) and stores the par
     });
   });
   await new Promise((r) => rep.listen(0, '127.0.0.1', r));
-  const s = await boot({ AI_MOCK: 'false', REPLICATE_API_TOKEN: 'r8_test', REPLICATE_API_BASE: `http://127.0.0.1:${rep.address().port}/v1` });
+  const s = await boot({ AI_MOCK: 'false', NOTIFY_AI_ENABLED: 'false', REPLICATE_API_TOKEN: 'r8_test', REPLICATE_API_BASE: `http://127.0.0.1:${rep.address().port}/v1` });
   try {
     const a = client(s.base); await a.post('/api/signup', signupPayload());
     const f = await (await fetch(`${s.base}/api/files?purpose=content`, { method: 'POST', headers: { cookie: a.jar.header(), 'content-type': DOCX, 'x-file-name': 'plan.docx' }, body: docx(['Retreat on Friday.', 'Register by Wednesday.']) })).json();

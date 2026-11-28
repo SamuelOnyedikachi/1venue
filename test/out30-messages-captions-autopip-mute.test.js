@@ -26,10 +26,10 @@ describe('out30 chat switch, captions stick, auto pop-out, mute call audio', () 
   });
 
   it('bumps the service worker and cache-bust query', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v97-2026-11-26'/);
-    assert.match(read('public/index.html'), /app\.css\?v=83/);
-    assert.match(read('public/index.html'), /app\.js\?v=83/);
-    assert.match(read('public/index.html'), /room\.css\?v=22/);
+    assert.match(read('public/sw.js'), /VERSION = 'v98-2026-11-28'/);
+    assert.match(read('public/index.html'), /app\.css\?v=84/);
+    assert.match(read('public/index.html'), /app\.js\?v=84/);
+    assert.match(read('public/index.html'), /room\.css\?v=23/);
   });
 
   it('keeps the Messages list mounted and only swaps the thread when the conversation id changes', () => {
@@ -68,7 +68,7 @@ describe('out30 chat switch, captions stick, auto pop-out, mute call audio', () 
     assert.match(app, /session\.canResume\(params\)/);
     assert.match(app, /session\.resume\(view, params\)/);
     const session = read('public/js/room/session.js');
-    assert.match(session, /documentPictureInPicture\.requestWindow/);
+    assert.match(session, /api\.requestWindow\(/);
     assert.match(session, /enterpictureinpicture/);
     assert.match(session, /export function returnToMeeting/);
     assert.match(session, /function notifyReturn/);

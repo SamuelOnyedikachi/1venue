@@ -57,6 +57,7 @@ body.in-room .cmdbar {
   border: 1px solid var(--line-2);
   box-shadow: var(--shadow-3);
   display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
   place-items: center;
 }
 [data-theme="dark"] .pj-preview {
@@ -81,13 +82,20 @@ body.in-room .cmdbar {
   opacity: 0;
 }
 .pj-av {
+  grid-area: 1 / 1;
   transition: opacity 0.3s;
 }
+.pj-controls {
+  position: relative;
+  grid-area: 2 / 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: calc(100% - 36px);
+  padding-bottom: 14px;
+}
 .pj-ctl {
-  position: absolute;
-  bottom: 14px;
-  left: 50%;
-  transform: translateX(-50%);
   display: flex;
   gap: 10px;
   padding: 6px;
@@ -131,10 +139,7 @@ body.in-room .cmdbar {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 40%, transparent);
 }
 .pj-meter {
-  position: absolute;
-  left: 18px;
-  right: 18px;
-  bottom: 76px;
+  width: 100%;
   height: 3px;
   border-radius: 2px;
   overflow: hidden;
@@ -696,6 +701,10 @@ body.in-room .cmdbar {
   position: static;
   flex: none;
 }
+.rh-info,
+.rh-controls {
+  display: contents;
+}
 .room-head,
 .net-banner {
   flex: none;
@@ -948,18 +957,6 @@ body.in-room .cmdbar {
 }
 .tb.hand {
   background: #f59e0b;
-}
-.tile-pin {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  opacity: 0;
-  transition: opacity 0.2s;
-  z-index: 2;
-}
-.tile:hover .tile-pin,
-.tile.pinned .tile-pin {
-  opacity: 1;
 }
 .tile.more {
   border: 1px dashed var(--line-2);
@@ -1365,7 +1362,15 @@ body.in-room .cmdbar {
   gap: 0.6rem;
   min-height: 100%;
 }
+.chat-view.chat-thread {
+  flex: 1;
+  min-height: 0;
+}
+.chat-thread > :not(.chat-msgs-wrap) {
+  flex: none;
+}
 .chat-msgs-wrap {
+  position: relative;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -1376,6 +1381,15 @@ body.in-room .cmdbar {
   display: flex;
   flex-direction: column;
   gap: 0.55rem;
+}
+.chat-thread .msgs {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-block: 0.65rem 0.25rem;
+}
+.chat-thread .msgs > * {
+  flex-shrink: 0;
 }
 .msg {
   display: flex;
@@ -1414,9 +1428,10 @@ body.in-room .cmdbar {
 }
 .msg .room-msg-hover .msg-hb { width: 30px; height: 30px; }
 .chat-view .chat-new-btn {
-  position: sticky;
-  bottom: 4.6rem;
-  align-self: center;
+  position: absolute;
+  bottom: 0.5rem;
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 6;
 }
 .bubble {
@@ -1513,6 +1528,10 @@ body.in-room .cmdbar {
   background: var(--s1);
   border: 1px solid var(--line-2);
   box-shadow: var(--shadow-2);
+}
+.chat-view.chat-thread > .wa {
+  position: static;
+  margin-bottom: 0;
 }
 .composer textarea,
 .compose-card textarea {
@@ -2775,9 +2794,6 @@ html.room-fs .cmdbar {
   bottom: 26px;
   left: 6px;
 }
-.filmstrip .tile-pin {
-  display: none;
-}
 .tile-more {
   position: absolute;
   top: 6px;
@@ -2809,7 +2825,7 @@ html.room-fs .cmdbar {
 }
 .tiles > .tile .tile-more {
   top: 8px;
-  right: 44px;
+  right: 8px;
 }
 .tile.sharing .tb.sharing {
   background: var(--g-media, var(--accent));
@@ -3422,11 +3438,25 @@ html.room-fs .cmdbar {
       calc(var(--cmd-h) + 16px + var(--safe-b)) max(8px, var(--safe-l));
   }
   .room-head {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     gap: 4px;
     min-height: 44px;
     padding: 3px 4px;
     border-radius: 16px;
+  }
+  .room-head > .grow {
+    display: none;
+  }
+  .rh-info,
+  .rh-controls {
+    display: flex;
+    align-items: center;
+    gap: inherit;
+    min-width: 0;
+  }
+  .rh-info,
+  .rh-controls {
+    flex: 1 1 100%;
   }
   .room-head .rh-logo {
     width: 34px;
@@ -3440,7 +3470,13 @@ html.room-fs .cmdbar {
   .room-head .rh-title b {
     max-width: 100%;
   }
+  .room-head .rh-title > .row {
+    overflow: hidden;
+    white-space: nowrap;
+  }
   .room-head .credit-badge {
+    flex: 0 1 auto;
+    min-width: 0;
     min-height: 36px;
     max-width: min(28vw, 112px);
     padding-inline: 0.45rem;
@@ -3450,8 +3486,7 @@ html.room-fs .cmdbar {
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .room-head > .icon-btn,
-  .room-head > .rh-menu {
+  .rh-controls > .icon-btn {
     flex: none;
     width: 36px;
     height: 36px;
@@ -3460,12 +3495,12 @@ html.room-fs .cmdbar {
   .room-head .rh-lay,
   .room-head .rh-cams,
   .room-head .rh-people,
-  .room-head .rh-invite,
-  .room-head .rh-pip {
+  .room-head .rh-invite {
     display: none !important;
   }
   .room-head .rh-menu {
     display: inline-grid;
+    margin-inline-start: auto;
   }
   .stage[data-layout="grid"] .tiles {
     --cols: 1;
@@ -3503,8 +3538,7 @@ html.room-fs .cmdbar {
     gap: 0.2rem;
     padding-inline: 0.35rem;
   }
-  .room-head > .icon-btn,
-  .room-head > .rh-menu {
+  .rh-controls > .icon-btn {
     width: 32px;
     height: 34px;
   }
