@@ -153,4 +153,149 @@ const MARKET = [
   ['emeka', 'Afrobeats Session Stills', 'image', 'Music', 100000, { url: COVERS.concert }],
 ];
 
-module.exports = { PASSWORD, EMAIL_DOMAIN, USERS, COVERS, EVENTS, POSTS, COMMENTS, MATERIALS, MARKET, SESSIONS, DMS, VENUES, WHITEBOARDS, img };
+
+const PROJECTS = [
+  {
+    slug: 'seed-event-plan',
+    owner: 'adaeze',
+    title: 'Sunday Praise Night — event plan',
+    description: 'Run-of-show, team roles and tech cues for the weekly praise night in Enugu.',
+    visibility: 'public',
+    message: 'Initial event plan',
+    html: `<h1>Sunday Praise Night</h1>
+<p>A 90-minute live gathering on 1venue. Host: Adaeze Okafor. Doors (the waiting room) open at 5:30pm, we go live at 6:00pm WAT.</p>
+<h2>Purpose</h2>
+<p>A midweek room for worship, scripture and a short word, with space for testimonies and prayer at the end. This plan is the working copy the team uses each week.</p>
+<h2>Run of show</h2>
+<table>
+  <thead><tr><th>Time</th><th>Segment</th><th>Who</th><th>Notes</th></tr></thead>
+  <tbody>
+    <tr><td>17:30</td><td>Waiting room &amp; welcome slides</td><td>Chinedu (tech)</td><td>Play the looped welcome deck. Chat stays open.</td></tr>
+    <tr><td>18:00</td><td>Opening &amp; welcome</td><td>Adaeze</td><td>Introduce the theme and the band.</td></tr>
+    <tr><td>18:08</td><td>Worship set (3 songs)</td><td>Band</td><td>Click track in earpieces. Lyrics on the shared deck.</td></tr>
+    <tr><td>18:28</td><td>Scripture — Psalm 100</td><td>Ibrahim</td><td>Read in English, then a short Igbo reflection.</td></tr>
+    <tr><td>18:40</td><td>Word (12 minutes)</td><td>Adaeze</td><td>Keep to one story and one takeaway.</td></tr>
+    <tr><td>18:55</td><td>Testimony &amp; prayer</td><td>Host + two guests</td><td>Raise-hand only. Mute others.</td></tr>
+    <tr><td>19:20</td><td>Close &amp; announcement</td><td>Adaeze</td><td>Point to next week and the materials folder.</td></tr>
+  </tbody>
+</table>
+<h2>Team</h2>
+<ul>
+  <li><strong>Host &amp; worship lead</strong> — Adaeze</li>
+  <li><strong>Tech &amp; shared slides</strong> — Chinedu</li>
+  <li><strong>Scripture</strong> — Ibrahim</li>
+  <li><strong>Chat moderator</strong> — Ngozi</li>
+</ul>
+<h2>Tech cues</h2>
+<ul>
+  <li>Stage layout for the word; gallery during worship.</li>
+  <li>Share the lyrics deck, not a raw window.</li>
+  <li>Record locally if we promised a replay; never upload to our servers.</li>
+  <li>If bandwidth drops, turn off the welcome loop and keep one camera on the host.</li>
+</ul>
+<h2>Checklist (Thursday)</h2>
+<ul data-type="taskList">
+  <li data-type="taskItem" data-checked="true"><p>Confirm the set list and key of each song</p></li>
+  <li data-type="taskItem" data-checked="false"><p>Upload the lyrics deck to Materials</p></li>
+  <li data-type="taskItem" data-checked="false"><p>Send the meeting link in the choir group</p></li>
+  <li data-type="taskItem" data-checked="false"><p>Test mics 30 minutes before doors</p></li>
+</ul>
+<p>After the night, paste two highlights into the recap post and archive this week’s run of show under History.</p>`,
+  },
+  {
+    slug: 'seed-meeting-minutes',
+    owner: 'sarah',
+    title: 'Meeting minutes template',
+    description: 'A reusable agenda, decisions and actions template for weekly product meetings.',
+    visibility: 'public',
+    message: 'Add the minutes template',
+    html: `<h1>Weekly product meeting — minutes</h1>
+<p>Use this as a fresh copy each week. Fill the header first, then capture only decisions and actions — not a transcript of the discussion.</p>
+<h2>Header</h2>
+<ul>
+  <li><strong>Date:</strong> Thursday, 12 November 2026 · 10:00–10:45 WAT</li>
+  <li><strong>Attending:</strong> Sarah (chair), Chinedu, Ngozi, Funke</li>
+  <li><strong>Apologies:</strong> Tobi</li>
+  <li><strong>Last minutes:</strong> reviewed, no corrections</li>
+</ul>
+<h2>Agenda</h2>
+<ol>
+  <li>Review open actions from last week</li>
+  <li>Launch readiness for the Accra seminar</li>
+  <li>Mentorship slots for December</li>
+  <li>Any other business</li>
+</ol>
+<h2>Discussion notes</h2>
+<h3>1. Open actions</h3>
+<p>The venue page now uses the new cover. The reminder email still needs a second look from Funke. No other actions slipped.</p>
+<h3>2. Accra seminar</h3>
+<p>Registration is at 68 of 80. We will open a waitlist on Monday rather than raising the cap, so the workshop rooms stay comfortable. Chinedu will share a one-page brief with the facilitators by Friday.</p>
+<h3>3. Mentorship slots</h3>
+<p>December has four free slots. We agreed to hold two for returning mentees and open two on the public form next week.</p>
+<h2>Decisions</h2>
+<ul>
+  <li>Keep the Accra cap at 80 and start a waitlist on Monday.</li>
+  <li>Reserve two December mentorship slots for returning mentees.</li>
+  <li>Do not add a fourth speaker to the seminar; the current bench is enough.</li>
+</ul>
+<h2>Actions</h2>
+<table>
+  <thead><tr><th>Action</th><th>Owner</th><th>Due</th></tr></thead>
+  <tbody>
+    <tr><td>Open the Accra waitlist on the event page</td><td>Sarah</td><td>Mon 16 Nov</td></tr>
+    <tr><td>Send the one-page facilitator brief</td><td>Chinedu</td><td>Fri 13 Nov</td></tr>
+    <tr><td>Rewrite the reminder email and share a draft</td><td>Funke</td><td>Wed 18 Nov</td></tr>
+    <tr><td>Publish two December mentorship slots</td><td>Ngozi</td><td>Tue 17 Nov</td></tr>
+  </tbody>
+</table>
+<p>Next meeting: Thursday 19 November, same time. Chair: Chinedu.</p>`,
+  },
+  {
+    slug: 'seed-conference-proposal',
+    owner: 'chinedu',
+    title: 'Lagos Design Circle — conference proposal',
+    description: 'A one-day conference proposal covering audience, programme, budget outline and venue needs.',
+    visibility: 'public',
+    message: 'First draft of the conference proposal',
+    html: `<h1>Lagos Design Circle Conference</h1>
+<p><em>A one-day, in-person and live-streamed gathering for product and visual designers in Lagos. Draft for partners and the venue host.</em></p>
+<h2>The idea</h2>
+<p>We already run monthly hands-on workshops. A yearly conference would give that community a full day of talks, critiques and a hiring corner, without losing the practical tone people come to us for. We want 250 people in the room and a live stream on 1venue for everyone who cannot travel.</p>
+<h2>Who it is for</h2>
+<ul>
+  <li>Product, visual and content designers with 1–7 years of experience</li>
+  <li>Design leads who want to hire or mentor</li>
+  <li>Students in their final year, with 30 complementary seats</li>
+</ul>
+<h2>Programme outline</h2>
+<table>
+  <thead><tr><th>Block</th><th>Format</th><th>Rooms</th></tr></thead>
+  <tbody>
+    <tr><td>Opening keynote</td><td>Talk, 25 minutes</td><td>Main hall + live stream</td></tr>
+    <tr><td>Morning talks</td><td>Three 20-minute talks</td><td>Main hall + live stream</td></tr>
+    <tr><td>Workshops</td><td>Two 75-minute sessions, booked in advance</td><td>Breakout A / B (not streamed)</td></tr>
+    <tr><td>Critique clinic</td><td>Small-group portfolio reviews</td><td>Breakout C</td></tr>
+    <tr><td>Closing conversation</td><td>Panel, 40 minutes</td><td>Main hall + live stream</td></tr>
+  </tbody>
+</table>
+<h2>Venue and technical needs</h2>
+<ul>
+  <li>A hall for 250 with a clear stage and two breakout rooms of 40.</li>
+  <li>Stable uplink for a 1venue live stream: host camera, slides, and a backup phone bond.</li>
+  <li>Quiet room for speakers to join a pre-show check 45 minutes before doors.</li>
+</ul>
+<h2>Budget outline (NGN, first pass)</h2>
+<ul>
+  <li>Venue and technical crew — 4.2m</li>
+  <li>Speaker travel and modest honoraria — 1.8m</li>
+  <li>Live stream and captions — 0.9m</li>
+  <li>Student seats and access support — 0.5m</li>
+  <li>Contingency (10%) — 0.74m</li>
+</ul>
+<p>Ticket income at ₦25,000 for 200 paid seats covers the floor. Partners would fund the student seats and the live stream so the day stays accessible. A detailed sheet will follow once the venue is confirmed.</p>
+<h2>Ask</h2>
+<p>We are looking for a venue partner for a Saturday in March, and two programme partners who can help with speakers and student tickets. This draft is public so collaborators can comment directly on the document.</p>`,
+  },
+];
+
+module.exports = { PASSWORD, EMAIL_DOMAIN, USERS, COVERS, EVENTS, POSTS, COMMENTS, MATERIALS, MARKET, SESSIONS, DMS, VENUES, WHITEBOARDS, PROJECTS, img };

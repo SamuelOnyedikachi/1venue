@@ -46,7 +46,11 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     const ent = await plans.entitlements(u.id);
     const cap = Number(ent.limits.projects || 0);
     const owned = await data.countOwned(u.id);
-    return { projects: await data.listForUser(u.id), owned, cap, remaining: cap > 0 ? Math.max(0, cap - owned) : null };
+    const q = ctx.url.searchParams.get('q') || '';
+    const filter = ctx.url.searchParams.get('filter') || 'all';
+    const sort = ctx.url.searchParams.get('sort') || 'updated';
+    const projects = await data.listProjects(u.id, { q, filter, sort });
+    return { projects, owned, cap, remaining: cap > 0 ? Math.max(0, cap - owned) : null, filter, sort, q };
   });
 
   route('POST', '/api/projects', async (ctx) => {

@@ -339,12 +339,15 @@ export function setRoomMode(on) {
 
 /* ---------- shell ---------- */
 const NAV = [
-  ['/discover', 'compass', 'Discover'], ['/feed', 'feed', 'Feed'], ['/messages', 'messages', 'Messages'], ['/dashboard', 'dashboard', 'Dashboard'],
+  ['/discover', 'compass', 'Discover'], ['/feed', 'feed', 'Feed'], ['/messages', 'messages', 'Messages'], ['/dashboard', 'dashboard', 'Dashboard'], ['/projects', 'fileText', 'Projects'],
 ];
 function highlightNav(path) {
   document.querySelectorAll('[data-nav]').forEach((a) => {
     const p = a.getAttribute('data-nav');
-    a.classList.toggle('on', p === '/' ? path === '/' : path.startsWith(p));
+    const on = p === '/' ? path === '/'
+      : p === '/projects' ? (path.startsWith('/projects') || path.startsWith('/p/'))
+      : path.startsWith(p);
+    a.classList.toggle('on', on);
   });
   // Books is active for /books (and legacy /bible)
   document.querySelectorAll('[data-nav-books]').forEach((a) => {

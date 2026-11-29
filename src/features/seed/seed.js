@@ -3,7 +3,7 @@
  *
  *   load()    removes any previous seed, then creates 10 accounts (password "@1venued") with
  *             activity across every feature: events, RSVPs, speakers, posts, likes, comments,
- *             follows, venues, materials, whiteboards, DMs, scheduled meetings and past sessions
+ *             follows, venues, materials, whiteboards, projects, DMs, scheduled meetings and past sessions
  *             (chat, polls, Q&A, transcripts, AI summaries, attendance lists).
  *   remove()  deletes exactly what load() created. Seed users carry users.is_seed = true and
  *             everything they own cascades with them; rows that would otherwise survive
@@ -234,6 +234,20 @@ async function load({ now = Date.now() } = {}) {
       await c.query('INSERT INTO whiteboards (user_id, title, data, updated_at) VALUES ($1,$2,$3,NOW())', [uid(owner), title, JSON.stringify(data)]);
     }
 
+    // ---- public sample projects (stable slugs; the wipe at the start of load() keeps this idempotent)
+    const seedColors = ['#e11d48', '#2563eb', '#7c3aed'];
+    const plainOf = (html) => String(html || '').replace(/<[^>]+>/g, '\n').replace(/&amp;/g, '&').replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\n{2,}/g, '\n').trim();
+    for (const [i, proj] of F.PROJECTS.entries()) {
+      const text = plainOf(proj.html);
+      const row = await ins(`INSERT INTO projects (slug, title, description, visibility, owner_id, latest_snapshot_html, latest_snapshot_text)
+        VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`, [proj.slug, proj.title, proj.description, proj.visibility || 'public', uid(proj.owner), proj.html, text]);
+      await c.query(`INSERT INTO project_members (project_id, user_id, role, color) VALUES ($1,$2,'owner',$3)`, [row.id, uid(proj.owner), seedColors[i % seedColors.length]]);
+      await c.query('INSERT INTO project_documents (project_id, data) VALUES ($1, NULL)', [row.id]);
+      const adds = text.split('\n').filter(Boolean).length;
+      await c.query(`INSERT INTO project_commits (project_id, author_id, hash, message, description, html, plain_text, additions, deletions)
+        VALUES ($1,$2,$3,$4,'',$5,$6,$7,0)`, [row.id, uid(proj.owner), hex(6), proj.message || 'Initial draft', proj.html, text, adds]);
+    }
+
     // ---- private messages
     for (const [a, b, msgs] of F.DMS) {
       const [lo, hi] = [uid(a), uid(b)].sort((x, y) => x - y);
@@ -300,7 +314,7 @@ async function load({ now = Date.now() } = {}) {
       await session({ code: v.code, name: v.name, hostKey: v.ownerKey, start, end: new Date(start.getTime() + 3600_000) });
     }
 
-    return { users: keys.length, events: E.length, posts: P.length, comments, follows, venues: V.length, materials: F.MATERIALS.length, whiteboards: F.WHITEBOARDS.length, dms: F.DMS.length, sessions, password: F.PASSWORD };
+    return { users: keys.length, events: E.length, posts: P.length, comments, follows, venues: V.length, materials: F.MATERIALS.length, whiteboards: F.WHITEBOARDS.length, projects: F.PROJECTS.length, dms: F.DMS.length, sessions, password: F.PASSWORD };
   });
 }
 
@@ -308,7 +322,8 @@ async function status() {
   const r = await one(`SELECT (SELECT COUNT(*) FROM users WHERE is_seed)::int AS users,
       (SELECT COUNT(*) FROM events e JOIN users u ON u.id=e.host_user_id WHERE u.is_seed)::int AS events,
       (SELECT COUNT(*) FROM posts p JOIN users u ON u.id=p.user_id WHERE u.is_seed)::int AS posts,
-      (SELECT COUNT(*) FROM seed_rows WHERE tbl='meeting_history')::int AS sessions`);
+      (SELECT COUNT(*) FROM seed_rows WHERE tbl='meeting_history')::int AS sessions,
+      (SELECT COUNT(*) FROM projects p JOIN users u ON u.id=p.owner_id WHERE u.is_seed)::int AS projects`);
   const users = await many('SELECT username, display_name, email, avatar_url FROM users WHERE is_seed ORDER BY id');
   return { loaded: r.users > 0, ...r, accounts: users.map((u) => ({ username: u.username, name: u.display_name, email: u.email, avatarUrl: u.avatar_url })), password: r.users ? F.PASSWORD : null };
 }

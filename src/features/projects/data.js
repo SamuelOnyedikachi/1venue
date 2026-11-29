@@ -140,6 +140,35 @@ function canManage(member) {
   return !!(member && member.role === 'owner');
 }
 
+
+async function listProjects(userId, { q = '', filter = 'all', sort = 'updated', limit = 80 } = {}) {
+  const f = ['all', 'mine', 'shared', 'public'].includes(filter) ? filter : 'all';
+  const order = sort === 'newest' ? 'p.created_at DESC, p.id DESC' : 'p.updated_at DESC, p.id DESC';
+  const cap = Math.min(200, Math.max(1, Number(limit) || 80));
+  const terms = String(q || '').trim();
+  const params = [userId];
+  const where = [];
+  if (f === 'mine') where.push('p.owner_id=$1');
+  else if (f === 'shared') where.push("m.user_id IS NOT NULL AND m.role <> 'owner'");
+  else if (f === 'public') where.push("p.visibility='public'");
+  else where.push("(m.user_id IS NOT NULL OR p.visibility='public')");
+  if (terms) {
+    params.push('%' + terms.replace(/[%_\\]/g, '') + '%');
+    where.push(`(p.title ILIKE $${params.length} OR COALESCE(p.description,'') ILIKE $${params.length})`);
+  }
+  const rows = await many(
+    `SELECT p.*, m.role, o.display_name AS owner_name, o.username AS owner_username, o.avatar_url AS owner_avatar
+       FROM projects p
+       JOIN users o ON o.id=p.owner_id
+       LEFT JOIN project_members m ON m.project_id=p.id AND m.user_id=$1
+      WHERE ${where.join(' AND ')}
+      ORDER BY ${order}
+      LIMIT ${cap}`,
+    params
+  );
+  return rows.map((r) => shapeProject(r, { role: r.role || (r.visibility === 'public' ? 'viewer' : null) }));
+}
+
 async function listForUser(userId) {
   const rows = await many(
     `SELECT p.*, m.role, o.display_name AS owner_name, o.username AS owner_username, o.avatar_url AS owner_avatar
@@ -536,7 +565,7 @@ async function removeComment(projectId, commentId, userId, isOwner) {
 module.exports = {
   ROLES, colorFor, shapeProject, shapeMember, shapeCommit,
   uniqueSlug, membership, getBySlugOrId, canRead, canEdit, canManage,
-  listForUser, listPublicForUser, countOwned, create, update, remove,
+  listForUser, listProjects, listPublicForUser, countOwned, create, update, remove,
   members, addMember, setRole, removeMember,
   createInvite, inviteByToken, acceptInvite,
   requestJoin, listRequests, resolveRequest, pendingRequest,

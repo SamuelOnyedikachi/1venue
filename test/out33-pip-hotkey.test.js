@@ -26,9 +26,9 @@ describe('O pops out and returns to the tab', () => {
   });
 
   it('bumps the service worker and cache-bust query', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v99-2026-11-29'/);
-    assert.match(read('public/index.html'), /app\.css\?v=85/);
-    assert.match(read('public/index.html'), /app\.js\?v=85/);
+    assert.match(read('public/sw.js'), /VERSION = 'v100-2026-11-29'/);
+    assert.match(read('public/index.html'), /app\.css\?v=86/);
+    assert.match(read('public/index.html'), /app\.js\?v=86/);
   });
 
   it('registers a capture keydown for O, skips typing, and requests the window in the same turn', () => {

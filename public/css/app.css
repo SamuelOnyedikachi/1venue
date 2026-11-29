@@ -12245,6 +12245,32 @@ body.embed-project .bottomnav,
 body.embed-project #cmd,
 body.embed-project .command-bar { display: none !important; }
 body.embed-project .main.proj-main { min-height: 100dvh; padding: 0; }
+
+body[data-page="projects"] .main {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: clip;
+}
+body[data-page="projects"] .dz-head .proj-new {
+  grid-area: actions;
+  justify-self: end;
+  white-space: nowrap;
+}
+@media (max-width: 820px) {
+  body[data-page="projects"] .dz-head {
+    grid-template-columns: auto 1fr;
+    grid-template-areas: "title actions" "search search" "filters filters";
+  }
+  body[data-page="projects"] .dz-head .dz-filters {
+    justify-self: start;
+  }
+}
+@media (min-width: 821px) {
+  body[data-page="projects"] .dz-head {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-areas: "title search filters actions";
+  }
+}
 /* --- src/20-pages/sessions.css --- */
 /* Sessions list and an individual session: compact host-tools panels, transcript, AI cards. */
 .main.sess-view,

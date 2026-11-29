@@ -108,6 +108,17 @@ export function createProjectEditor(element, opts = {}) {
     },
   });
 
+  const fillIfEmpty = () => {
+    if (!html || !editor || !editor.isEmpty) return;
+    editor.commands.setContent(html, false);
+  };
+  if (provider) {
+    provider.on('synced', fillIfEmpty);
+    provider.on('sync', fillIfEmpty);
+  } else {
+    fillIfEmpty();
+  }
+
   function destroy() {
     try { editor.destroy(); } catch (_) {}
     try { if (provider) provider.destroy(); } catch (_) {}
