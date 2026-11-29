@@ -71,6 +71,7 @@ function attachWebSocket(server) {
   server.on('upgrade', (req, socket, head) => {
     const pathname = String(req.url || '/').split('?')[0];
     if (pathname === '/ws/me') { require('../features/messages/socket').handleUpgrade(req, socket, head).catch(() => socket.destroy()); return; }
+    if (pathname === '/collab') { require('../features/projects/collab').handleUpgrade(req, socket, head); return; }
     if (pathname !== '/') { try { socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'); } catch (_) {} socket.destroy(); return; }
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
   });

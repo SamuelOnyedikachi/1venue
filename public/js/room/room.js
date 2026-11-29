@@ -497,7 +497,8 @@ Object.assign(Room.prototype, {
     this.waiting = r.waiting || []; this.hands = r.raisedHands || [];
     this.stage = { enabled: false, requests: [], speakers: [] };
     this.timeline = { items: [], slideshow: false, selected: 0 };
-    this.content = r.content || null; this.scripture = null; this.stageView = null;
+    this.content = r.content || null; this.scripture = null; this.stageView = null; this.projectShare = this.projectShare || null;
+    api('/api/meeting/' + this.code + '/project-share').then((s) => { if (s && s.share) { this.projectShare = s.share; this.renderProjectShare && this.renderProjectShare(); } }).catch(() => {});
     this.layout = lsGet('venue.layout', 'grid'); this.pinned = null; this.mirror = lsGet('venue.mirror', true);
     this.isMobile = isMobile(); this.showCaptions = extraPref('showMeetingCaptions', lsGet('venue.showCaptions', false)); this.remoteRecorders = new Set();
     this.cameraSwitchOnMobile = matchMedia('(pointer: coarse)').matches;
@@ -677,7 +678,7 @@ Object.assign(Room.prototype, {
     try { const r = await api('/api/whiteboards', { method: 'POST', body: { title: title.trim() || 'Meeting board', data: this.myBoard } }); this.myBoardRef = { id: r.id, title: r.title }; lsSet('venue.myboard.ref', this.myBoardRef); toast('Saved to My boards - edits now autosave', { icon: 'check', group: 'content' }); if (this.stageView === 'my-board') this.renderStage(true); } catch (e) { toastErr(e); }
   },
   refreshBar() { refreshBar(); },
-  toolBadge(id) { return (id === 'record' && this.recorder.state !== 'idle') || (id === 'captions' && this.captioner.on) || (id === 'boards' && this.boardSharing) || (id === 'present' && !!this.content) || ((id === 'bible' || id === 'quran') && !!this.scripture && this.scrCorpus() === id); },
+  toolBadge(id) { return (id === 'record' && this.recorder.state !== 'idle') || (id === 'captions' && this.captioner.on) || (id === 'boards' && this.boardSharing) || (id === 'present' && !!this.content) || (id === 'projects' && !!this.projectShare) || ((id === 'bible' || id === 'quran') && !!this.scripture && this.scrCorpus() === id); },
   recountDm() { const inc = {}; this.data.dms.forEach((e) => { if (e.fromId !== this.me.id) inc[e.fromId] = (inc[e.fromId] || 0) + 1; }); this.unread.dm = Object.keys(inc).reduce((s, k) => s + Math.max(0, inc[k] - (this.dmRead[k] || 0)), 0); },
   changed() {
     cancelAnimationFrame(this.rafC);

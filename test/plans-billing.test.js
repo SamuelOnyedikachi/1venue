@@ -17,7 +17,7 @@ const DAY = 86400000;
 // ---------------------------------------------------------------- unit
 test('plan defaults match the approved table and server ceilings cap them', () => {
   const s = plans.envDefaults();
-  assert.deepEqual(plans.limitsFor(s, 'free'), { venues: 1, audience: 100, meeting: 25, speakerSeats: 2, includedCredits: 0, uploadBytes: 250 * 1048576, uploadMB: 250 });
+  assert.deepEqual(plans.limitsFor(s, 'free'), { venues: 1, audience: 100, meeting: 25, speakerSeats: 2, includedCredits: 0, projects: 3, uploadBytes: 250 * 1048576, uploadMB: 250 });
   const p = plans.limitsFor(s, 'premium');
   assert.equal(p.venues, 3); assert.equal(p.audience, 300); assert.equal(p.meeting, 50); assert.equal(p.speakerSeats, 4); assert.equal(p.includedCredits, 2000);
   const b = plans.limitsFor(s, 'business');

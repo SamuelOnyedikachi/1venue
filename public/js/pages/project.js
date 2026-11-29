@@ -1,0 +1,733 @@
+// /p/:slug — a Word-style editor with live cursors, GitHub-style history, and a media library.
+import { icon } from '../icons.js';
+import { h, api, toast, toastErr, timeAgo, avatar, sheet, menu, confirmDlg, copy, uploadFile, esc } from '../ui.js';
+import { navigate, requireLogin, setPageTitle, state, loginUrl } from '../app.js';
+
+const FONTS = [
+  ['Calibri, "Segoe UI", Inter, sans-serif', 'Calibri'],
+  ['Arial, Helvetica, sans-serif', 'Arial'],
+  ['Georgia, "Times New Roman", serif', 'Georgia'],
+  ['"Times New Roman", Times, serif', 'Times New Roman'],
+  ['"Courier New", Courier, monospace', 'Courier New'],
+  ['Garamond, "EB Garamond", serif', 'Garamond'],
+  ['Verdana, Geneva, sans-serif', 'Verdana'],
+];
+const SIZES = ['10px', '11px', '12px', '14px', '16px', '18px', '20px', '24px', '28px', '36px'];
+
+const debounce = (fn, ms) => {
+  let t;
+  return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+};
+
+function dayLabel(d) {
+  const t = new Date(d);
+  if (Number.isNaN(t.getTime())) return '';
+  const today = new Date();
+  const start = (x) => Date.UTC(x.getFullYear(), x.getMonth(), x.getDate());
+  const diff = Math.round((start(today) - start(t)) / 86400000);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  return t.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric', year: t.getFullYear() !== today.getFullYear() ? 'numeric' : undefined });
+}
+
+function groupByDay(commits) {
+  const groups = [];
+  for (const c of commits) {
+    const label = dayLabel(c.createdAt);
+    const last = groups[groups.length - 1];
+    if (last && last.label === label) last.items.push(c);
+    else groups.push({ label, items: [c] });
+  }
+  return groups;
+}
+
+function diffView(diff, { from, to } = {}) {
+  const add = Number((diff && diff.additions) || 0);
+  const del = Number((diff && diff.deletions) || 0);
+  const lines = (diff && diff.lines) || [];
+  const box = h('div', { class: 'proj-diff' },
+    h('div', { class: 'proj-diff-head' },
+      h('span', null, from && to ? `${from} → ${to}` : 'Changes'),
+      h('span', { class: 'proj-stat' }, h('span', { class: 'add' }, `+${add}`), ' ', h('span', { class: 'del' }, `−${del}`)),
+    ),
+  );
+  const body = h('div', { class: 'proj-diff-body' });
+  if (!lines.length) body.append(h('div', { class: 'proj-diff-line equal' }, 'No line changes.'));
+  for (const row of lines) {
+    const pre = row.type === 'add' ? '+' : row.type === 'del' ? '−' : ' ';
+    body.append(h('div', { class: `proj-diff-line ${row.type === 'add' ? 'add' : row.type === 'del' ? 'del' : 'equal'}` }, `${pre} ${row.text || ''}`));
+  }
+  if (diff && diff.truncated) body.append(h('div', { class: 'proj-diff-line equal' }, 'Diff truncated for a very long document.'));
+  box.append(body);
+  return box;
+}
+
+function uncommittedBtn(uncommitted, onClick) {
+  const n = uncommitted && uncommitted.changes;
+  if (!n) return null;
+  return h('button', { class: 'proj-uncommitted', type: 'button', onclick: onClick }, `${n} uncommitted change${n === 1 ? '' : 's'}`);
+}
+
+function commitDialog({ defaultMessage = '', onSubmit }) {
+  const s = sheet({ title: 'Commit changes', icon: 'fileText', group: 'content', wide: true });
+  const msg = h('input', { class: 'input', placeholder: 'Commit message', maxlength: 160, value: defaultMessage });
+  msg.value = defaultMessage;
+  const desc = h('textarea', { class: 'textarea', placeholder: 'Description (optional)', rows: 5, maxlength: 2000 });
+  const go = async () => {
+    const message = msg.value.trim();
+    if (!message) { toast('Write a commit message', { icon: 'alert' }); return; }
+    try {
+      await onSubmit({ message, description: desc.value.trim() });
+      s.close();
+    } catch (e) { toastErr(e); }
+  };
+  s.body.append(
+    h('div', { class: 'proj-form' },
+      h('label', null, 'Message', msg),
+      h('label', null, 'Description', desc),
+      h('div', { class: 'row', style: { justifyContent: 'flex-end' } },
+        h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Cancel'),
+        h('button', { class: 'btn primary', type: 'button', onclick: go }, 'Commit'),
+      ),
+    ),
+  );
+  setTimeout(() => msg.focus(), 50);
+}
+
+function ribBtn(name, tip, fn) {
+  return h('button', { class: 'icon-btn', type: 'button', 'data-tip': tip, 'aria-label': tip, onclick: fn, html: icon(name, { size: 16 }) });
+}
+
+function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak }) {
+  if (!canEdit) return h('div', { class: 'proj-ribbon' }, h('span', { class: 'rib-lab' }, 'View only'));
+  const style = h('select', { 'aria-label': 'Style', onchange: () => {
+    const ed = getEditor(); if (!ed) return;
+    const v = style.value;
+    if (v === 'p') ed.chain().focus().setParagraph().run();
+    else ed.chain().focus().toggleHeading({ level: Number(v) }).run();
+  } },
+    h('option', { value: 'p' }, 'Normal'),
+    h('option', { value: '1' }, 'Heading 1'),
+    h('option', { value: '2' }, 'Heading 2'),
+    h('option', { value: '3' }, 'Heading 3'),
+  );
+  const font = h('select', { 'aria-label': 'Font', onchange: () => getEditor()?.chain().focus().setFontFamily(font.value).run() },
+    ...FONTS.map(([v, l]) => h('option', { value: v }, l)),
+  );
+  const size = h('select', { 'aria-label': 'Size', onchange: () => getEditor()?.chain().focus().setFontSize(size.value).run() },
+    ...SIZES.map((v) => h('option', { value: v }, v.replace('px', ''))),
+  );
+  const color = h('input', { type: 'color', value: '#1a1a1a', title: 'Text colour', 'aria-label': 'Text colour', oninput: () => getEditor()?.chain().focus().setColor(color.value).run() });
+  const highlight = h('input', { type: 'color', value: '#fde68a', title: 'Highlight', 'aria-label': 'Highlight', oninput: () => getEditor()?.chain().focus().setHighlight({ color: highlight.value }).run() });
+  const bar = h('div', { class: 'proj-ribbon' },
+    ribBtn('undo', 'Undo', () => getEditor()?.chain().focus().undo().run()),
+    ribBtn('redo', 'Redo', () => getEditor()?.chain().focus().redo().run()),
+    h('span', { class: 'sep' }),
+    style, font, size,
+    h('span', { class: 'sep' }),
+    ribBtn('bold', 'Bold', () => getEditor()?.chain().focus().toggleBold().run()),
+    ribBtn('italic', 'Italic', () => getEditor()?.chain().focus().toggleItalic().run()),
+    ribBtn('underline', 'Underline', () => getEditor()?.chain().focus().toggleUnderline().run()),
+    ribBtn('strike', 'Strikethrough', () => getEditor()?.chain().focus().toggleStrike().run()),
+    color, highlight,
+    h('span', { class: 'sep' }),
+    ribBtn('alignLeft', 'Align left', () => getEditor()?.chain().focus().setTextAlign('left').run()),
+    ribBtn('alignCenter', 'Align centre', () => getEditor()?.chain().focus().setTextAlign('center').run()),
+    ribBtn('alignRight', 'Align right', () => getEditor()?.chain().focus().setTextAlign('right').run()),
+    h('span', { class: 'sep' }),
+    ribBtn('list', 'Bullets', () => getEditor()?.chain().focus().toggleBulletList().run()),
+    ribBtn('listOrdered', 'Numbered list', () => getEditor()?.chain().focus().toggleOrderedList().run()),
+    ribBtn('checkSquare', 'Checklist', () => getEditor()?.chain().focus().toggleTaskList().run()),
+    ribBtn('indent', 'Indent', () => getEditor()?.chain().focus().sinkListItem('listItem').run()),
+    ribBtn('outdent', 'Outdent', () => getEditor()?.chain().focus().liftListItem('listItem').run()),
+    h('span', { class: 'sep' }),
+    ribBtn('link', 'Link', () => {
+      const ed = getEditor(); if (!ed) return;
+      const prev = ed.getAttributes('link').href || '';
+      const href = prompt('Link URL', prev || 'https://');
+      if (href === null) return;
+      if (!href) ed.chain().focus().unsetLink().run();
+      else ed.chain().focus().extendMarkRange('link').setLink({ href }).run();
+    }),
+    ribBtn('image', 'Image', () => onImage && onImage()),
+    ribBtn('table', 'Table', () => onTable && onTable()),
+    ribBtn('minus', 'Horizontal line', () => getEditor()?.chain().focus().setHorizontalRule().run()),
+    ribBtn('file', 'Page break', () => onBreak && onBreak()),
+    ribBtn('chat', 'Comment', () => onComment && onComment()),
+    ribBtn('removeFormatting', 'Clear formatting', () => getEditor()?.chain().focus().unsetAllMarks().clearNodes().run()),
+  );
+  bar.sync = () => {
+    const ed = getEditor(); if (!ed) return;
+    const mark = (i, on) => { const b = bar.children[i]; if (b && b.classList) b.classList.toggle('on', !!on); };
+    // indexes shift if we insert nodes; toggle by aria-label instead
+    bar.querySelectorAll('.icon-btn').forEach((b) => {
+      const lab = b.getAttribute('aria-label');
+      const map = {
+        Bold: () => ed.isActive('bold'),
+        Italic: () => ed.isActive('italic'),
+        Underline: () => ed.isActive('underline'),
+        Strikethrough: () => ed.isActive('strike'),
+        Bullets: () => ed.isActive('bulletList'),
+        'Numbered list': () => ed.isActive('orderedList'),
+        Checklist: () => ed.isActive('taskList'),
+        Link: () => ed.isActive('link'),
+      };
+      if (map[lab]) b.classList.toggle('on', !!map[lab]());
+    });
+    if (ed.isActive('heading', { level: 1 })) style.value = '1';
+    else if (ed.isActive('heading', { level: 2 })) style.value = '2';
+    else if (ed.isActive('heading', { level: 3 })) style.value = '3';
+    else style.value = 'p';
+  };
+  return bar;
+}
+
+// Fall back gracefully if some icons are missing from the set.
+const ICON_FALLBACKS = { alignLeft: 'alignLeft', alignCenter: 'alignCenter', alignRight: 'alignRight', listOrdered: 'listOrdered', checkSquare: 'checkSquare', indent: 'indent', outdent: 'outdent', strike: 'minus', removeFormatting: 'x', redo: 'redo', undo: 'undo', table: 'table' };
+
+let edApi = null;
+
+export async function mount(view, params) {
+  const slug = params.slug;
+  const meeting = params.meeting || '';
+  view.className = 'main proj-main';
+  const embed = !!(params.meeting || params.embed);
+  if (embed) document.body.classList.add('embed-project');
+  const app = h('div', { class: 'proj-app' });
+  view.replaceChildren(app);
+  app.append(h('p', { class: 'muted', style: { padding: '2rem' } }, 'Opening…'));
+
+  let data;
+  try {
+    data = await api(`/api/projects/${encodeURIComponent(slug)}${meeting ? `?meeting=${encodeURIComponent(meeting)}` : ''}`);
+  } catch (e) {
+    if (e.status === 401) { location.href = loginUrl(location.pathname + location.search); return; }
+    toastErr(e);
+    app.replaceChildren(h('p', { class: 'muted', style: { padding: '2rem' } }, e.message || 'This project could not be opened.'));
+    return;
+  }
+
+  const project = data.project;
+  setPageTitle(project.title || 'Project');
+  let canEdit = !!data.canEdit;
+  let canManage = !!data.canManage;
+  let uncommitted = data.uncommitted || { changes: 0 };
+  let members = data.members || [];
+  let snapshot = { html: project.latestSnapshotHtml || '', text: project.latestSnapshotText || '' };
+  let saveState = 'Saved';
+  let words = 0, chars = 0;
+  let sideTab = params.tab === 'share' ? 'share' : (params.tab === 'history' ? 'history' : null);
+  let openCommit = null;
+  let compareFrom = '', compareTo = '';
+  let comments = data.comments || [];
+
+  const q = (path, opts) => api(`/api/projects/${project.id}${path}`, opts);
+
+  const chromeStatus = h('span', { class: 'proj-status' }, saveState);
+  const presence = h('div', { class: 'proj-presence' });
+  const uncommittedSlot = h('span');
+  const titleInp = h('input', {
+    class: 'proj-title',
+    value: project.title,
+    disabled: !canManage,
+    onchange: async () => {
+      if (!canManage) return;
+      try {
+        const r = await q('', { method: 'PATCH', body: { title: titleInp.value } });
+        project.title = r.project.title;
+        setPageTitle(project.title);
+        toast('Title saved', { icon: 'check', group: 'content', ms: 1200 });
+      } catch (e) { toastErr(e); }
+    },
+  });
+
+  function pushSnapshot(html, text) {
+    snapshot = { html, text };
+    saveState = 'Saving…';
+    paintChrome();
+    saveSoon();
+  }
+
+  const saveSoon = debounce(async () => {
+    if (!canEdit) return;
+    try {
+      const r = await q('/snapshot', { method: 'POST', body: snapshot });
+      uncommitted = r.uncommitted || uncommitted;
+      saveState = 'Saved';
+      paintChrome();
+    } catch (e) {
+      saveState = 'Couldn’t save';
+      chromeStatus.classList.add('err');
+      chromeStatus.textContent = saveState;
+    }
+  }, 900);
+
+  function paintChrome() {
+    chromeStatus.classList.toggle('err', saveState.startsWith('Could'));
+    chromeStatus.textContent = saveState;
+    uncommittedSlot.replaceChildren(uncommittedBtn(uncommitted, () => openCommitDialog()) || '');
+  }
+
+  async function openCommitDialog(preset) {
+    if (!canEdit) return;
+    if (edApi) {
+      snapshot = { html: edApi.editor.getHTML(), text: edApi.editor.getText() };
+      await q('/snapshot', { method: 'POST', body: snapshot }).catch(() => {});
+    }
+    commitDialog({
+      defaultMessage: preset || '',
+      onSubmit: async ({ message, description }) => {
+        const r = await q('/commits', { method: 'POST', body: { message, description, ...snapshot } });
+        uncommitted = { changes: 0, additions: 0, deletions: 0 };
+        paintChrome();
+        toast(`Committed ${r.commit.shortHash}`, { icon: 'check', group: 'content' });
+        if (sideTab === 'history') await paintHistory();
+      },
+    });
+  }
+
+  async function doExport(format) {
+    try {
+      if (edApi) {
+        snapshot = { html: edApi.editor.getHTML(), text: edApi.editor.getText() };
+        await q('/snapshot', { method: 'POST', body: snapshot }).catch(() => {});
+      }
+      const res = await fetch(`/api/projects/${project.id}/export?format=${format}`);
+      if (!res.ok) throw new Error('Export failed');
+      const blob = await res.blob();
+      const name = (res.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || `project.${format}`;
+      const a = h('a', { href: URL.createObjectURL(blob), download: name });
+      document.body.append(a); a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    } catch (e) { toastErr(e); }
+  }
+
+  const pageEl = h('div', { class: 'proj-page' });
+  const desk = h('div', { class: 'proj-desk' }, pageEl);
+  const foot = h('div', { class: 'proj-foot' },
+    h('span', { class: 'words' }, ''),
+    h('span', { class: 'grow' }),
+    h('span', { class: 'hint muted' }, 'Ctrl+B / I / U · paste from Word or Google Docs'),
+  );
+  const col = h('div', { class: 'proj-col' });
+  const side = h('aside', { class: 'proj-side', hidden: true });
+
+  function exportMenu(anchor) {
+    menu(anchor, [
+      { label: 'Word (.docx)', icon: 'file', run: () => doExport('docx') },
+      { label: 'PDF', icon: 'fileText', run: () => doExport('pdf') },
+      { label: 'Markdown (.md)', icon: 'fileText', run: () => doExport('md') },
+    ]);
+  }
+
+  const moreBtn = h('button', {
+    class: 'icon-btn', type: 'button', 'data-tip': 'More', 'aria-label': 'More',
+    html: icon('more', { size: 18 }),
+    onclick: () => menu(moreBtn, [
+      canManage ? { label: project.visibility === 'public' ? 'Make private' : 'Make public', icon: 'shield', run: async () => {
+        try {
+          const vis = project.visibility === 'public' ? 'private' : 'public';
+          const r = await q('', { method: 'PATCH', body: { visibility: vis } });
+          project.visibility = r.project.visibility;
+          toast(vis === 'public' ? 'This project is now public' : 'This project is now private', { icon: 'check' });
+          paintAll();
+        } catch (e) { toastErr(e); }
+      } } : null,
+      canManage ? { label: 'Delete project', icon: 'trash', group: 'admin', run: async () => {
+        if (!(await confirmDlg('Delete this project and its history? This cannot be undone.', { ok: 'Delete', danger: true }))) return;
+        try { await q('', { method: 'DELETE' }); toast('Project deleted', { icon: 'trash' }); navigate('/projects'); } catch (e) { toastErr(e); }
+      } } : null,
+      { label: 'Copy link', icon: 'copy', run: () => copy(location.origin + `/p/${project.slug}`, 'Link copied') },
+    ]),
+  });
+
+  const histBtn = h('button', { class: 'btn ghost sm', type: 'button', html: icon('history', { size: 15 }) + 'History', onclick: () => toggleSide('history') });
+  const shareBtn = h('button', { class: 'btn ghost sm', type: 'button', html: icon('users', { size: 15 }) + 'Share', onclick: () => toggleSide('share') });
+  const mediaBtn = h('button', { class: 'btn ghost sm', type: 'button', html: icon('image', { size: 15 }) + 'Media', onclick: () => toggleSide('media') });
+  const commentsBtn = h('button', { class: 'btn ghost sm', type: 'button', html: icon('chat', { size: 15 }) + 'Comments', onclick: () => toggleSide('comments') });
+  const exportBtn = h('button', { class: 'btn ghost sm', type: 'button', html: icon('download', { size: 15 }) + 'Export', onclick: () => exportMenu(exportBtn) });
+
+  const chrome = h('div', { class: 'proj-chrome' },
+    h('a', { href: '/projects', 'data-link': '', class: 'icon-btn', 'data-tip': 'All projects', html: icon('chevronLeft', { size: 18 }) }),
+    titleInp,
+    h('span', { class: `proj-vis${project.visibility === 'public' ? ' public' : ''}` }, project.visibility === 'public' ? 'Public' : 'Private'),
+    presence,
+    chromeStatus,
+    uncommittedSlot,
+    histBtn, mediaBtn, commentsBtn, shareBtn, exportBtn, moreBtn,
+  );
+
+  let ribbon = h('div');
+  col.append(chrome, ribbon, desk, foot);
+
+  function toggleSide(tab) {
+    if (sideTab === tab && !side.hidden) { sideTab = null; side.hidden = true; app.classList.remove('has-side'); return; }
+    sideTab = tab;
+    side.hidden = false;
+    app.classList.add('has-side');
+    paintSide();
+  }
+
+  async function paintHistory() {
+    const body = side.querySelector('.proj-side-body');
+    if (!body) return;
+    body.replaceChildren(h('p', { class: 'tiny muted' }, 'Loading…'));
+    try {
+      const r = await q('/commits');
+      uncommitted = r.uncommitted || uncommitted;
+      paintChrome();
+      const head = h('div', { class: 'proj-compare-bar' },
+        uncommittedBtn(uncommitted, () => openCommitDialog()) || h('span', { class: 'tiny muted' }, 'Working tree is clean'),
+        canEdit ? h('button', { class: 'btn sm primary', type: 'button', onclick: () => openCommitDialog() }, 'Commit') : null,
+      );
+      const fromSel = h('select', { class: 'input', onchange: () => { compareFrom = fromSel.value; } },
+        h('option', { value: '' }, 'Compare from…'),
+        ...(r.commits || []).map((c) => h('option', { value: c.hash }, `${c.shortHash}  ${c.message}`)),
+      );
+      const toSel = h('select', { class: 'input', onchange: () => { compareTo = toSel.value; } },
+        h('option', { value: '' }, 'Compare to…'),
+        ...(r.commits || []).map((c) => h('option', { value: c.hash }, `${c.shortHash}  ${c.message}`)),
+      );
+      const compareBar = h('div', { class: 'proj-compare-bar' }, fromSel, toSel,
+        h('button', { class: 'btn sm', type: 'button', onclick: async () => {
+          if (!fromSel.value || !toSel.value) { toast('Choose two versions', { icon: 'info' }); return; }
+          try {
+            const d = await q(`/compare?from=${encodeURIComponent(fromSel.value)}&to=${encodeURIComponent(toSel.value)}`);
+            openCommit = { compare: d };
+            paintHistory();
+          } catch (e) { toastErr(e); }
+        } }, 'Compare'),
+      );
+      if (openCommit && openCommit.compare) {
+        const d = openCommit.compare;
+        body.replaceChildren(
+          h('button', { class: 'btn ghost sm', type: 'button', html: icon('chevronLeft', { size: 14 }) + 'Back to history', onclick: () => { openCommit = null; paintHistory(); } }),
+          h('div', { class: 'proj-commit-detail' },
+            h('h3', { style: { margin: '.4rem 0 0' } }, 'Compare versions'),
+            diffView(d, { from: d.from && d.from.shortHash, to: d.to && d.to.shortHash }),
+          ),
+        );
+        return;
+      }
+      if (openCommit && openCommit.hash) {
+        body.replaceChildren(h('p', { class: 'tiny muted' }, 'Loading…'));
+        try {
+          const d = await q(`/commits/${encodeURIComponent(openCommit.hash)}`);
+          const c = d.commit;
+          body.replaceChildren(
+            h('button', { class: 'btn ghost sm', type: 'button', html: icon('chevronLeft', { size: 14 }) + 'Back to history', onclick: () => { openCommit = null; paintHistory(); } }),
+            h('div', { class: 'proj-commit-detail' },
+              h('div', { class: 'row gap-s' }, avatar(c.author.name, c.author.avatarUrl, 'sm'), h('div', { class: 'grow' },
+                h('div', { class: 'proj-commit-msg' }, c.message),
+                c.description ? h('div', { class: 'proj-commit-desc', style: { WebkitLineClamp: 'unset' } }, c.description) : null,
+                h('div', { class: 'proj-commit-meta' },
+                  h('span', null, c.author.name),
+                  h('span', null, 'committed'),
+                  h('span', null, timeAgo(c.createdAt)),
+                  h('button', { class: 'proj-hash', type: 'button', onclick: () => copy(c.hash, 'Copied hash') }, c.shortHash),
+                ),
+              )),
+              h('div', { class: 'proj-commit-actions' },
+                canEdit ? h('button', { class: 'btn sm', type: 'button', onclick: () => restore(c) }, 'Restore this version') : null,
+                canEdit ? h('button', { class: 'btn sm ghost', type: 'button', onclick: () => revert(c) }, 'Revert') : null,
+              ),
+              diffView(d.diff, { from: 'parent', to: c.shortHash }),
+            ),
+          );
+        } catch (e) { toastErr(e); }
+        return;
+      }
+      const timeline = h('div');
+      if (!(r.commits || []).length) {
+        timeline.append(h('p', { class: 'tiny muted' }, 'No commits yet. Commit to keep a version you can restore or compare.'));
+      }
+      for (const g of groupByDay(r.commits || [])) {
+        timeline.append(h('div', { class: 'proj-day' }, g.label));
+        for (const c of g.items) {
+          timeline.append(h('div', {
+            class: 'proj-commit',
+            onclick: () => { openCommit = c; paintHistory(); },
+          },
+            avatar(c.author.name, c.author.avatarUrl, 'sm'),
+            h('div', null,
+              h('div', { class: 'proj-commit-msg' }, c.message),
+              c.description ? h('div', { class: 'proj-commit-desc' }, c.description) : null,
+              h('div', { class: 'proj-commit-meta' },
+                h('span', null, c.author.name),
+                h('span', null, timeAgo(c.createdAt)),
+                h('button', { class: 'proj-hash', type: 'button', onclick: (e) => { e.stopPropagation(); copy(c.hash, 'Copied hash'); } }, c.shortHash),
+              ),
+            ),
+            h('span', { class: 'proj-stat' }, h('span', { class: 'add' }, `+${c.additions}`), ' ', h('span', { class: 'del' }, `−${c.deletions}`)),
+          ));
+        }
+      }
+      body.replaceChildren(head, compareBar, timeline);
+    } catch (e) { toastErr(e); }
+  }
+
+  async function restore(c) {
+    if (!(await confirmDlg(`Restore this project to ${c.shortHash}? This creates a new commit and does not rewrite history.`, { ok: 'Restore' }))) return;
+    try {
+      const r = await q(`/commits/${encodeURIComponent(c.hash)}/restore`, { method: 'POST', body: {} });
+      toast(`Restored to ${c.shortHash}`, { icon: 'check', group: 'content' });
+      if (edApi) {
+        try { edApi.destroy(); } catch (_) {}
+        edApi = null;
+        await bootEditor();
+      }
+      openCommit = r.commit;
+      await paintHistory();
+    } catch (e) { toastErr(e); }
+  }
+
+  async function revert(c) {
+    if (!(await confirmDlg(`Revert ${c.shortHash}? This creates a new commit that undoes that version.`, { ok: 'Revert' }))) return;
+    try {
+      const r = await q(`/commits/${encodeURIComponent(c.hash)}/revert`, { method: 'POST', body: {} });
+      toast(`Reverted ${c.shortHash}`, { icon: 'check', group: 'content' });
+      if (edApi) { try { edApi.destroy(); } catch (_) {} edApi = null; await bootEditor(); }
+      openCommit = r.commit;
+      await paintHistory();
+    } catch (e) { toastErr(e); }
+  }
+
+  async function paintMedia() {
+    const body = side.querySelector('.proj-side-body');
+    body.replaceChildren(h('p', { class: 'tiny muted' }, 'Loading…'));
+    try {
+      const r = await q('/media');
+      const grid = h('div', { class: 'proj-media-grid' });
+      const add = canEdit ? h('button', { class: 'btn sm primary', type: 'button', html: icon('plus', { size: 14 }) + 'Upload', onclick: pickMedia }) : null;
+      for (const m of r.media || []) {
+        const isImg = /^image\//.test(m.mime);
+        const el = h('div', { class: 'proj-media-item', title: m.filename, onclick: () => {
+          if (canEdit && edApi && isImg) { edApi.insertImage(m.url, m.filename); toast('Image inserted', { icon: 'image', ms: 1200 }); }
+          else window.open(m.url, '_blank', 'noopener');
+        } }, isImg ? h('img', { src: m.url, alt: m.filename }) : h('span', null, m.filename));
+        if (canEdit) {
+          el.append(h('button', {
+            class: 'icon-btn sm', type: 'button', style: { position: 'absolute', top: '2px', right: '2px' },
+            'data-tip': 'Remove', onclick: async (e) => {
+              e.stopPropagation();
+              if (!(await confirmDlg('Remove this file from the library?', { ok: 'Remove', danger: true }))) return;
+              try { await q(`/media/${m.id}`, { method: 'DELETE' }); paintMedia(); } catch (err) { toastErr(err); }
+            }, html: icon('x', { size: 12 }),
+          }));
+        }
+        grid.append(el);
+      }
+      body.replaceChildren(
+        h('div', { class: 'row', style: { justifyContent: 'space-between', marginBottom: '.6rem' } }, h('b', null, 'Media library'), add),
+        (r.media || []).length ? grid : h('p', { class: 'tiny muted' }, 'Upload images and files to reuse in this document.'),
+      );
+    } catch (e) { toastErr(e); }
+  }
+
+  async function pickMedia() {
+    const inp = h('input', { type: 'file', accept: 'image/*,.pdf,.doc,.docx', hidden: true });
+    document.body.append(inp);
+    inp.onchange = async () => {
+      const file = inp.files && inp.files[0];
+      inp.remove();
+      if (!file) return;
+      try {
+        const up = await uploadFile(file, { purpose: 'content' });
+        const rec = await q('/media', { method: 'POST', body: { fileId: up.id, url: up.url, filename: up.filename, mime: up.mime, size: up.size } });
+        if (edApi && /^image\//.test(up.mime || '')) edApi.insertImage(rec.media.url, rec.media.filename);
+        toast('Added to the library', { icon: 'image', group: 'content' });
+        if (sideTab === 'media') paintMedia();
+      } catch (e) { toastErr(e); }
+    };
+    inp.click();
+  }
+
+  async function paintShare() {
+    const body = side.querySelector('.proj-side-body');
+    const list = h('div');
+    for (const m of members) {
+      list.append(h('div', { class: 'proj-member' },
+        avatar(m.name, m.avatarUrl, 'sm'),
+        h('div', { class: 'grow' }, h('div', null, m.name), h('div', { class: 'tiny muted' }, '@' + m.username)),
+        m.role === 'owner' ? h('span', { class: 'tiny muted' }, 'Owner') : (
+          canManage ? h('select', { class: 'input', style: { width: 'auto' }, onchange: async (e) => {
+            try { await q(`/members/${m.userId}`, { method: 'PATCH', body: { role: e.target.value } }); toast('Role updated', { icon: 'check', ms: 1200 }); } catch (err) { toastErr(err); }
+          } }, h('option', { value: 'editor', selected: m.role === 'editor' }, 'Editor'), h('option', { value: 'viewer', selected: m.role === 'viewer' }, 'Viewer'))
+            : h('span', { class: 'tiny muted' }, m.role)
+        ),
+        canManage && m.role !== 'owner' ? h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Remove', onclick: async () => {
+          if (!(await confirmDlg(`Remove ${m.name} from this project?`, { ok: 'Remove', danger: true }))) return;
+          try { await q(`/members/${m.userId}`, { method: 'DELETE' }); members = members.filter((x) => x.userId !== m.userId); paintShare(); } catch (e) { toastErr(e); }
+        }, html: icon('x', { size: 14 }) }) : null,
+      ));
+    }
+    const parts = [h('b', null, 'People'), list];
+    if (canManage) {
+      const linkBtn = h('button', { class: 'btn sm', type: 'button', html: icon('link', { size: 14 }) + 'Copy invite link', onclick: async () => {
+        try {
+          const r = await q('/invites', { method: 'POST', body: { role: 'editor' } });
+          copy(r.url, 'Invite link copied');
+        } catch (e) { toastErr(e); }
+      } });
+      const userInp = h('input', { class: 'input', placeholder: 'Add by username' });
+      const addBtn = h('button', { class: 'btn sm', type: 'button', onclick: async () => {
+        try {
+          const r = await q('/members', { method: 'POST', body: { username: userInp.value, role: 'editor' } });
+          members = [...members.filter((x) => x.userId !== r.member.userId), r.member];
+          userInp.value = '';
+          paintShare();
+        } catch (e) { toastErr(e); }
+      } }, 'Add');
+      parts.push(h('div', { class: 'row gap-s', style: { marginTop: '.6rem' } }, userInp, addBtn), linkBtn);
+      try {
+        const reqs = await q('/requests');
+        if ((reqs.requests || []).length) {
+          parts.push(h('b', { style: { marginTop: '.8rem' } }, 'Join requests'));
+          for (const r of reqs.requests) {
+            parts.push(h('div', { class: 'proj-member' },
+              avatar(r.user.name, r.user.avatarUrl, 'sm'),
+              h('div', { class: 'grow' }, h('div', null, r.user.name), r.message ? h('div', { class: 'tiny muted' }, r.message) : null),
+              h('button', { class: 'btn xs primary', type: 'button', onclick: async () => { try { await q(`/requests/${r.id}`, { method: 'POST', body: { action: 'approve' } }); toast('Approved', { icon: 'check' }); members = (await q('/members')).members; paintShare(); } catch (e) { toastErr(e); } } }, 'Approve'),
+              h('button', { class: 'btn xs ghost', type: 'button', onclick: async () => { try { await q(`/requests/${r.id}`, { method: 'POST', body: { action: 'reject' } }); paintShare(); } catch (e) { toastErr(e); } } }, 'Decline'),
+            ));
+          }
+        }
+      } catch (_) {}
+    } else if (state.user && !data.canEdit && project.visibility === 'public' && !members.some((m) => state.user && m.userId === state.user.id)) {
+      parts.push(h('button', { class: 'btn sm primary', type: 'button', onclick: async () => {
+        try { await q('/join', { method: 'POST', body: {} }); toast('Request sent', { icon: 'check' }); } catch (e) { toastErr(e); }
+      } }, 'Request to edit'));
+    }
+    body.replaceChildren(...parts);
+  }
+
+  async function paintComments() {
+    const body = side.querySelector('.proj-side-body');
+    try { comments = (await q('/comments')).comments || []; } catch (e) { toastErr(e); }
+    const list = h('div', { class: 'col', style: { gap: '.7rem' } });
+    const open = comments.filter((c) => !c.resolved);
+    const done = comments.filter((c) => c.resolved);
+    const render = (c) => h('div', { class: 'shade', style: { padding: '.6rem' } },
+      h('div', { class: 'row gap-s' }, avatar(c.author.name, c.author.avatarUrl, 'xs'), h('b', { class: 'grow small' }, c.author.name), h('span', { class: 'tiny muted' }, timeAgo(c.createdAt))),
+      c.quote ? h('p', { class: 'tiny muted', style: { fontStyle: 'italic' } }, c.quote) : null,
+      h('p', { class: 'small', style: { margin: '.3rem 0 0' } }, c.body),
+      h('div', { class: 'row gap-s', style: { marginTop: '.35rem' } },
+        canEdit ? h('button', { class: 'btn xs ghost', type: 'button', onclick: async () => { try { await q(`/comments/${c.id}/resolve`, { method: 'POST', body: { resolved: !c.resolved } }); paintComments(); } catch (e) { toastErr(e); } } }, c.resolved ? 'Reopen' : 'Resolve') : null,
+        h('button', { class: 'btn xs ghost', type: 'button', onclick: async () => { try { await api(`/api/projects/${project.id}/comments/${c.id}`, { method: 'DELETE' }); paintComments(); } catch (e) { toastErr(e); } } }, 'Delete'),
+      ),
+    );
+    if (!comments.length) list.append(h('p', { class: 'tiny muted' }, 'Select text in the document and click Comment to leave a note.'));
+    open.forEach((c) => list.append(render(c)));
+    if (done.length) { list.append(h('p', { class: 'tiny muted', style: { marginTop: '.6rem' } }, 'Resolved')); done.forEach((c) => list.append(render(c))); }
+    body.replaceChildren(list);
+  }
+
+  function paintSide() {
+    const tabs = [['history', 'History'], ['media', 'Media'], ['comments', 'Comments'], ['share', 'Share']];
+    side.replaceChildren(
+      h('div', { class: 'proj-side-head' }, h('b', { class: 'grow' }, tabs.find((t) => t[0] === sideTab)?.[1] || ''), h('button', { class: 'icon-btn sm', type: 'button', onclick: () => toggleSide(sideTab), html: icon('x', { size: 16 }) })),
+      h('div', { class: 'proj-side-tabs' }, ...tabs.map(([id, l]) => h('button', { class: sideTab === id ? 'on' : '', type: 'button', onclick: () => { sideTab = id; paintSide(); } }, l))),
+      h('div', { class: 'proj-side-body' }),
+    );
+    if (sideTab === 'history') paintHistory();
+    else if (sideTab === 'media') paintMedia();
+    else if (sideTab === 'comments') paintComments();
+    else paintShare();
+  }
+
+  function paintAll() {
+    const vis = chrome.querySelector('.proj-vis');
+    if (vis) { vis.className = `proj-vis${project.visibility === 'public' ? ' public' : ''}`; vis.textContent = project.visibility === 'public' ? 'Public' : 'Private'; }
+    paintChrome();
+    foot.querySelector('.words').textContent = words ? `${words} word${words === 1 ? '' : 's'} · ${chars} characters` : '';
+  }
+
+  async function addComment() {
+    if (!edApi || !state.user) return;
+    const { from, to } = edApi.editor.state.selection;
+    if (from === to) { toast('Select the text you want to comment on', { icon: 'info' }); return; }
+    const quote = edApi.editor.state.doc.textBetween(from, to, ' ').slice(0, 280);
+    const body = await new Promise((resolve) => {
+      const s = sheet({ title: 'Add a comment', icon: 'chat', onClose: () => resolve(null) });
+      const ta = h('textarea', { class: 'textarea', rows: 4, placeholder: 'Write a comment' });
+      s.body.append(ta, h('div', { class: 'row', style: { justifyContent: 'flex-end', marginTop: '.6rem' } },
+        h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Cancel'),
+        h('button', { class: 'btn primary', type: 'button', onclick: () => { const v = ta.value.trim(); s.close(); resolve(v || null); } }, 'Comment'),
+      ));
+      setTimeout(() => ta.focus(), 40);
+    });
+    if (!body) return;
+    const markId = Math.random().toString(36).slice(2, 10);
+    try {
+      await q('/comments', { method: 'POST', body: { markId, quote, body } });
+      edApi.insertComment(markId);
+      toast('Comment added', { icon: 'chat', ms: 1200 });
+      if (sideTab === 'comments') paintComments();
+      else toggleSide('comments');
+    } catch (e) { toastErr(e); }
+  }
+
+  async function bootEditor() {
+    const { createProjectEditor } = await import('/vendor/project-editor/index.js');
+    let token = null, documentName = null, color = '#2563eb';
+    try {
+      const t = await q(`/collab-token${meeting ? `?meeting=${encodeURIComponent(meeting)}` : ''}`);
+      token = t.token; documentName = t.document; color = t.color; canEdit = t.canEdit;
+    } catch (_) {}
+    const user = state.user || { displayName: 'Visitor' };
+    edApi = createProjectEditor(pageEl, {
+      token, documentName, canEdit,
+      user: { name: user.displayName || user.display_name || user.username || 'You', color },
+      html: snapshot.html,
+      placeholder: 'Start writing, or paste from Word or Google Docs…',
+      onStatus: (st) => { if (st === 'connected') saveState = 'Live'; else if (st === 'connecting') saveState = 'Connecting…'; paintChrome(); },
+      onAwareness: (people) => {
+        presence.replaceChildren(...people.slice(0, 8).map((p) => avatar(p.name, null, 'sm')));
+        presence.title = people.map((p) => p.name).join(', ');
+      },
+      onUpdate: ({ html, text, words: w, chars: c }) => {
+        words = w; chars = c;
+        if (canEdit) pushSnapshot(html, text);
+        foot.querySelector('.words').textContent = `${w} word${w === 1 ? '' : 's'} · ${c} characters`;
+      },
+    });
+    const nextRibbon = buildRibbon(() => edApi && edApi.editor, {
+      canEdit,
+      onImage: pickMedia,
+      onTable: () => edApi?.editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
+      onComment: addComment,
+      onBreak: () => edApi?.editor.chain().focus().setPageBreak().run(),
+    });
+    ribbon.replaceWith(nextRibbon);
+    ribbon = nextRibbon;
+    edApi.editor.on('selectionUpdate', () => ribbon.sync && ribbon.sync());
+    edApi.editor.on('transaction', () => ribbon.sync && ribbon.sync());
+  }
+
+  // Join request banner for public visitors
+  const banners = [];
+  if (data.meetingShare) {
+    banners.push(h('div', { class: 'proj-banner' },
+      h('span', { class: 'grow' }, `Shared in a meeting · ${data.meetingShare.mode === 'editable' ? 'Editable' : 'Read only'}`),
+    ));
+  }
+
+  app.replaceChildren(...banners, col, side);
+  if (params.tab) toggleSide(params.tab);
+  paintChrome();
+  try { await bootEditor(); } catch (e) {
+    console.error(e);
+    pageEl.append(h('p', { class: 'muted' }, 'The editor could not start. You can still export the last saved version.'));
+  }
+
+  return {
+    unmount() {
+      try { if (edApi) edApi.destroy(); } catch (_) {}
+      edApi = null;
+      view.className = 'main';
+      document.body.classList.remove('embed-project');
+    },
+  };
+}
+
+export { diffView, groupByDay, dayLabel, commitDialog };

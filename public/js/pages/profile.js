@@ -193,7 +193,7 @@ export async function mount(view, params) {
   const tabs = h('div', { class: 'tabs profile-tabs' });
   const body = h('div', { class: 'col profile-body' });
   let tab = 'timeline';
-  const paintTabs = () => { tabs.innerHTML = ''; [['timeline', 'Timeline', 'feed'], ['events', `Events · ${u.events?.length || 0}`, 'calendar'], ['certs', 'Certificates', 'graduation']].forEach(([k, l, ic]) => tabs.append(h('button', { class: tab === k ? 'on' : '', html: icon(ic, { size: 16 }) + l, onclick: () => { tab = k; paintTabs(); load(); } }))); };
+  const paintTabs = () => { tabs.innerHTML = ''; [['timeline', 'Timeline', 'feed'], ['events', `Events · ${u.events?.length || 0}`, 'calendar'], ['certs', 'Certificates', 'graduation'], ['projects', 'Projects', 'fileText']].forEach(([k, l, ic]) => tabs.append(h('button', { class: tab === k ? 'on' : '', html: icon(ic, { size: 16 }) + l, onclick: () => { tab = k; paintTabs(); load(); } }))); };
   function certRow(c) {
     const open = h('a', { class: 'btn sm', href: `/cert/${c.code}`, 'data-link': '' }, 'Open');
     const tog = u.isMe ? h('button', { class: 'btn sm', type: 'button' }) : null;
@@ -220,6 +220,22 @@ export async function mount(view, params) {
   async function load() {
     body.innerHTML = '';
     if (tab === 'events') { body.append(u.events?.length ? h('div', { class: 'grid-cards' }, u.events.map((e) => eventCard(e))) : empty('calendar', 'No public events yet')); return; }
+    if (tab === 'projects') {
+      try {
+        const r = await api(`/api/users/${encodeURIComponent(id)}/projects`);
+        const list = r.projects || [];
+        if (!list.length) {
+          body.append(empty('fileText', u.isMe ? 'No projects yet' : 'No public projects', u.isMe ? 'Start a project from the Projects page. Public projects appear here; private ones stay on your list.' : null, u.isMe ? h('a', { class: 'btn primary', href: '/projects', 'data-link': '' }, 'Open projects') : null));
+          return;
+        }
+        body.append(h('div', { class: 'proj-grid' }, ...list.map((p) => h('a', { class: 'proj-card', href: `/p/${p.slug}`, 'data-link': '' },
+          h('div', { class: 'row gap-s' }, h('span', { class: `proj-vis${p.visibility === 'public' ? ' public' : ''}` }, p.visibility === 'public' ? 'Public' : 'Private')),
+          h('h3', null, p.title || 'Untitled'),
+          p.description ? h('p', null, p.description) : null,
+        ))));
+      } catch (e) { body.append(empty('fileText', 'Could not load projects', e.message)); }
+      return;
+    }
     if (tab === 'certs') {
       try {
         const r = await api(`/api/users/${encodeURIComponent(id)}/certs`);

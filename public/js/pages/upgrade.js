@@ -34,6 +34,7 @@ const core = (p) => [
   `${p.speakerSeats} speaker seats`,
   creditsLine(p),
   `${size(p.uploadMB)} uploads`,
+  p.projects ? `${p.projects} project${p.projects === 1 ? '' : 's'}` : 'Unlimited projects',
 ];
 const extras = (p) => [...FEATURES.filter(([k]) => p.features && p.features[k]).map(([, l]) => l),
   ...(p.features && p.features.orgMembers ? [`Organisation with ${p.features.orgMembers} members, roles and a shared library`] : [])];
@@ -46,12 +47,13 @@ const ENTERPRISE = {
   meeting: 'Custom',
   speakerSeats: 'Custom',
   includedCredits: 0,
+  projects: 'Custom',
   uploadMB: 0,
   priceMonthKobo: 0,
   priceYearKobo: 0,
   features: { branding: 1, recurring: 1, reminders: 1, whatsapp: 1, exports: 1, analytics: 1, badge: 1, selfPromo: 1, ticketing: 1, replays: 1, orgMembers: 'Custom' },
 };
-const enterpriseCore = () => ['Custom venues and audience size', 'Custom meeting size and speaker seats', 'A credits plan that fits your usage', 'Dedicated onboarding and support'];
+const enterpriseCore = () => ['Custom venues and audience size', 'Custom meeting size and speaker seats', 'A credits plan that fits your usage', 'Unlimited projects', 'Dedicated onboarding and support'];
 
 function salesForm() {
   const u = state.user || {};
@@ -195,7 +197,7 @@ export async function mount(view) {
   }
 
   const display = (p, v) => (p.id === 'enterprise' ? 'Custom' : v);
-  const rows = [['Venues', (p) => display(p, p.venues)], ['Stage audience', (p) => display(p, typeof p.audience === 'number' ? p.audience.toLocaleString() : p.audience)], ['Meeting size', (p) => display(p, p.meeting)], ['Speaker seats', (p) => display(p, p.speakerSeats)], ['Credits each month', (p) => (p.id === 'enterprise' ? 'Custom' : p.id === 'free' ? 'To get started' : Number(p.includedCredits || 0).toLocaleString())], ['Uploads', (p) => (p.id === 'enterprise' ? 'Custom' : size(p.uploadMB))],
+  const rows = [['Venues', (p) => display(p, p.venues)], ['Stage audience', (p) => display(p, typeof p.audience === 'number' ? p.audience.toLocaleString() : p.audience)], ['Meeting size', (p) => display(p, p.meeting)], ['Speaker seats', (p) => display(p, p.speakerSeats)], ['Credits each month', (p) => (p.id === 'enterprise' ? 'Custom' : p.id === 'free' ? 'To get started' : Number(p.includedCredits || 0).toLocaleString())], ['Uploads', (p) => (p.id === 'enterprise' ? 'Custom' : size(p.uploadMB))], ['Projects', (p) => (p.id === 'enterprise' ? 'Custom' : (Number(p.projects || 0) ? String(p.projects) : 'Unlimited'))],
     ...FEATURES.map(([k, l]) => [l.split(':')[0].replace(/ \(.*\)$/, ''), (p) => (p.features && p.features[k] ? '✓' : '-')]), ['Organisation members', (p) => (p.features && p.features.orgMembers) || '-']];
   const compare = h('section', { class: 'pr-compare', id: 'compare', hidden: true },
     h('h2', null, 'Compare plans'),

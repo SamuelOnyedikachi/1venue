@@ -88,9 +88,9 @@ describe('out36 marketplace filters, materials table, titles, seed', () => {
   });
 
   it('cache versions are v87 / ?v=84', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v98-2026-11-28'/);
-    assert.match(read('public/index.html'), /app\.css\?v=84/);
-    assert.match(read('public/index.html'), /app\.js\?v=84/);
+    assert.match(read('public/sw.js'), /VERSION = 'v99-2026-11-29'/);
+    assert.match(read('public/index.html'), /app\.css\?v=85/);
+    assert.match(read('public/index.html'), /app\.js\?v=85/);
   });
 });
 

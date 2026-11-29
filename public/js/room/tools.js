@@ -653,6 +653,57 @@ export function buildTools(R) {
       box.append(grid, h('div', { class: 'row gap-s wrap' }, btn('headphones', 'Devices', () => R.deviceSheet(), { group: 'media' }), btn('refresh', 'Reconnect media', () => R.reconnectMedia(), { group: 'settings' })));
       return box;
     },
+
+    projects() {
+      const box = h('div', { class: 'col', style: { gap: '.75rem' } });
+      const share = R.projectShare;
+      if (share) {
+        box.append(h('div', { class: 'shade', style: { padding: '.7rem' } },
+          h('div', { class: 'row gap-s' }, h('b', { class: 'grow' }, share.title || 'Project'), h('span', { class: 'tiny muted' }, share.mode === 'editable' ? 'Editable' : 'Read only')),
+          h('div', { class: 'row gap-s wrap', style: { marginTop: '.5rem' } },
+            btn('fileText', 'Open', () => { if (R.renderProjectShare) R.renderProjectShare({ open: true }); }, { group: 'content', cls: 'primary' }),
+            R.isMod() ? btn('x', 'Stop sharing', async () => {
+              try { await api(`/api/meeting/${R.code}/project-share`, { method: 'DELETE' }); } catch (e) { toastErr(e); }
+              R.send('project-share-end', {});
+            }, { group: 'admin' }) : null,
+          ),
+        ));
+      }
+      if (!R.isMod() && !share) {
+        box.append(h('p', { class: 'tiny muted' }, 'When a host shares a project, it will show up here.'));
+        return box;
+      }
+      if (R.isMod()) {
+        box.append(h('p', { class: 'tiny muted' }, 'Share one of your projects with everyone in this meeting. Choose read only or let signed-in people edit it live.'));
+        const list = h('div', { class: 'col', style: { gap: '.4rem' } });
+        box.append(list);
+        list.append(h('p', { class: 'tiny muted' }, 'Loading…'));
+        api('/api/projects').then((r) => {
+          const items = r.projects || [];
+          if (!items.length) {
+            list.replaceChildren(h('p', { class: 'tiny muted' }, 'You have no projects yet. Create one on the Projects page.'));
+            return;
+          }
+          list.replaceChildren(...items.map((p) => h('div', { class: 'shade', style: { padding: '.6rem' } },
+            h('div', { class: 'row gap-s' }, h('b', { class: 'grow' }, p.title || 'Untitled'), h('span', { class: 'tiny muted' }, p.visibility)),
+            h('div', { class: 'row gap-s wrap', style: { marginTop: '.4rem' } },
+              btn('eye', 'Share read only', () => shareProject(p, 'readonly'), { group: 'content' }),
+              btn('pen', 'Share editable', () => shareProject(p, 'editable'), { group: 'content', cls: 'primary' }),
+            ),
+          )));
+        }).catch((e) => { list.replaceChildren(h('p', { class: 'tiny muted' }, e.message || 'Could not load projects.')); });
+      }
+      async function shareProject(p, mode) {
+        try {
+          const r = await api(`/api/meeting/${R.code}/project-share`, { method: 'POST', body: { projectId: p.id, mode } });
+          R.projectShare = r.share;
+          R.send('project-share', { projectId: p.id, mode });
+          if (R.renderProjectShare) R.renderProjectShare({ open: true });
+          toast('Project shared', { icon: 'fileText', group: 'content' });
+        } catch (e) { toastErr(e); }
+      }
+      return box;
+    },
     shortcuts() {
       const keys = [['M', 'Mute / unmute'], ['V', 'Camera on / off'], ['S', 'Share screen'], ['H', 'Raise / lower hand'], ['C', 'Chat'], ['P', 'People'], ['E', 'Engage (polls, Q&A)'], ['G', 'Cycle layout'], ['F', 'Fullscreen'], ['O', 'Pop out / back to tab'], ['/', 'Command bar'], ['Ctrl K', 'Command bar'], ['Esc', 'Close panel / sheet']];
       return h('div', { class: 'list' }, keys.map(([k, l]) => h('div', { class: 'set-row' }, h('span', { class: 'kbd' }, k), h('span', { class: 'grow' }, l))), note('For a comfortable reading size, use Settings → Text size.'));

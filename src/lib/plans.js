@@ -35,7 +35,7 @@ function legacySlugPrices(old) {
   if (old && old.slug2 != null) out.slug3 = old.slug2;
   return out;
 }
-const LIMIT_KEYS = ['venues', 'audience', 'meeting', 'speakerSeats', 'uploadMB', 'includedCredits'];
+const LIMIT_KEYS = ['venues', 'audience', 'meeting', 'speakerSeats', 'uploadMB', 'includedCredits', 'projects'];
 const PRICE_KEYS = ['priceMonthKobo', 'priceYearKobo'];
 const AI_KINDS = ['ask', 'catchup', 'translate', 'title', 'summary', 'finetune', 'scripture', 'analysis', 'transcribe', 'whiteboard_ai'];
 // Phase 2/3 feature switches per plan (0 = off, 1 = on), editable from /admin like the limits.
@@ -85,10 +85,10 @@ function scaledRates(dayKobo) {
 
 const DEFAULTS = Object.freeze({
   plans: {
-    free: { venues: 1, audience: 100, meeting: 25, speakerSeats: 2, uploadMB: 250, includedCredits: 0, priceMonthKobo: 0, priceYearKobo: 0 },
-    pro: { venues: 3, audience: 300, meeting: 50, speakerSeats: 4, uploadMB: 2048, includedCredits: 2000, priceMonthKobo: 1500000, priceYearKobo: 15000000 },
-    business: { venues: 10, audience: 500, meeting: 75, speakerSeats: 6, uploadMB: 5120, includedCredits: 5000, priceMonthKobo: 3500000, priceYearKobo: 35000000 },
-    organisation: { venues: 20, audience: 1000, meeting: 50, speakerSeats: 10, uploadMB: 10240, includedCredits: 12000, priceMonthKobo: 7500000, priceYearKobo: 75000000 },
+    free: { venues: 1, audience: 100, meeting: 25, speakerSeats: 2, uploadMB: 250, includedCredits: 0, projects: 3, priceMonthKobo: 0, priceYearKobo: 0 },
+    pro: { venues: 3, audience: 300, meeting: 50, speakerSeats: 4, uploadMB: 2048, includedCredits: 2000, projects: 0, priceMonthKobo: 1500000, priceYearKobo: 15000000 },
+    business: { venues: 10, audience: 500, meeting: 75, speakerSeats: 6, uploadMB: 5120, includedCredits: 5000, projects: 0, priceMonthKobo: 3500000, priceYearKobo: 35000000 },
+    organisation: { venues: 20, audience: 1000, meeting: 50, speakerSeats: 10, uploadMB: 10240, includedCredits: 12000, projects: 0, priceMonthKobo: 7500000, priceYearKobo: 75000000 },
   },
   aiWeights: { ask: 1, translate: 1, title: 1, scripture: 1, summary: 1, catchup: 1, finetune: 1, analysis: 1, transcribe: 1, whiteboard_ai: 1 },
   slugAddons: { slug4: 1000000, slug3: 2500000 }, // kobo, one-off, per venue, paid plans only (4-char ₦10,000, 3-char ₦25,000)
@@ -273,6 +273,7 @@ function limitsFor(settings, plan, overrides) {
     venues: l.venues, audience: Math.min(l.audience, config.MAX_AUDIENCE), meeting: Math.min(l.meeting, config.MAX_PARTICIPANTS),
     speakerSeats: Math.min(50, Math.max(1, l.speakerSeats)), uploadBytes: l.uploadMB * 1024 * 1024, uploadMB: l.uploadMB,
     includedCredits: l.includedCredits || 0,
+    projects: l.projects || 0,
   };
 }
 /** Venue link rights: paid plans get clean links; shorter links need the venue's slug add-on and a paid plan. */
