@@ -22,9 +22,9 @@ describe('out31 mute-call style and sync auto-pip', () => {
   });
 
   it('bumps the service worker and cache-bust query', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v103-2026-11-29'/);
-    assert.match(read('public/index.html'), /app\.css\?v=89/);
-    assert.match(read('public/index.html'), /app\.js\?v=89/);
+    assert.match(read('public/sw.js'), /VERSION = 'v104-2026-11-29'/);
+    assert.match(read('public/index.html'), /app\.css\?v=90/);
+    assert.match(read('public/index.html'), /app\.js\?v=90/);
   });
 
   it('uses the same command-bar toggle as the other chips, only when the call is muted', () => {

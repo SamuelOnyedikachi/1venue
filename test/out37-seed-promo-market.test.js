@@ -39,9 +39,9 @@ describe('out37 seed reload, promotions types, marketplace card and cart', () =>
     assert.doesNotMatch(app, /id: 'market'[\s\S]*icon: 'grid'/);
     assert.match(read('public/js/pages/market.js'), /icon\('cart'\)/);
     assert.doesNotMatch(read('public/js/pages/market.js'), /icon\('grid'\)/);
-    assert.match(read('public/sw.js'), /VERSION = 'v103-2026-11-29'/);
-    assert.match(read('public/index.html'), /app\.css\?v=89/);
-    assert.match(read('public/index.html'), /app\.js\?v=89/);
+    assert.match(read('public/sw.js'), /VERSION = 'v104-2026-11-29'/);
+    assert.match(read('public/index.html'), /app\.css\?v=90/);
+    assert.match(read('public/index.html'), /app\.js\?v=90/);
   });
 
   it('named ESM imports in public/js all resolve to an export', () => {

@@ -255,7 +255,22 @@
     color: var(--faint);
     position: relative;
   }
+  .bottomnav a .nav-ic {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    flex: none;
+  }
+  .bottomnav a .nav-ic .av { display: none; }
+  .bottomnav a .nav-lbl {
+    line-height: 1;
+    white-space: nowrap;
+  }
   .bottomnav a .ic {
+    width: 22px;
+    height: 22px;
     transition: transform 0.25s var(--spring);
   }
   .bottomnav a.on {

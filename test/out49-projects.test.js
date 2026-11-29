@@ -29,9 +29,9 @@ describe('projects editor, GitHub-style history, and meeting share', () => {
     assert.match(read('migrations/sqlite/034_projects.sql'), /description TEXT NOT NULL DEFAULT ''/);
     assert.match(read('migrations/sqlite/034_projects.sql'), /hash TEXT NOT NULL UNIQUE/);
     assert.ok(fs.existsSync(path.join(__dirname, '..', 'public/vendor/project-editor/index.js')));
-    assert.match(read('public/sw.js'), /VERSION = 'v103-2026-11-29'/);
-    assert.match(read('public/index.html'), /app\.css\?v=89/);
-    assert.match(read('public/index.html'), /app\.js\?v=89/);
+    assert.match(read('public/sw.js'), /VERSION = 'v104-2026-11-29'/);
+    assert.match(read('public/index.html'), /app\.css\?v=90/);
+    assert.match(read('public/index.html'), /app\.js\?v=90/);
   });
 
   it('diffs lines with GitHub-style +N/−N counts', () => {

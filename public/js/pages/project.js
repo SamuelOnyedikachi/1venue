@@ -1,6 +1,6 @@
 // /p/:slug — a Word-style editor with live cursors, GitHub-style history, and a media library.
 import { icon } from '../icons.js';
-import { h, api, toast, toastErr, timeAgo, avatar, sheet, menu, confirmDlg, copy, uploadFile, esc } from '../ui.js';
+import { h, api, toast, toastErr, timeAgo, avatar, sheet, menu, confirmDlg, copy, uploadFile, esc, isMobile } from '../ui.js';
 import { navigate, requireLogin, setPageTitle, state, loginUrl } from '../app.js';
 
 const FONTS = [
@@ -335,8 +335,8 @@ export async function mount(view, params) {
   }
 
   const moreBtn = h('button', {
-    class: 'icon-btn', type: 'button', 'data-tip': 'More', 'aria-label': 'More',
-    html: icon('more', { size: 18 }),
+    class: 'icon-btn proj-more', type: 'button', 'data-tip': 'More', 'aria-label': 'More',
+    html: icon('more', { size: 18, cls: 'proj-more-h' }) + icon('moreVertical', { size: 18, cls: 'proj-more-v' }),
     onclick: () => menu(moreBtn, [
       canManage ? { label: project.visibility === 'public' ? 'Make private' : 'Make public', icon: 'shield', run: async () => {
         try {
@@ -355,26 +355,81 @@ export async function mount(view, params) {
     ]),
   });
 
-  const histBtn = h('button', { class: 'btn ghost sm', type: 'button', html: icon('history', { size: 15 }) + 'History', onclick: () => toggleSide('history') });
-  const shareBtn = h('button', { class: 'btn ghost sm', type: 'button', html: icon('users', { size: 15 }) + 'Share', onclick: () => toggleSide('share') });
-  const mediaBtn = h('button', { class: 'btn ghost sm', type: 'button', html: icon('image', { size: 15 }) + 'Media', onclick: () => toggleSide('media') });
-  const commentsBtn = h('button', { class: 'btn ghost sm', type: 'button', html: icon('chat', { size: 15 }) + 'Comments', onclick: () => toggleSide('comments') });
-  const exportBtn = h('button', { class: 'btn ghost sm', type: 'button', html: icon('download', { size: 15 }) + 'Export', onclick: () => exportMenu(exportBtn) });
+  const histBtn = h('button', { class: 'btn ghost sm proj-action', type: 'button', html: icon('history', { size: 15 }) + 'History', onclick: () => toggleSide('history') });
+  const shareBtn = h('button', { class: 'btn ghost sm proj-action', type: 'button', html: icon('users', { size: 15 }) + 'Share', onclick: () => toggleSide('share') });
+  const mediaBtn = h('button', { class: 'btn ghost sm proj-action', type: 'button', html: icon('image', { size: 15 }) + 'Media', onclick: () => toggleSide('media') });
+  const commentsBtn = h('button', { class: 'btn ghost sm proj-action', type: 'button', html: icon('chat', { size: 15 }) + 'Comments', onclick: () => toggleSide('comments') });
+  const exportBtn = h('button', { class: 'btn ghost sm proj-action', type: 'button', html: icon('download', { size: 15 }) + 'Export', onclick: () => exportMenu(exportBtn) });
 
   const visBadge = h('span', { class: `proj-vis${project.visibility === 'public' ? ' public' : ''}` }, project.visibility === 'public' ? 'Public' : 'Private');
-  const chrome = h('div', { class: 'proj-chrome' },
-    h('a', { href: '/projects', 'data-link': '', class: 'icon-btn', 'data-tip': 'All projects', html: icon('chevronLeft', { size: 18 }) }),
+  const backBtn = h('a', { href: '/projects', 'data-link': '', class: 'icon-btn proj-back', 'data-tip': 'All projects', 'aria-label': 'All projects', html: icon('chevronLeft', { size: 18 }) });
+  const chromeLine1 = h('div', { class: 'proj-chrome-line1' },
+    backBtn,
     h('div', { class: 'proj-title-row' }, titleInp, visBadge),
     presence,
+  );
+  const chromeLine2 = h('div', { class: 'proj-chrome-line2' },
     chromeStatus,
     uncommittedSlot,
     histBtn, mediaBtn, commentsBtn, shareBtn, exportBtn, moreBtn,
   );
+  const chrome = h('div', { class: 'proj-chrome' }, chromeLine1, chromeLine2);
 
   let ribbon = h('div');
   col.append(chrome, ribbon, desk, foot);
 
+  let mobileSheet = null;
+
+  function panelBody() {
+    if (mobileSheet && mobileSheet.body) return mobileSheet.body;
+    return side.querySelector('.proj-side-body');
+  }
+
+  function closeMobileSheet() {
+    if (!mobileSheet) return;
+    const s = mobileSheet;
+    mobileSheet = null;
+    try { s.close(); } catch (_) {}
+  }
+
+  const SIDE_META = {
+    history: { title: 'History', icon: 'history' },
+    media: { title: 'Media', icon: 'image' },
+    comments: { title: 'Comments', icon: 'chat' },
+    share: { title: 'Share', icon: 'users' },
+  };
+
+  function openMobileTray(tab) {
+    closeMobileSheet();
+    const meta = SIDE_META[tab] || { title: tab, icon: 'fileText' };
+    const s = sheet({
+      title: meta.title,
+      icon: meta.icon,
+      group: 'content',
+      wide: true,
+      onClose: () => {
+        if (mobileSheet === s) mobileSheet = null;
+        if (sideTab === tab) sideTab = null;
+      },
+    });
+    mobileSheet = s;
+    paintTab(tab);
+  }
+
   function toggleSide(tab) {
+    if (isMobile()) {
+      if (sideTab === tab && mobileSheet) {
+        closeMobileSheet();
+        sideTab = null;
+        return;
+      }
+      sideTab = tab;
+      side.hidden = true;
+      app.classList.remove('has-side');
+      openMobileTray(tab);
+      return;
+    }
+    closeMobileSheet();
     if (sideTab === tab && !side.hidden) { sideTab = null; side.hidden = true; app.classList.remove('has-side'); return; }
     sideTab = tab;
     side.hidden = false;
@@ -383,7 +438,7 @@ export async function mount(view, params) {
   }
 
   async function paintHistory() {
-    const body = side.querySelector('.proj-side-body');
+    const body = panelBody();
     if (!body) return;
     body.replaceChildren(h('p', { class: 'tiny muted' }, 'Loading…'));
     try {
@@ -507,7 +562,7 @@ export async function mount(view, params) {
   }
 
   async function paintMedia() {
-    const body = side.querySelector('.proj-side-body');
+    const body = panelBody();
     body.replaceChildren(h('p', { class: 'tiny muted' }, 'Loading…'));
     try {
       const r = await q('/media');
@@ -557,7 +612,7 @@ export async function mount(view, params) {
   }
 
   async function paintShare() {
-    const body = side.querySelector('.proj-side-body');
+    const body = panelBody();
     const list = h('div');
     for (const m of members) {
       list.append(h('div', { class: 'proj-member' },
@@ -616,7 +671,7 @@ export async function mount(view, params) {
   }
 
   async function paintComments() {
-    const body = side.querySelector('.proj-side-body');
+    const body = panelBody();
     try { comments = (await q('/comments')).comments || []; } catch (e) { toastErr(e); }
     const list = h('div', { class: 'col', style: { gap: '.7rem' } });
     const open = comments.filter((c) => !c.resolved);
@@ -636,17 +691,22 @@ export async function mount(view, params) {
     body.replaceChildren(list);
   }
 
+  function paintTab(tab) {
+    if (tab === 'history') paintHistory();
+    else if (tab === 'media') paintMedia();
+    else if (tab === 'comments') paintComments();
+    else paintShare();
+  }
+
   function paintSide() {
+    if (mobileSheet) { paintTab(sideTab); return; }
     const tabs = [['history', 'History'], ['media', 'Media'], ['comments', 'Comments'], ['share', 'Share']];
     side.replaceChildren(
       h('div', { class: 'proj-side-head' }, h('b', { class: 'grow' }, tabs.find((t) => t[0] === sideTab)?.[1] || ''), h('button', { class: 'icon-btn sm', type: 'button', onclick: () => toggleSide(sideTab), html: icon('x', { size: 16 }) })),
       h('div', { class: 'proj-side-tabs' }, ...tabs.map(([id, l]) => h('button', { class: sideTab === id ? 'on' : '', type: 'button', onclick: () => { sideTab = id; paintSide(); } }, l))),
       h('div', { class: 'proj-side-body' }),
     );
-    if (sideTab === 'history') paintHistory();
-    else if (sideTab === 'media') paintMedia();
-    else if (sideTab === 'comments') paintComments();
-    else paintShare();
+    paintTab(sideTab);
   }
 
   function paintAll() {
@@ -761,6 +821,7 @@ export async function mount(view, params) {
 
   return {
     unmount() {
+      try { closeMobileSheet(); } catch (_) {}
       try { if (edApi) edApi.destroy(); } catch (_) {}
       edApi = null;
       view.className = 'main';

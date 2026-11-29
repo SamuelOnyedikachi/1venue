@@ -46,9 +46,9 @@ test('out17 create layout, gift currency, and versions', () => {
   assert.match(money, /export function currencyParts/);
   assert.match(money, /export function majorToBaseMinor/);
 
-  assert.match(read('public/sw.js'), /VERSION = 'v103-2026-11-29'/);
-  assert.match(read('public/index.html'), /app\.css\?v=89/);
-  assert.match(read('public/index.html'), /app\.js\?v=89/);
+  assert.match(read('public/sw.js'), /VERSION = 'v104-2026-11-29'/);
+  assert.match(read('public/index.html'), /app\.css\?v=90/);
+  assert.match(read('public/index.html'), /app\.js\?v=90/);
   assert.match(read('src/config.js'), /NOTIFY_RETURN_AFTER_DAYS/);
 });
 

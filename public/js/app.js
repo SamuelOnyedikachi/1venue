@@ -432,8 +432,13 @@ function renderUserSlot() {
   } else {
     slot.append(h('a', { class: 'btn sm primary', href: loginUrl(location.pathname + location.search), 'data-link': '' }, frag(icon('login', { size: 16 })), 'Log in'));
   }
-  const meTab = document.querySelector('.bottomnav [data-nav="/me"] span');
-  if (meTab) meTab.textContent = state.user ? 'Me' : 'Log in';
+  const meLink = document.querySelector('.bottomnav [data-nav="/me"]');
+  if (meLink) {
+    const ic = meLink.querySelector('.nav-ic');
+    if (ic) ic.innerHTML = icon('user', { size: 22 });
+    const lbl = meLink.querySelector('.nav-lbl');
+    if (lbl) lbl.textContent = state.user ? 'Me' : 'Log in';
+  }
 }
 const frag = (s) => document.createRange().createContextualFragment(s);
 function buildShell() {
@@ -460,12 +465,12 @@ function buildShell() {
       themeBtn, h('div', { id: 'userslot', class: 'row' })),
   );
   const bottom = h('nav', { class: 'bottomnav', 'aria-label': 'Primary' },
-    h('a', { href: '/', 'data-link': '', 'data-nav': '/', html: `<span class="nav-ic">${icon('home', { size: 22 })}</span><span>Home</span>` }),
-    h('a', { href: '/discover', 'data-link': '', 'data-nav': '/discover', html: `<span class="nav-ic">${icon('compass', { size: 22 })}</span><span>Discover</span>` }),
+    h('a', { href: '/', 'data-link': '', 'data-nav': '/', html: `<span class="nav-ic">${icon('home', { size: 22 })}</span><span class="nav-lbl">Home</span>` }),
+    h('a', { href: '/discover', 'data-link': '', 'data-nav': '/discover', html: `<span class="nav-ic">${icon('compass', { size: 22 })}</span><span class="nav-lbl">Discover</span>` }),
     h('a', { href: '/create', 'data-link': '', class: 'fab', 'aria-label': 'Create', html: `<span class="fabc">${icon('plus', { size: 28, stroke: 2.5 })}</span>` }),
     // Messages replaces Feed on phones; Feed lives in Discover.
-    h('a', { href: '/messages', 'data-link': '', 'data-nav': '/messages', html: `<span class="nav-ic">${icon('messages', { size: 22 })}</span><span>Messages</span>` }),
-    h('a', { href: '/me', 'data-link': '', 'data-nav': '/me', html: `<span class="nav-ic">${icon('user', { size: 22 })}</span><span>Me</span>` }),
+    h('a', { href: '/messages', 'data-link': '', 'data-nav': '/messages', html: `<span class="nav-ic">${icon('messages', { size: 22 })}</span><span class="nav-lbl">Messages</span>` }),
+    h('a', { href: '/me', 'data-link': '', 'data-nav': '/me', html: `<span class="nav-ic">${icon('user', { size: 22 })}</span><span class="nav-lbl">Me</span>` }),
   );
   const main = h('main', { id: 'view', class: 'main' });
   app.append(top, main, bottom);
