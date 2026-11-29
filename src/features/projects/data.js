@@ -441,16 +441,66 @@ async function getCommit(projectId, idOrHash) {
   return row;
 }
 
-async function listCommits(projectId, { limit = 100 } = {}) {
-  const rows = await many(
-    `SELECT c.*, ${USER_COLS}
-       FROM project_commits c JOIN users u ON u.id=c.author_id
-      WHERE c.project_id=$1
-      ORDER BY c.id DESC
-      LIMIT $2`,
-    [projectId, Math.min(200, Math.max(1, limit))]
-  );
+async function listCommits(projectId, { limit = 200, q = '' } = {}) {
+  const cap = Math.min(500, Math.max(1, Number(limit) || 200));
+  const query = String(q || '').trim();
+  let rows;
+  if (query) {
+    const like = `%${query.replace(/[%_\\]/g, '')}%`;
+    rows = await many(
+      `SELECT c.*, ${USER_COLS}
+         FROM project_commits c JOIN users u ON u.id=c.author_id
+        WHERE c.project_id=$1
+          AND (
+            c.message ILIKE $3
+            OR COALESCE(c.description, '') ILIKE $3
+            OR c.hash ILIKE $3
+            OR u.display_name ILIKE $3
+            OR u.username ILIKE $3
+          )
+        ORDER BY c.id DESC
+        LIMIT $2`,
+      [projectId, cap, like]
+    );
+  } else {
+    rows = await many(
+      `SELECT c.*, ${USER_COLS}
+         FROM project_commits c JOIN users u ON u.id=c.author_id
+        WHERE c.project_id=$1
+        ORDER BY c.id DESC
+        LIMIT $2`,
+      [projectId, cap]
+    );
+  }
   return rows.map((r) => shapeCommit(r));
+}
+
+const COMPARE_LATEST = new Set(['latest', 'head', 'current']);
+const COMPARE_WORKING = new Set(['working', 'working-copy', 'working_copy', 'uncommitted']);
+
+async function resolveCompareRef(projectId, ref) {
+  const raw = String(ref || '').trim();
+  if (!raw) return null;
+  const key = raw.toLowerCase();
+  if (COMPARE_LATEST.has(key)) return latestCommit(projectId);
+  if (COMPARE_WORKING.has(key)) {
+    const row = await one('SELECT * FROM projects WHERE id=$1', [projectId]);
+    if (!row) return null;
+    return {
+      id: 0,
+      hash: 'working',
+      message: 'Working copy',
+      description: '',
+      plain_text: row.latest_snapshot_text || '',
+      html: row.latest_snapshot_html || '',
+      author_id: null,
+      author_name: 'Working copy',
+      author_username: '',
+      author_avatar: null,
+      created_at: row.updated_at,
+    };
+  }
+  return getCommit(projectId, raw);
 }
 
 async function createCommit({ projectId, authorId, message, description = '', html = '', text = '', snapshot = null, parentId = null }) {
@@ -604,7 +654,7 @@ module.exports = {
   createInvite, inviteByToken, acceptInvite,
   requestJoin, listRequests, resolveRequest, pendingRequest,
   saveDocument, loadDocument,
-  latestCommit, getCommit, listCommits, createCommit, compareCommits, uncommittedDiff,
+  latestCommit, getCommit, listCommits, resolveCompareRef, createCommit, compareCommits, uncommittedDiff,
   listMedia, addMedia, getMedia, removeMedia,
   activeShare, shareInMeeting, endShare,
   listComments, addComment, resolveComment, removeComment,

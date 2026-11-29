@@ -2,6 +2,7 @@
 import { icon } from '../icons.js';
 import { h, api, toast, toastErr, timeAgo, avatar, sheet, menu, confirmDlg, copy, uploadFile, esc, isMobile } from '../ui.js';
 import { navigate, requireLogin, setPageTitle, state, loginUrl } from '../app.js';
+import { createCommitCombobox, specialCompareOptions } from './project-compare.js';
 
 const FONTS = [
   ['Calibri, "Segoe UI", Inter, sans-serif', 'Calibri'],
@@ -219,6 +220,7 @@ export async function mount(view, params) {
   let sideTab = params.tab === 'share' ? 'share' : (params.tab === 'history' ? 'history' : null);
   let openCommit = null;
   let compareFrom = '', compareTo = '';
+  let fromCombo = null, toCombo = null;
   let comments = data.comments || [];
 
   const q = (path, opts) => api(`/api/projects/${project.id}${path}`, opts);
@@ -386,6 +388,7 @@ export async function mount(view, params) {
   }
 
   function closeMobileSheet() {
+    try { destroyCompareCombos(); } catch (_) {}
     if (!mobileSheet) return;
     const s = mobileSheet;
     mobileSheet = null;
@@ -437,35 +440,25 @@ export async function mount(view, params) {
     paintSide();
   }
 
+  function destroyCompareCombos() {
+    try { fromCombo?.destroy(); } catch (_) {}
+    try { toCombo?.destroy(); } catch (_) {}
+    fromCombo = null;
+    toCombo = null;
+  }
+
   async function paintHistory() {
     const body = panelBody();
     if (!body) return;
+    destroyCompareCombos();
     body.replaceChildren(h('p', { class: 'tiny muted' }, 'Loading…'));
     try {
-      const r = await q('/commits');
+      const r = await q('/commits?limit=500');
       uncommitted = r.uncommitted || uncommitted;
       paintChrome();
       const head = h('div', { class: 'proj-compare-bar' },
         uncommittedBtn(uncommitted, () => openCommitDialog()) || h('span', { class: 'tiny muted' }, 'Working tree is clean'),
         canEdit ? h('button', { class: 'btn sm primary', type: 'button', onclick: () => openCommitDialog() }, 'Commit') : null,
-      );
-      const fromSel = h('select', { class: 'input', onchange: () => { compareFrom = fromSel.value; } },
-        h('option', { value: '' }, 'Compare from…'),
-        ...(r.commits || []).map((c) => h('option', { value: c.hash }, `${c.shortHash}  ${c.message}`)),
-      );
-      const toSel = h('select', { class: 'input', onchange: () => { compareTo = toSel.value; } },
-        h('option', { value: '' }, 'Compare to…'),
-        ...(r.commits || []).map((c) => h('option', { value: c.hash }, `${c.shortHash}  ${c.message}`)),
-      );
-      const compareBar = h('div', { class: 'proj-compare-bar' }, fromSel, toSel,
-        h('button', { class: 'btn sm', type: 'button', onclick: async () => {
-          if (!fromSel.value || !toSel.value) { toast('Choose two versions', { icon: 'info' }); return; }
-          try {
-            const d = await q(`/compare?from=${encodeURIComponent(fromSel.value)}&to=${encodeURIComponent(toSel.value)}`);
-            openCommit = { compare: d };
-            paintHistory();
-          } catch (e) { toastErr(e); }
-        } }, 'Compare'),
       );
       if (openCommit && openCommit.compare) {
         const d = openCommit.compare;
@@ -506,6 +499,64 @@ export async function mount(view, params) {
         } catch (e) { toastErr(e); }
         return;
       }
+      const commits = r.commits || [];
+      const specials = specialCompareOptions({ commits, uncommitted: r.uncommitted, user: state.user });
+      const searchRemote = commits.length >= 500
+        ? async (query) => {
+            const res = await q(`/commits?limit=500&q=${encodeURIComponent(query)}`);
+            return res.commits || [];
+          }
+        : null;
+      const compareBtn = h('button', {
+        class: 'btn sm proj-compare-go',
+        type: 'button',
+        disabled: true,
+      }, 'Compare');
+      function syncCompareBtn() {
+        compareBtn.disabled = !compareFrom || !compareTo || compareFrom === compareTo;
+      }
+      fromCombo = createCommitCombobox({
+        placeholder: 'Compare from…',
+        commits,
+        specials,
+        value: compareFrom,
+        searchRemote,
+        onChange: (val) => { compareFrom = val; syncCompareBtn(); },
+      });
+      toCombo = createCommitCombobox({
+        placeholder: 'Compare to…',
+        commits,
+        specials,
+        value: compareTo,
+        searchRemote,
+        onChange: (val) => { compareTo = val; syncCompareBtn(); },
+      });
+      syncCompareBtn();
+      compareBtn.addEventListener('click', async () => {
+        if (!compareFrom || !compareTo) { toast('Choose two versions', { icon: 'info' }); return; }
+        if (compareFrom === compareTo) { toast('Choose two different versions', { icon: 'info' }); return; }
+        try {
+          const d = await q(`/compare?from=${encodeURIComponent(compareFrom)}&to=${encodeURIComponent(compareTo)}`);
+          openCommit = { compare: d };
+          paintHistory();
+        } catch (e) { toastErr(e); }
+      });
+      const swapBtn = h('button', {
+        class: 'icon-btn proj-compare-swap',
+        type: 'button',
+        'aria-label': 'Swap versions',
+        title: 'Swap versions',
+        html: icon('arrowLeftRight', { size: 16 }),
+        onclick: () => {
+          const a = compareFrom;
+          compareFrom = compareTo;
+          compareTo = a;
+          fromCombo.setValue(compareFrom);
+          toCombo.setValue(compareTo);
+          syncCompareBtn();
+        },
+      });
+      const compareBar = h('div', { class: 'proj-compare-bar' }, fromCombo.el, swapBtn, toCombo.el, compareBtn);
       const timeline = h('div');
       if (!(r.commits || []).length) {
         timeline.append(h('p', { class: 'tiny muted' }, 'No commits yet. Commit to keep a version you can restore or compare.'));
@@ -821,6 +872,7 @@ export async function mount(view, params) {
 
   return {
     unmount() {
+      try { destroyCompareCombos(); } catch (_) {}
       try { closeMobileSheet(); } catch (_) {}
       try { if (edApi) edApi.destroy(); } catch (_) {}
       edApi = null;

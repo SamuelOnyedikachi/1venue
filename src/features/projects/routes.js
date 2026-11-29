@@ -298,7 +298,9 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
 
   route('GET', '/api/projects/([^/]+)/commits', async (ctx, [id]) => {
     const ctxp = await load(ctx, id);
-    const commits = await data.listCommits(ctxp.project.id);
+    const qstr = ctx.url.searchParams.get('q') || '';
+    const limit = Number(ctx.url.searchParams.get('limit')) || 200;
+    const commits = await data.listCommits(ctxp.project.id, { limit, q: qstr });
     const head = await data.latestCommit(ctxp.project.id);
     const uncommitted = data.uncommittedDiff(ctxp.row, head);
     return { commits, uncommitted: { additions: uncommitted.additions, deletions: uncommitted.deletions, changes: uncommitted.changes } };
@@ -333,8 +335,8 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     const fromRef = ctx.url.searchParams.get('from') || ctx.url.searchParams.get('a');
     const toRef = ctx.url.searchParams.get('to') || ctx.url.searchParams.get('b');
     if (!fromRef || !toRef) throw httpError(400, 'Choose two versions to compare');
-    const a = await data.getCommit(ctxp.project.id, fromRef);
-    const b = await data.getCommit(ctxp.project.id, toRef);
+    const a = await data.resolveCompareRef(ctxp.project.id, fromRef);
+    const b = await data.resolveCompareRef(ctxp.project.id, toRef);
     if (!a || !b) throw httpError(404, 'Commit not found');
     return data.compareCommits(a, b);
   });

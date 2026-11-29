@@ -107,9 +107,9 @@ describe('out15 AI calls and cover library', () => {
   });
 
   it('bumps the cache versions and default models', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v104-2026-11-29'/);
-    assert.match(read('public/index.html'), /app\.css\?v=90/);
-    assert.match(read('public/index.html'), /app\.js\?v=90/);
+    assert.match(read('public/sw.js'), /VERSION = 'v105-2026-11-29'/);
+    assert.match(read('public/index.html'), /app\.css\?v=91/);
+    assert.match(read('public/index.html'), /app\.js\?v=91/);
     assert.match(read('src/config.js'), /ideogram-ai\/ideogram-v3-turbo/);
     assert.match(read('src/config.js'), /AI_EMBED_MODEL/);
     assert.match(read('src/config.js'), /AI_COVER_REUSE_MIN/);

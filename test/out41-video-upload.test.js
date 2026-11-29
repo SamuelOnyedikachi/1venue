@@ -53,9 +53,9 @@ describe('out41 video upload path', () => {
   });
 
   it('bumps the cache versions', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v104-2026-11-29'/);
-    assert.match(read('public/index.html'), /app\.css\?v=90/);
-    assert.match(read('public/index.html'), /app\.js\?v=90/);
+    assert.match(read('public/sw.js'), /VERSION = 'v105-2026-11-29'/);
+    assert.match(read('public/index.html'), /app\.css\?v=91/);
+    assert.match(read('public/index.html'), /app\.js\?v=91/);
   });
 
   it('normalizes missing, infinite, and millisecond durations', () => {

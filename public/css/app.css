@@ -12385,6 +12385,169 @@ body[data-page="projects"] .dz-head .proj-new {
     grid-template-areas: "title search filters actions";
   }
 }
+
+/* Compare commit combobox */
+.proj-compare-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.75rem;
+}
+.proj-combo {
+  position: relative;
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.proj-combo-field {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 38px;
+  min-height: 38px;
+  padding: 0 0.4rem 0 0.65rem;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-2);
+  background: var(--s1);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+.proj-combo-field:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.proj-combo-search {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
+}
+.proj-combo-search .ic {
+  width: 16px;
+  height: 16px;
+}
+.proj-combo-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.88rem;
+  outline: none;
+}
+.proj-combo-input::placeholder {
+  color: var(--muted);
+}
+.proj-combo-clear {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.proj-combo-clear:hover {
+  background: var(--s2);
+  color: var(--text);
+}
+.proj-compare-swap {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+}
+.proj-compare-go {
+  flex: none;
+}
+.proj-compare-go:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.proj-combo-list {
+  position: fixed;
+  z-index: 96;
+  margin: 0;
+  padding: 0.3rem;
+  list-style: none;
+  background: var(--s1);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  box-shadow: var(--shadow-2, 0 16px 40px -12px rgba(15, 23, 42, 0.28));
+  overflow: auto;
+  max-height: 320px;
+  overscroll-behavior: contain;
+}
+.proj-combo-opt {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: none;
+  color: inherit;
+  padding: 0.45rem 0.5rem;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.proj-combo-opt:hover,
+.proj-combo-opt.on,
+.proj-combo-opt[aria-selected="true"] {
+  background: var(--s2);
+}
+.proj-combo-opt .av {
+  width: 24px;
+  height: 24px;
+  font-size: 0.62rem;
+  flex: none;
+}
+.proj-combo-opt-body {
+  min-width: 0;
+  flex: 1;
+}
+.proj-combo-opt-msg {
+  display: block;
+  font-size: 0.86rem;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.proj-combo-opt-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 0.1rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+.proj-combo-hash {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text);
+  opacity: 0.72;
+}
+.proj-combo-empty {
+  padding: 0.7rem 0.6rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.proj-combo-mark {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: inherit;
+  padding: 0;
+  border-radius: 2px;
+}
 /* --- src/20-pages/sessions.css --- */
 /* Sessions list and an individual session: compact host-tools panels, transcript, AI cards. */
 .main.sess-view,
