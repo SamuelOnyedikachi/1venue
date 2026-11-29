@@ -17,9 +17,9 @@ describe('out29 pop-out unread badge and in-flow call row', () => {
   });
 
   it('bumps the service worker and cache-bust query', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v100-2026-11-29'/);
-    assert.match(read('public/index.html'), /app\.css\?v=86/);
-    assert.match(read('public/index.html'), /app\.js\?v=86/);
+    assert.match(read('public/sw.js'), /VERSION = 'v101-2026-11-29'/);
+    assert.match(read('public/index.html'), /app\.css\?v=87/);
+    assert.match(read('public/index.html'), /app\.js\?v=87/);
   });
 
   it('badges the Chats tab with live unread, excluding muted, archived and the open thread', () => {

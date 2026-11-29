@@ -37,8 +37,14 @@ export function createProjectEditor(element, opts = {}) {
   } = opts;
 
   const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/collab`;
+  // Read-only views must not bind Yjs as the document source: a viewer connection is
+  // read-only, seed/first-open docs are often empty, and a failed /collab socket
+  // would otherwise leave the editor blank. Show the saved HTML immediately, then
+  // apply live updates from the Yjs document when it actually has content.
+  const live = !!(token && documentName);
+  const bindCollab = live && !!canEdit;
   let provider = null;
-  if (token && documentName) {
+  if (live) {
     provider = new HocuspocusProvider({
       url,
       name: documentName,
@@ -82,7 +88,7 @@ export function createProjectEditor(element, opts = {}) {
     PageBreak,
     CommentMark,
   ];
-  if (provider) {
+  if (bindCollab && provider) {
     extensions.push(Collaboration.configure({ document: provider.document }));
     extensions.push(CollaborationCursor.configure({
       provider,
@@ -94,7 +100,7 @@ export function createProjectEditor(element, opts = {}) {
     element,
     editable: !!canEdit,
     extensions,
-    content: provider ? undefined : (html || ''),
+    content: bindCollab ? undefined : (html || ''),
     editorProps: {
       attributes: { class: 'proj-doc ProseMirror', spellcheck: 'true' },
       transformPastedHTML: cleanPasted,
@@ -108,16 +114,62 @@ export function createProjectEditor(element, opts = {}) {
     },
   });
 
+  const ydocHasContent = (ydoc) => {
+    try { return !!(ydoc && ydoc.getXmlFragment('default') && ydoc.getXmlFragment('default').length); }
+    catch (_) { return false; }
+  };
+
+  const htmlFromYdoc = (ydoc) => {
+    if (!ydocHasContent(ydoc)) return '';
+    const holder = document.createElement('div');
+    let tmp = null;
+    try {
+      tmp = new Editor({
+        element: holder,
+        editable: false,
+        extensions: [
+          StarterKit.configure({ history: false, heading: { levels: [1, 2, 3] } }),
+          Underline, Link, Image, TextAlign.configure({ types: ['heading', 'paragraph'] }),
+          TextStyle, Color, FontFamily, FontSize, Highlight.configure({ multicolor: true }),
+          Typography, Table.configure({ resizable: false }), TableRow, TableHeader, TableCell,
+          TaskList, TaskItem.configure({ nested: true }), PageBreak, CommentMark,
+          Collaboration.configure({ document: ydoc }),
+        ],
+        content: undefined,
+      });
+      return tmp.getHTML() || '';
+    } catch (_) {
+      return '';
+    } finally {
+      try { if (tmp) tmp.destroy(); } catch (_) {}
+    }
+  };
+
   const fillIfEmpty = () => {
     if (!html || !editor || !editor.isEmpty) return;
     editor.commands.setContent(html, false);
   };
+
+  const applyLive = () => {
+    if (!provider || bindCollab) return;
+    const liveHtml = htmlFromYdoc(provider.document);
+    if (liveHtml) editor.commands.setContent(liveHtml, false);
+  };
+
   if (provider) {
-    provider.on('synced', fillIfEmpty);
-    provider.on('sync', fillIfEmpty);
-  } else {
-    fillIfEmpty();
+    provider.on('synced', () => { if (bindCollab) fillIfEmpty(); else applyLive(); });
+    provider.on('sync', () => { if (bindCollab) fillIfEmpty(); else applyLive(); });
+    provider.on('authenticationFailed', fillIfEmpty);
+    provider.on('close', fillIfEmpty);
+    let liveTimer;
+    provider.document.on('update', () => {
+      if (bindCollab) return;
+      clearTimeout(liveTimer);
+      liveTimer = setTimeout(applyLive, 250);
+    });
   }
+  if (!bindCollab) fillIfEmpty();
+  else setTimeout(fillIfEmpty, 2000);
 
   function destroy() {
     try { editor.destroy(); } catch (_) {}

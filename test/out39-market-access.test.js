@@ -11,9 +11,9 @@ if (process.env.DB_DRIVER === 'sqlite') require('./helpers/server');
 
 describe('out39 marketplace materials can be opened', () => {
   it('cache versions are v89 / ?v=84', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v100-2026-11-29'/);
-    assert.match(read('public/index.html'), /app\.css\?v=86/);
-    assert.match(read('public/index.html'), /app\.js\?v=86/);
+    assert.match(read('public/sw.js'), /VERSION = 'v101-2026-11-29'/);
+    assert.match(read('public/index.html'), /app\.css\?v=87/);
+    assert.match(read('public/index.html'), /app\.js\?v=87/);
   });
 
   it('viewableMaterial allows listed marketplace items, not only event attachments', () => {

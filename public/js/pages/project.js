@@ -229,12 +229,17 @@ export async function mount(view, params) {
   const titleInp = h('input', {
     class: 'proj-title',
     value: project.title,
+    title: project.title || '',
+    'aria-label': 'Project title',
     disabled: !canManage,
+    oninput: () => { titleInp.title = titleInp.value || project.title || ''; },
     onchange: async () => {
       if (!canManage) return;
       try {
         const r = await q('', { method: 'PATCH', body: { title: titleInp.value } });
         project.title = r.project.title;
+        titleInp.value = project.title;
+        titleInp.title = project.title;
         setPageTitle(project.title);
         toast('Title saved', { icon: 'check', group: 'content', ms: 1200 });
       } catch (e) { toastErr(e); }
@@ -288,12 +293,21 @@ export async function mount(view, params) {
 
   async function doExport(format) {
     try {
-      if (edApi) {
+      if (edApi && canEdit) {
         snapshot = { html: edApi.editor.getHTML(), text: edApi.editor.getText() };
         await q('/snapshot', { method: 'POST', body: snapshot }).catch(() => {});
       }
       const res = await fetch(`/api/projects/${project.id}/export?format=${format}`);
-      if (!res.ok) throw new Error('Export failed');
+      if (!res.ok) {
+        let msg = `Couldn't export this project as ${format === 'docx' ? 'Word' : format.toUpperCase()}.`;
+        try {
+          const j = await res.json();
+          if (j && (j.error || j.message)) msg = j.error || j.message;
+        } catch (_) {}
+        const err = new Error(msg);
+        err.status = res.status;
+        throw err;
+      }
       const blob = await res.blob();
       const name = (res.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || `project.${format}`;
       const a = h('a', { href: URL.createObjectURL(blob), download: name });
@@ -347,10 +361,10 @@ export async function mount(view, params) {
   const commentsBtn = h('button', { class: 'btn ghost sm', type: 'button', html: icon('chat', { size: 15 }) + 'Comments', onclick: () => toggleSide('comments') });
   const exportBtn = h('button', { class: 'btn ghost sm', type: 'button', html: icon('download', { size: 15 }) + 'Export', onclick: () => exportMenu(exportBtn) });
 
+  const visBadge = h('span', { class: `proj-vis${project.visibility === 'public' ? ' public' : ''}` }, project.visibility === 'public' ? 'Public' : 'Private');
   const chrome = h('div', { class: 'proj-chrome' },
     h('a', { href: '/projects', 'data-link': '', class: 'icon-btn', 'data-tip': 'All projects', html: icon('chevronLeft', { size: 18 }) }),
-    titleInp,
-    h('span', { class: `proj-vis${project.visibility === 'public' ? ' public' : ''}` }, project.visibility === 'public' ? 'Public' : 'Private'),
+    h('div', { class: 'proj-title-row' }, titleInp, visBadge),
     presence,
     chromeStatus,
     uncommittedSlot,

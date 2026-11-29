@@ -77,9 +77,9 @@ describe('out18 gift note, materials, certs, perks, pip', () => {
   });
 
   it('bumps the cache versions', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v100-2026-11-29'/);
-    assert.match(read('public/index.html'), /app\.css\?v=86/);
-    assert.match(read('public/index.html'), /app\.js\?v=86/);
+    assert.match(read('public/sw.js'), /VERSION = 'v101-2026-11-29'/);
+    assert.match(read('public/index.html'), /app\.css\?v=87/);
+    assert.match(read('public/index.html'), /app\.js\?v=87/);
   });
 });
 

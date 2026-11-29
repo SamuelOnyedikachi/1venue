@@ -10,31 +10,92 @@ function strip(html) {
     .replace(/<script[\s\S]*?<\/script>/gi, '');
 }
 
-function blocksFromHtml(html) {
-  const src = strip(html)
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|h[1-6]|li|tr|blockquote|pre|hr)>/gi, '</$1>\n');
-  const blocks = [];
-  const re = /<(h[1-6]|p|li|blockquote|pre|hr)(\s[^>]*)?>([\s\S]*?)<\/\1>|<(hr)\s*\/?>/gi;
-  let m, last = 0;
-  while ((m = re.exec(src))) {
-    const rawBefore = src.slice(last, m.index).replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim();
-    if (rawBefore) blocks.push({ kind: 'p', text: decode(rawBefore) });
-    const tag = (m[1] || m[4] || 'p').toLowerCase();
-    if (tag === 'hr') blocks.push({ kind: 'hr', text: '' });
-    else blocks.push({ kind: tag, text: decode(m[3].replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ')).trim() });
-    last = m.index + m[0].length;
-  }
-  const rest = src.slice(last).replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim();
-  if (rest) blocks.push({ kind: 'p', text: decode(rest) });
-  return blocks.filter((b) => b.kind === 'hr' || b.text);
-}
-
 function decode(s) {
   return String(s || '')
     .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, ' ')
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCharCode(parseInt(n, 16)))
     .replace(/\s+\n/g, '\n').replace(/[ \t]+/g, ' ').trim();
+}
+
+function innerText(html) {
+  return decode(String(html || '').replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ' '));
+}
+
+function attr(tag, name) {
+  const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(tag || '');
+  return m ? (m[1] || m[2] || m[3] || '') : '';
+}
+
+function parseTable(html) {
+  const rows = [];
+  const trRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+  let tr;
+  while ((tr = trRe.exec(html))) {
+    const cells = [];
+    const cellRe = /<(th|td)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+    let c;
+    while ((c = cellRe.exec(tr[1]))) cells.push(innerText(c[2]));
+    if (cells.length) rows.push(cells);
+  }
+  return rows;
+}
+
+function blocksFromHtml(html) {
+  const src = strip(html);
+  const blocks = [];
+  const re = /<table\b[\s\S]*?<\/table>|<img\b[^>]*>|<(ul|ol)\b([^>]*)>([\s\S]*?)<\/\1>|<((h[1-6])|p|blockquote|pre)\b[^>]*>([\s\S]*?)<\/\5>|<hr\b[^>]*\/?>|<div\b[^>]*data-type="page-break"[^>]*>[\s\S]*?<\/div>/gi;
+  let m, last = 0;
+  const flushText = (raw) => {
+    const text = innerText(raw);
+    if (text) blocks.push({ kind: 'p', text });
+  };
+  while ((m = re.exec(src))) {
+    flushText(src.slice(last, m.index));
+    last = m.index + m[0].length;
+    const full = m[0];
+    if (/^<table\b/i.test(full)) {
+      const rows = parseTable(full);
+      if (rows.length) blocks.push({ kind: 'table', rows });
+      continue;
+    }
+    if (/^<img\b/i.test(full)) {
+      const srcUrl = attr(full, 'src');
+      const alt = innerText(attr(full, 'alt') || '');
+      if (srcUrl) blocks.push({ kind: 'img', src: srcUrl, alt });
+      continue;
+    }
+    if (/^<(ul|ol)\b/i.test(full)) {
+      const ordered = /^<ol\b/i.test(full);
+      const task = /data-type\s*=\s*["']taskList["']/i.test(full);
+      const itemRe = /<li\b([^>]*)>([\s\S]*?)<\/li>/gi;
+      let li, n = 1;
+      while ((li = itemRe.exec(m[3] || ''))) {
+        const text = innerText(li[2]);
+        if (!text) continue;
+        if (task) {
+          const checked = /data-checked\s*=\s*["']true["']/i.test(li[1] || '');
+          blocks.push({ kind: 'task', text, checked });
+        } else if (ordered) {
+          blocks.push({ kind: 'li', text: `${n}. ${text}` });
+          n += 1;
+        } else {
+          blocks.push({ kind: 'li', text });
+        }
+      }
+      continue;
+    }
+    if (/^<hr\b/i.test(full) || /data-type="page-break"/i.test(full)) {
+      blocks.push({ kind: 'hr', text: '' });
+      continue;
+    }
+    const tag = (m[5] || 'p').toLowerCase();
+    const text = innerText(m[6] || '');
+    if (text) blocks.push({ kind: tag, text });
+  }
+  flushText(src.slice(last));
+  return blocks.filter((b) => b.kind === 'hr' || b.kind === 'table' || b.kind === 'img' || b.text);
 }
 
 async function loadFont(doc, file, fallback) {
@@ -46,8 +107,109 @@ async function loadFont(doc, file, fallback) {
   }
 }
 
+function safeText(font, text) {
+  const raw = String(text || '');
+  if (!raw) return '';
+  try {
+    if (typeof font.encodeText === 'function') font.encodeText(raw);
+    return raw;
+  } catch (_) {
+    return [...raw].map((ch) => {
+      try {
+        if (typeof font.encodeText === 'function') font.encodeText(ch);
+        return ch;
+      } catch {
+        return ch === '—' || ch === '–' ? '-' : (ch === '“' || ch === '”' || ch === '„' ? '"' : (ch === '‘' || ch === '’' ? "'" : '?'));
+      }
+    }).join('');
+  }
+}
+
+function wrap(text, font, size, maxW) {
+  const words = String(text || '').split(/(\s+)/);
+  const lines = [];
+  let line = '';
+  const width = (s) => font.widthOfTextAtSize(s, size);
+  const pushChunks = (word) => {
+    if (width(word) <= maxW) { line = word; return; }
+    let chunk = '';
+    for (const ch of word) {
+      if (chunk && width(chunk + ch) > maxW) { lines.push(chunk); chunk = ch; }
+      else chunk += ch;
+    }
+    line = chunk;
+  };
+  for (const w of words) {
+    if (!w) continue;
+    const next = line + w;
+    if (line && width(next) > maxW) {
+      lines.push(line.replace(/\s+$/, ''));
+      if (/^\s+$/.test(w)) line = '';
+      else pushChunks(w.replace(/^\s+/, ''));
+    } else line = next;
+  }
+  if (line.trim()) lines.push(line.replace(/\s+$/, ''));
+  return lines.length ? lines : [''];
+}
+
+function isPng(buf) { return buf && buf.length > 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47; }
+function isJpg(buf) { return buf && buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff; }
+
+function absUrl(src) {
+  if (!src) return null;
+  if (/^data:/i.test(src) || /^https?:\/\//i.test(src)) return src;
+  try {
+    const { siteUrl } = require('../../config');
+    const base = String(siteUrl && siteUrl() || process.env.PUBLIC_URL || '').replace(/\/$/, '');
+    if (!base) return src.startsWith('/') ? src : null;
+    return base + (src.startsWith('/') ? src : `/${src}`);
+  } catch (_) {
+    return src.startsWith('http') ? src : null;
+  }
+}
+
+async function fetchImageBytes(src) {
+  if (!src || /^file:/i.test(src) || /^javascript:/i.test(src)) return null;
+  if (/^data:/i.test(src)) {
+    const m = /^data:image\/[a-zA-Z0-9+.-]+;base64,(.+)$/s.exec(src);
+    if (!m) return null;
+    const buf = Buffer.from(m[1], 'base64');
+    return buf.length && buf.length < 8_000_000 ? buf : null;
+  }
+  const url = absUrl(src);
+  if (!url || !/^https?:\/\//i.test(url)) return null;
+  const ac = new AbortController();
+  const t = setTimeout(() => ac.abort(), 8000);
+  try {
+    const res = await fetch(url, { signal: ac.signal, redirect: 'follow' });
+    if (!res.ok) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    return buf.length && buf.length < 8_000_000 ? buf : null;
+  } catch (_) {
+    return null;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+async function embedImage(doc, src) {
+  const raw = await fetchImageBytes(src);
+  if (!raw) return null;
+  try {
+    if (isPng(raw)) return await doc.embedPng(raw);
+    if (isJpg(raw)) return await doc.embedJpg(raw);
+  } catch (_) { /* convert below */ }
+  try {
+    const sharp = require('sharp');
+    const png = await sharp(raw).rotate().png().toBuffer();
+    return await doc.embedPng(png);
+  } catch (_) {
+    return null;
+  }
+}
+
 async function toPdf(project) {
-  const doc = new PDFDocument();
+  const doc = await PDFDocument.create();
   const helv = await doc.embedFont(StandardFonts.Helvetica);
   const helvBold = await doc.embedFont(StandardFonts.HelveticaBold);
   let regular = helv, bold = helvBold;
@@ -56,7 +218,7 @@ async function toPdf(project) {
     doc.registerFontkit(fontkit);
     regular = await loadFont(doc, 'SourceSans3-Regular.ttf', helv);
     bold = await loadFont(doc, 'SourceSans3-Semibold.ttf', helvBold);
-  } catch (_) { /* standard fonts */ }
+  } catch (_) { /* standard fonts still work for basic Latin */ }
 
   const pageW = 595.28, pageH = 841.89;
   const margin = 64;
@@ -66,6 +228,8 @@ async function toPdf(project) {
 
   const rgbInk = rgb(0.12, 0.14, 0.18);
   const rgbMuted = rgb(0.4, 0.42, 0.48);
+  const rgbLine = rgb(0.8, 0.82, 0.86);
+  const rgbHead = rgb(0.95, 0.96, 0.97);
 
   function ensure(h) {
     if (y - h < margin) {
@@ -73,67 +237,114 @@ async function toPdf(project) {
       y = pageH - margin;
     }
   }
-  function wrap(text, font, size) {
-    const words = String(text || '').split(/\s+/);
-    const lines = [];
-    let line = '';
-    for (const w of words) {
-      const next = line ? `${line} ${w}` : w;
-      if (font.widthOfTextAtSize(next, size) > maxW && line) { lines.push(line); line = w; }
-      else line = next;
+
+  function drawLines(lines, { font, size, color, indent = 0, gap = 6 }) {
+    const lh = size + 5;
+    const width = maxW - indent;
+    for (const line of lines) {
+      const safe = safeText(font, line);
+      ensure(lh + 2);
+      try { page.drawText(safe, { x: margin + indent, y: y - size, size, font, color }); } catch (_) {}
+      y -= lh;
     }
-    if (line) lines.push(line);
-    return lines.length ? lines : [''];
+    y -= gap;
   }
 
-  // Title
-  const titleLines = wrap(project.title || 'Untitled', bold, 22);
-  for (const line of titleLines) {
-    ensure(28);
-    page.drawText(line, { x: margin, y: y - 20, size: 22, font: bold, color: inkSafe(line, bold, 22, rgbInk) });
-    y -= 26;
-  }
-  y -= 8;
-  page.drawLine({ start: { x: margin, y }, end: { x: pageW - margin, y }, thickness: 0.6, color: rgb(0.8, 0.82, 0.86) });
+  const titleLines = wrap(safeText(bold, project.title || 'Untitled'), bold, 22, maxW);
+  drawLines(titleLines, { font: bold, size: 22, color: rgbInk, gap: 8 });
+  ensure(12);
+  page.drawLine({ start: { x: margin, y }, end: { x: pageW - margin, y }, thickness: 0.6, color: rgbLine });
   y -= 18;
 
-  const sizes = { h1: 18, h2: 15, h3: 13.5, h4: 12.5, h5: 12, h6: 11.5, p: 11, li: 11, blockquote: 11, pre: 10 };
+  const sizes = { h1: 18, h2: 15, h3: 13.5, h4: 12.5, h5: 12, h6: 11.5, p: 11, li: 11, task: 11, blockquote: 11, pre: 10 };
+
+  async function drawTable(rows) {
+    if (!rows.length) return;
+    const cols = Math.max(...rows.map((r) => r.length));
+    const colW = maxW / cols;
+    const size = 10;
+    const pad = 4;
+    for (let r = 0; r < rows.length; r++) {
+      const row = rows[r];
+      const isHead = r === 0;
+      const font = isHead ? bold : regular;
+      const cellLines = [];
+      let rowH = size + pad * 2;
+      for (let c = 0; c < cols; c++) {
+        const lines = wrap(safeText(font, row[c] || ''), font, size, colW - pad * 2);
+        cellLines.push(lines);
+        rowH = Math.max(rowH, lines.length * (size + 3) + pad * 2);
+      }
+      ensure(rowH + 2);
+      const top = y;
+      const bottom = y - rowH;
+      if (isHead) {
+        page.drawRectangle({ x: margin, y: bottom, width: maxW, height: rowH, color: rgbHead });
+      }
+      for (let c = 0; c <= cols; c++) {
+        const x = margin + c * colW;
+        page.drawLine({ start: { x, y: top }, end: { x, y: bottom }, thickness: 0.4, color: rgbLine });
+      }
+      page.drawLine({ start: { x: margin, y: top }, end: { x: margin + maxW, y: top }, thickness: 0.4, color: rgbLine });
+      page.drawLine({ start: { x: margin, y: bottom }, end: { x: margin + maxW, y: bottom }, thickness: 0.4, color: rgbLine });
+      for (let c = 0; c < cols; c++) {
+        let ty = top - pad - size;
+        for (const line of cellLines[c]) {
+          try { page.drawText(line, { x: margin + c * colW + pad, y: ty, size, font, color: rgbInk }); } catch (_) {}
+          ty -= size + 3;
+        }
+      }
+      y = bottom;
+    }
+    y -= 10;
+  }
+
+  async function drawImage(block) {
+    const img = await embedImage(doc, block.src);
+    if (!img) {
+      if (block.alt) drawLines(wrap(`[Image: ${block.alt}]`, regular, 10, maxW), { font: regular, size: 10, color: rgbMuted, gap: 8 });
+      return;
+    }
+    const maxH = 280;
+    let w = img.width, h = img.height;
+    if (w > maxW) { h = h * (maxW / w); w = maxW; }
+    if (h > maxH) { w = w * (maxH / h); h = maxH; }
+    ensure(h + 12);
+    try { page.drawImage(img, { x: margin, y: y - h, width: w, height: h }); } catch (_) {}
+    y -= h + 10;
+  }
+
   for (const b of blocksFromHtml(project.latestSnapshotHtml || project.html || '')) {
     if (b.kind === 'hr') {
       ensure(16);
       y -= 6;
-      page.drawLine({ start: { x: margin, y }, end: { x: pageW - margin, y }, thickness: 0.5, color: rgb(0.8, 0.82, 0.86) });
+      page.drawLine({ start: { x: margin, y }, end: { x: pageW - margin, y }, thickness: 0.5, color: rgbLine });
       y -= 12;
       continue;
     }
+    if (b.kind === 'table') { await drawTable(b.rows); continue; }
+    if (b.kind === 'img') { await drawImage(b); continue; }
     const size = sizes[b.kind] || 11;
     const font = /^h[1-3]$/.test(b.kind) ? bold : regular;
-    const prefix = b.kind === 'li' ? '• ' : (b.kind === 'blockquote' ? '  ' : '');
-    const lines = wrap(prefix + b.text, font, size);
-    const lh = size + 5;
-    for (const line of lines) {
-      ensure(lh + 2);
-      const color = b.kind === 'blockquote' ? rgbMuted : rgbInk;
-      try { page.drawText(line, { x: margin, y: y - size, size, font, color }); } catch (_) {}
-      y -= lh;
-    }
-    y -= 6;
+    let prefix = '';
+    if (b.kind === 'li' && !/^\d+\.\s/.test(b.text)) prefix = '• ';
+    if (b.kind === 'task') prefix = b.checked ? '☑ ' : '☐ ';
+    if (b.kind === 'blockquote') prefix = '  ';
+    const color = b.kind === 'blockquote' ? rgbMuted : rgbInk;
+    const indent = b.kind === 'li' || b.kind === 'task' || b.kind === 'blockquote' ? 12 : 0;
+    const lines = wrap(safeText(font, prefix + b.text), font, size, maxW - indent);
+    drawLines(lines, { font, size, color, indent, gap: 6 });
   }
 
   const bytes = await doc.save();
   return Buffer.from(bytes);
 }
 
-function inkSafe(text, font, size, color) {
-  try { font.encodeText ? font.encodeText(text) : null; } catch (_) {}
-  return color;
-}
-
 function toMarkdown(project) {
   const Turndown = require('turndown');
   const td = new Turndown({ headingStyle: 'atx', codeBlockStyle: 'fenced' });
   td.addRule('pageBreak', {
-    filter: (n) => n.classList && n.classList.contains('proj-page-break') || (n.getAttribute && n.getAttribute('data-type') === 'page-break'),
+    filter: (n) => (n.classList && n.classList.contains('proj-page-break')) || (n.getAttribute && n.getAttribute('data-type') === 'page-break'),
     replacement: () => '\n\n---\n\n',
   });
   const body = td.turndown(project.latestSnapshotHtml || project.html || '') || (project.latestSnapshotText || '');
@@ -142,7 +353,7 @@ function toMarkdown(project) {
 }
 
 async function toDocx(project) {
-  const { Document, Packer, Paragraph, TextRun, HeadingLevel, BorderStyle } = require('docx');
+  const { Document, Packer, Paragraph, TextRun, HeadingLevel, BorderStyle, Table, TableRow, TableCell, WidthType, CheckBox } = require('docx');
   const children = [
     new Paragraph({ text: project.title || 'Untitled', heading: HeadingLevel.TITLE }),
   ];
@@ -152,12 +363,39 @@ async function toDocx(project) {
       children.push(new Paragraph({ border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: 'CCCCCC' } }, spacing: { after: 200 } }));
       continue;
     }
+    if (b.kind === 'table' && b.rows && b.rows.length) {
+      const cols = Math.max(...b.rows.map((r) => r.length));
+      const width = Math.floor(9026 / cols);
+      children.push(new Table({
+        width: { size: 9026, type: WidthType.DXA },
+        rows: b.rows.map((row, i) => new TableRow({
+          children: Array.from({ length: cols }, (_, c) => new TableCell({
+            children: [new Paragraph({ children: [new TextRun({ text: row[c] || '', bold: i === 0 })] })],
+            width: { size: width, type: WidthType.DXA },
+          })),
+        })),
+      }));
+      children.push(new Paragraph({ text: '' }));
+      continue;
+    }
+    if (b.kind === 'img') {
+      children.push(new Paragraph({ children: [new TextRun({ text: b.alt ? `[Image: ${b.alt}]` : '[Image]', italics: true, color: '555555' })] }));
+      continue;
+    }
+    if (b.kind === 'task') {
+      try {
+        children.push(new Paragraph({ children: [new CheckBox({ checked: !!b.checked }), new TextRun({ text: ' ' + b.text })] }));
+      } catch (_) {
+        children.push(new Paragraph({ text: `${b.checked ? '[x]' : '[ ]'} ${b.text}` }));
+      }
+      continue;
+    }
     if (level[b.kind]) {
       children.push(new Paragraph({ text: b.text, heading: level[b.kind] }));
       continue;
     }
     if (b.kind === 'li') {
-      children.push(new Paragraph({ text: b.text, bullet: { level: 0 } }));
+      children.push(new Paragraph({ text: b.text.replace(/^\d+\.\s/, ''), bullet: { level: 0 } }));
       continue;
     }
     if (b.kind === 'blockquote') {
@@ -182,16 +420,24 @@ function slugName(title, ext) {
 
 async function exportProject(project, format) {
   const fmt = String(format || 'pdf').toLowerCase();
-  if (fmt === 'md' || fmt === 'markdown') {
-    const raw = Buffer.from(toMarkdown(project), 'utf8');
-    return { raw, type: 'text/markdown; charset=utf-8', filename: slugName(project.title, 'md') };
+  try {
+    if (fmt === 'md' || fmt === 'markdown') {
+      const raw = Buffer.from(toMarkdown(project), 'utf8');
+      return { raw, type: 'text/markdown; charset=utf-8', filename: slugName(project.title, 'md') };
+    }
+    if (fmt === 'docx' || fmt === 'doc' || fmt === 'word') {
+      const raw = await toDocx(project);
+      return { raw, type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', filename: slugName(project.title, 'docx') };
+    }
+    const raw = await toPdf(project);
+    return { raw, type: 'application/pdf', filename: slugName(project.title, 'pdf') };
+  } catch (e) {
+    const err = new Error(`Couldn't export this project as ${fmt === 'docx' || fmt === 'doc' || fmt === 'word' ? 'Word' : fmt}. ${e && e.message ? e.message : 'Please try again.'}`);
+    err.status = 500;
+    err.expose = true;
+    err.cause = e;
+    throw err;
   }
-  if (fmt === 'docx' || fmt === 'doc' || fmt === 'word') {
-    const raw = await toDocx(project);
-    return { raw, type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', filename: slugName(project.title, 'docx') };
-  }
-  const raw = await toPdf(project);
-  return { raw, type: 'application/pdf', filename: slugName(project.title, 'pdf') };
 }
 
 module.exports = { exportProject, toMarkdown, toPdf, toDocx, blocksFromHtml };

@@ -462,9 +462,16 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
   route('GET', '/api/projects/([^/]+)/export', async (ctx, [id]) => {
     const ctxp = await load(ctx, id);
     const format = ctx.url.searchParams.get('format') || 'pdf';
-    const out = await exportProject({ ...ctxp.project, html: ctxp.row.latest_snapshot_html, text: ctxp.row.latest_snapshot_text }, format);
-    const inline = ctx.url.searchParams.get('download') === '0';
-    return fileResponse(out.raw, out.type, out.filename, inline);
+    try {
+      const out = await exportProject({ ...ctxp.project, html: ctxp.row.latest_snapshot_html, text: ctxp.row.latest_snapshot_text }, format);
+      const inline = ctx.url.searchParams.get('download') === '0';
+      return fileResponse(out.raw, out.type, out.filename, inline);
+    } catch (e) {
+      console.error('[projects] export', format, e && e.cause || e);
+      const err = httpError(e.status || 500, e.message || `Couldn't export this project as ${format}. Please try again.`);
+      err.expose = true;
+      throw err;
+    }
   });
 
   async function requireMeetingMod(ctx, code) {
