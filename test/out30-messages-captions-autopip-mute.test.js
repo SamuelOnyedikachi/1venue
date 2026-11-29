@@ -26,9 +26,9 @@ describe('out30 chat switch, captions stick, auto pop-out, mute call audio', () 
   });
 
   it('bumps the service worker and cache-bust query', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v101-2026-11-29'/);
-    assert.match(read('public/index.html'), /app\.css\?v=87/);
-    assert.match(read('public/index.html'), /app\.js\?v=87/);
+    assert.match(read('public/sw.js'), /VERSION = 'v102-2026-11-29'/);
+    assert.match(read('public/index.html'), /app\.css\?v=88/);
+    assert.match(read('public/index.html'), /app\.js\?v=88/);
     assert.match(read('public/index.html'), /room\.css\?v=23/);
   });
 

@@ -50,9 +50,8 @@ describe('project PDF export, read-only snapshot, and title bar', () => {
 
   it('shows the saved snapshot immediately for read-only viewers', () => {
     const entry = read('scripts/project-editor-src/entry.js');
-    assert.match(entry, /bindCollab = live && !!canEdit/);
+    assert.match(entry, /bindCollab = !!\(token && documentName && canEdit\)/);
     assert.match(entry, /content: bindCollab \? undefined : \(html \|\| ''\)/);
-    assert.match(entry, /applyLive/);
     assert.match(entry, /authenticationFailed/);
     const page = read('public/js/pages/project.js');
     assert.match(page, /html: snapshot\.html/);
@@ -63,8 +62,8 @@ describe('project PDF export, read-only snapshot, and title bar', () => {
     assert.match(css, /\.proj-title-row/);
     assert.match(css, /text-overflow:\s*ellipsis/);
     assert.match(css, /\.proj-title-row \.proj-vis[^}]*flex:\s*0 0 auto/);
-    assert.match(read('public/sw.js'), /VERSION = 'v101-2026-11-29'/);
-    assert.match(read('public/index.html'), /app\.css\?v=87/);
+    assert.match(read('public/sw.js'), /VERSION = 'v102-2026-11-29'/);
+    assert.match(read('public/index.html'), /app\.css\?v=88/);
   });
 });
 

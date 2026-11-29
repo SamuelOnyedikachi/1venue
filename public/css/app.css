@@ -484,6 +484,11 @@ p {
   .top-create-lbl {
     display: none;
   }
+  .top-create .ic {
+    stroke-width: 2.5;
+    width: 20px;
+    height: 20px;
+  }
 }
 
 @media (max-width: 820px) {
@@ -548,6 +553,11 @@ p {
     color: var(--accent-ink);
     background: linear-gradient(135deg, var(--accent), var(--accent-2));
     box-shadow: 0 10px 24px -8px var(--accent);
+  }
+  .bottomnav .fab .ic {
+    stroke-width: 2.5;
+    width: 28px;
+    height: 28px;
   }
   .main {
     padding-bottom: calc(var(--nav-h) + var(--cmd-h) + 1.5rem + var(--safe-b));
@@ -3358,23 +3368,30 @@ button.list-item:hover {
 .page-messages .msg-ai-inline span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 /* --- src/10-components/messages-ui.css --- */
 /* Messages pieces that live outside the page: nav unread badge, sheets and the quick-react row. */
+.nav-ic { position: relative; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .nav-badge {
+  position: absolute;
+  top: -5px;
+  right: -7px;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 1px 5px 0;
-  margin-left: .3rem;
-  border-radius: var(--r-pill);
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  margin: 0;
+  border-radius: 999px;
   background: var(--g-admin);
   color: #fff;
-  font: 600 .66rem/1 system-ui, sans-serif;
+  font: 700 .62rem/1 system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 0 0 2px var(--s1, #fff);
 }
-.topnav .nav-badge { flex-shrink: 0; }
-.bottomnav .nav-badge { position: absolute; top: 6px; left: calc(50% + 4px); margin: 0; box-shadow: 0 0 0 2px var(--s1); }
+.topnav .nav-badge,
+.bottomnav .nav-badge { position: absolute; top: -5px; right: -7px; margin: 0; }
 .msg-pick { display: flex; flex-direction: column; gap: .15rem; max-height: 46vh; overflow-y: auto; margin: .25rem 0 .75rem; }
 .msg-pick-row { display: flex; align-items: center; gap: .6rem; padding: .5rem .55rem; border-radius: var(--r-sm); text-align: left; color: var(--text); }
 .msg-pick-row:hover { background: var(--s2); }

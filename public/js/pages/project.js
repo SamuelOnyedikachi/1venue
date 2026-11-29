@@ -213,7 +213,7 @@ export async function mount(view, params) {
   let canManage = !!data.canManage;
   let uncommitted = data.uncommitted || { changes: 0 };
   let members = data.members || [];
-  let snapshot = { html: project.latestSnapshotHtml || '', text: project.latestSnapshotText || '' };
+  let snapshot = { html: project.latestSnapshotHtml || (data.latestCommit && data.latestCommit.html) || '', text: project.latestSnapshotText || (data.latestCommit && data.latestCommit.text) || '' };
   let saveState = 'Saved';
   let words = 0, chars = 0;
   let sideTab = params.tab === 'share' ? 'share' : (params.tab === 'history' ? 'history' : null);
@@ -682,12 +682,15 @@ export async function mount(view, params) {
   }
 
   async function bootEditor() {
-    const { createProjectEditor } = await import('/vendor/project-editor/index.js');
+    const ver = (document.querySelector('script[src*="/js/app.js"]')?.getAttribute('src') || '').split('v=')[1] || '';
+    const { createProjectEditor } = await import(`/vendor/project-editor/index.js?v=${ver}`);
     let token = null, documentName = null, color = '#2563eb';
-    try {
-      const t = await q(`/collab-token${meeting ? `?meeting=${encodeURIComponent(meeting)}` : ''}`);
-      token = t.token; documentName = t.document; color = t.color; canEdit = t.canEdit;
-    } catch (_) {}
+    if (canEdit) {
+      try {
+        const t = await q(`/collab-token${meeting ? `?meeting=${encodeURIComponent(meeting)}` : ''}`);
+        token = t.token; documentName = t.document; color = t.color; canEdit = t.canEdit;
+      } catch (_) {}
+    }
     const user = state.user || { displayName: 'Visitor' };
     edApi = createProjectEditor(pageEl, {
       token, documentName, canEdit,
@@ -731,6 +734,21 @@ export async function mount(view, params) {
   paintChrome();
   try { await bootEditor(); } catch (e) {
     console.error(e);
+  }
+  const visibleText = () => String((edApi && edApi.editor && edApi.editor.getText()) || pageEl.innerText || '').replace(/\s+/g, '');
+  if (snapshot.html && !visibleText()) {
+    try { if (edApi) edApi.setContent(snapshot.html); } catch (_) {}
+  }
+  if (snapshot.html && !visibleText()) {
+    try { if (edApi) edApi.destroy(); } catch (_) {}
+    edApi = null;
+    pageEl.replaceChildren();
+    const doc = document.createElement('div');
+    doc.className = 'proj-doc ProseMirror';
+    doc.innerHTML = snapshot.html;
+    pageEl.append(doc);
+  }
+  if (!pageEl.childNodes.length) {
     pageEl.append(h('p', { class: 'muted' }, 'The editor could not start. You can still export the last saved version.'));
   }
 

@@ -18,7 +18,7 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
   }
 
   async function load(ctx, idOrSlug, { auth = false } = {}) {
-    const projectRow = await data.getBySlugOrId(idOrSlug);
+    const projectRow = await data.ensureSnapshot(await data.getBySlugOrId(idOrSlug));
     if (!projectRow) throw httpError(404, 'Project not found');
     const user = auth ? await requireUser(ctx.req, ctx.res) : await getAuthUser(ctx.req, ctx.res);
     const member = user ? await data.membership(projectRow.id, user.id) : null;
@@ -122,7 +122,7 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
       members,
       canEdit: ctxp.canEdit,
       canManage: ctxp.canManage,
-      latestCommit: head ? data.shapeCommit(head) : null,
+      latestCommit: head ? data.shapeCommit(head, { includeText: true }) : null,
       uncommitted: { additions: diff.additions, deletions: diff.deletions, changes: diff.changes },
       comments,
       joinRequested: !!(pending && pending.status === 'pending'),
@@ -160,6 +160,11 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     const ctxp = await load(ctx, id, { auth: true });
     requireEdit(ctxp);
     const b = (await ctx.body().catch(() => ({}))) || {};
+    if (!data.meaningfulHtml(b.html) && !String(b.text || '').trim() && data.meaningfulHtml(ctxp.row.latest_snapshot_html)) {
+      const head = await data.latestCommit(ctxp.project.id);
+      const diff = data.uncommittedDiff(ctxp.row, head);
+      return { ok: true, updatedAt: ctxp.row.updated_at, uncommitted: { additions: diff.additions, deletions: diff.deletions, changes: diff.changes }, kept: true };
+    }
     const project = await data.update(ctxp.project.id, { html: b.html, text: b.text });
     const head = await data.latestCommit(ctxp.project.id);
     const diff = data.uncommittedDiff({ ...ctxp.row, latest_snapshot_html: b.html, latest_snapshot_text: b.text }, head);

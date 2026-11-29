@@ -27,6 +27,38 @@ function verifyToken(token) {
   return p;
 }
 
+function markReadOnly(payload) {
+  // Hocuspocus 2.x passes `connection` (ConnectionConfiguration). Some docs
+  // and older snippets used `connectionConfig`. Never throw if either is missing.
+  const targets = [];
+  if (payload && typeof payload === 'object') {
+    if (payload.connection && typeof payload.connection === 'object') targets.push(payload.connection);
+    if (payload.connectionConfig && typeof payload.connectionConfig === 'object') targets.push(payload.connectionConfig);
+  }
+  for (const t of targets) {
+    try { t.readOnly = true; } catch (_) {}
+  }
+}
+
+async function authenticate(payload = {}) {
+  const token = payload.token;
+  const documentName = payload.documentName;
+  let claims;
+  try { claims = verifyToken(token); } catch (_) {
+    throw new Error('Sign in again to continue editing');
+  }
+  const pid = parseName(documentName);
+  if (!pid || Number(claims.pid) !== pid) throw new Error('This document is not available');
+  if (!claims.canEdit) markReadOnly(payload);
+  return {
+    user: {
+      id: claims.uid || 0,
+      name: claims.name || 'Visitor',
+      color: claims.color || '#2563eb',
+    },
+  };
+}
+
 function getServer() {
   if (instance) return instance;
   instance = new Hocuspocus({
@@ -48,21 +80,8 @@ function getServer() {
         },
       }),
     ],
-    async onAuthenticate({ token, documentName, connectionConfig }) {
-      let claims;
-      try { claims = verifyToken(token); } catch (_) {
-        throw new Error('Sign in again to continue editing');
-      }
-      const pid = parseName(documentName);
-      if (!pid || Number(claims.pid) !== pid) throw new Error('This document is not available');
-      if (!claims.canEdit) connectionConfig.readOnly = true;
-      return {
-        user: {
-          id: claims.uid || 0,
-          name: claims.name || 'Visitor',
-          color: claims.color || '#2563eb',
-        },
-      };
+    async onAuthenticate(payload) {
+      return authenticate(payload);
     },
   });
   return instance;
@@ -85,4 +104,4 @@ async function closeDocument(projectId) {
   try { await instance.closeConnections(name); } catch (_) {}
 }
 
-module.exports = { signToken, verifyToken, handleUpgrade, closeDocument, getServer, parseName };
+module.exports = { signToken, verifyToken, authenticate, markReadOnly, handleUpgrade, closeDocument, getServer, parseName };

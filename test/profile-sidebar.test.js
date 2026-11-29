@@ -85,8 +85,8 @@ test('profile page source: About in main, rail stacks under 1024px, edit has soc
   const admin = read('public/js/pages/admin.js');
   assert.match(admin, /\['profile',\s*'Profile rail \(kobo\/day\)'\]/);
   assert.match(admin, /\['profile',\s*'Profile'\]/);
-  assert.match(read('public/index.html'), /app\.css\?v=87/);
-  assert.match(read('public/sw.js'), /VERSION = 'v101-2026-11-29'/);
+  assert.match(read('public/index.html'), /app\.css\?v=88/);
+  assert.match(read('public/sw.js'), /VERSION = 'v102-2026-11-29'/);
 });
 
 

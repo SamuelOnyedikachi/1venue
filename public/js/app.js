@@ -452,20 +452,20 @@ function buildShell() {
   const top = h('header', { class: 'topbar' },
     h('a', { class: 'brand', href: '/', 'data-link': '', 'aria-label': '1venue Home', html: LOGO(30) + '<span>1venue</span>' }),
     h('nav', { class: 'topnav', 'aria-label': 'Primary' },
-      ...NAV.map(([p, ic, l]) => h('a', { href: p, 'data-link': '', 'data-nav': p, 'data-tip': l, 'aria-label': l, html: icon(ic, { size: 18 }) + l })),
+      ...NAV.map(([p, ic, l]) => h('a', { href: p, 'data-link': '', 'data-nav': p, 'data-tip': l, 'aria-label': l, html: `<span class="nav-ic">${icon(ic, { size: 18 })}</span>${l}` })),
       booksBtn),
     h('div', { class: 'grow' }),
-    h('a', { class: 'btn sm primary top-desktop top-create', href: '/create', 'data-link': '', 'data-tip': 'Create', 'aria-label': 'Create', html: icon('plus', { size: 18 }) + '<span class="top-create-lbl">Create</span>' }),
+    h('a', { class: 'btn sm primary top-desktop top-create', href: '/create', 'data-link': '', 'data-tip': 'Create', 'aria-label': 'Create', html: icon('plus', { size: 20, stroke: 2.5 }) + '<span class="top-create-lbl">Create</span>' }),
     h('div', { class: 'row', 'data-group': 'nav', style: { gap: '2px' } },
       themeBtn, h('div', { id: 'userslot', class: 'row' })),
   );
   const bottom = h('nav', { class: 'bottomnav', 'aria-label': 'Primary' },
-    h('a', { href: '/', 'data-link': '', 'data-nav': '/', html: icon('home', { size: 22 }) + '<span>Home</span>' }),
-    h('a', { href: '/discover', 'data-link': '', 'data-nav': '/discover', html: icon('compass', { size: 22 }) + '<span>Discover</span>' }),
-    h('a', { href: '/create', 'data-link': '', class: 'fab', 'aria-label': 'Create', html: `<span class="fabc">${icon('plus', { size: 26 })}</span>` }),
+    h('a', { href: '/', 'data-link': '', 'data-nav': '/', html: `<span class="nav-ic">${icon('home', { size: 22 })}</span><span>Home</span>` }),
+    h('a', { href: '/discover', 'data-link': '', 'data-nav': '/discover', html: `<span class="nav-ic">${icon('compass', { size: 22 })}</span><span>Discover</span>` }),
+    h('a', { href: '/create', 'data-link': '', class: 'fab', 'aria-label': 'Create', html: `<span class="fabc">${icon('plus', { size: 28, stroke: 2.5 })}</span>` }),
     // Messages replaces Feed on phones; Feed lives in Discover.
-    h('a', { href: '/messages', 'data-link': '', 'data-nav': '/messages', html: icon('messages', { size: 22 }) + '<span>Messages</span>' }),
-    h('a', { href: '/me', 'data-link': '', 'data-nav': '/me', html: icon('user', { size: 22 }) + '<span>Me</span>' }),
+    h('a', { href: '/messages', 'data-link': '', 'data-nav': '/messages', html: `<span class="nav-ic">${icon('messages', { size: 22 })}</span><span>Messages</span>` }),
+    h('a', { href: '/me', 'data-link': '', 'data-nav': '/me', html: `<span class="nav-ic">${icon('user', { size: 22 })}</span><span>Me</span>` }),
   );
   const main = h('main', { id: 'view', class: 'main' });
   app.append(top, main, bottom);

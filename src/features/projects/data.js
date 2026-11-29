@@ -42,6 +42,29 @@ async function uniqueHash() {
   return crypto.randomBytes(8).toString('hex');
 }
 
+function meaningfulHtml(html) {
+  const text = String(html || '')
+    .replace(/<style[\s\S]*?<\/style>/gi, '')
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&[a-z]+;/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text.length > 0;
+}
+
+async function ensureSnapshot(row) {
+  if (!row) return row;
+  if (meaningfulHtml(row.latest_snapshot_html) || meaningfulHtml(row.latest_snapshot_text)) return row;
+  const head = await latestCommit(row.id);
+  if (!head || !(meaningfulHtml(head.html) || meaningfulHtml(head.plain_text))) return row;
+  const html = head.html || '';
+  const text = head.plain_text || '';
+  await q('UPDATE projects SET latest_snapshot_html=$2, latest_snapshot_text=$3 WHERE id=$1', [row.id, html, text]);
+  return { ...row, latest_snapshot_html: html, latest_snapshot_text: text };
+}
+
 function shapeProject(row, extras = {}) {
   if (!row) return null;
   return {
@@ -563,6 +586,7 @@ async function removeComment(projectId, commentId, userId, isOwner) {
 }
 
 module.exports = {
+  meaningfulHtml, ensureSnapshot,
   ROLES, colorFor, shapeProject, shapeMember, shapeCommit,
   uniqueSlug, membership, getBySlugOrId, canRead, canEdit, canManage,
   listForUser, listProjects, listPublicForUser, countOwned, create, update, remove,

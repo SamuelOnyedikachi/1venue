@@ -12,7 +12,7 @@ function paintBadges() {
   document.querySelectorAll('[data-nav="/messages"]').forEach((a) => {
     let b = a.querySelector('.nav-badge');
     if (!unreadTotal) { b?.remove(); return; }
-    if (!b) { b = document.createElement('span'); b.className = 'nav-badge'; a.append(b); }
+    if (!b) { b = document.createElement('span'); b.className = 'nav-badge'; (a.querySelector('.nav-ic') || a).append(b); }
     b.textContent = unreadTotal > 99 ? '99+' : String(unreadTotal);
     b.setAttribute('aria-label', `${unreadTotal} unread`);
   });

@@ -17,7 +17,7 @@ describe('out13 profile promoted card spacing', () => {
   });
 
   it('bumps the cache versions', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v101-2026-11-29'/);
-    assert.match(read('public/index.html'), /app\.css\?v=87/);
+    assert.match(read('public/sw.js'), /VERSION = 'v102-2026-11-29'/);
+    assert.match(read('public/index.html'), /app\.css\?v=88/);
   });
 });
