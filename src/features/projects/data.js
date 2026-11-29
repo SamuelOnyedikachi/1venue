@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const { q, one, many, tx } = require('../../core/db');
 const { diffLines } = require('./diff');
+const { normalizeText, isRepeatOf } = require('./ydoc');
 
 const ROLES = ['owner', 'editor', 'viewer'];
 const COLORS = ['#2563eb', '#dc2626', '#16a34a', '#d97706', '#7c3aed', '#db2777', '#0891b2', '#ca8a04'];
@@ -56,8 +57,16 @@ function meaningfulHtml(html) {
 
 async function ensureSnapshot(row) {
   if (!row) return row;
-  if (meaningfulHtml(row.latest_snapshot_html) || meaningfulHtml(row.latest_snapshot_text)) return row;
   const head = await latestCommit(row.id);
+  if (meaningfulHtml(row.latest_snapshot_html) || meaningfulHtml(row.latest_snapshot_text)) {
+    if (head && isRepeatOf(row.latest_snapshot_text, head.plain_text)) {
+      const html = head.html || '';
+      const text = head.plain_text || '';
+      await q('UPDATE projects SET latest_snapshot_html=$2, latest_snapshot_text=$3 WHERE id=$1', [row.id, html, text]);
+      return { ...row, latest_snapshot_html: html, latest_snapshot_text: text };
+    }
+    return row;
+  }
   if (!head || !(meaningfulHtml(head.html) || meaningfulHtml(head.plain_text))) return row;
   const html = head.html || '';
   const text = head.plain_text || '';
@@ -482,8 +491,9 @@ function compareCommits(a, b) {
 }
 
 function uncommittedDiff(project, head) {
-  const before = head ? head.plain_text || '' : '';
-  const after = project.latest_snapshot_text || '';
+  const before = normalizeText(head ? head.plain_text || '' : '');
+  const after = normalizeText(project.latest_snapshot_text || '');
+  if (before === after) return { additions: 0, deletions: 0, changes: 0, lines: [], truncated: false };
   const d = diffLines(before, after);
   return { additions: d.additions, deletions: d.deletions, changes: d.additions + d.deletions, lines: d.lines, truncated: d.truncated };
 }
@@ -586,7 +596,7 @@ async function removeComment(projectId, commentId, userId, isOwner) {
 }
 
 module.exports = {
-  meaningfulHtml, ensureSnapshot,
+  meaningfulHtml, ensureSnapshot, normalizeText,
   ROLES, colorFor, shapeProject, shapeMember, shapeCommit,
   uniqueSlug, membership, getBySlugOrId, canRead, canEdit, canManage,
   listForUser, listProjects, listPublicForUser, countOwned, create, update, remove,

@@ -30,34 +30,71 @@ function cleanPasted(html) {
     .replace(/<\/?span[^>]*>/gi, (m) => (m.includes('data-comment-id') ? m : ''));
 }
 
-export function createProjectEditor(element, opts = {}) {
+function waitSynced(provider, ms = 8000) {
+  return new Promise((resolve) => {
+    if (provider && (provider.isSynced || provider.synced)) return resolve();
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(t);
+      try { provider.off('synced', finish); } catch (_) {}
+      try { provider.off('sync', finish); } catch (_) {}
+      resolve();
+    };
+    const t = setTimeout(finish, ms);
+    provider.on('synced', finish);
+    provider.on('sync', finish);
+  });
+}
+
+function peopleFromStates(states) {
+  const people = [];
+  for (const s of states || []) {
+    const u = s.user || (s.state && s.state.user);
+    if (u && u.name) {
+      people.push({
+        name: u.name,
+        color: u.color || '#2563eb',
+        avatarUrl: u.avatarUrl || u.avatar || null,
+      });
+    }
+  }
+  return people;
+}
+
+function showPlaceholder(element, html) {
+  if (!element) return;
+  const ph = document.createElement('div');
+  ph.className = 'proj-doc ProseMirror proj-doc-placeholder';
+  ph.innerHTML = html || '';
+  element.replaceChildren(ph);
+}
+
+export async function createProjectEditor(element, opts = {}) {
   const {
     token, documentName, canEdit = false, user = { name: 'You', color: '#2563eb' },
     html = '', placeholder = 'Start writing…', onUpdate, onReady, onStatus, onAwareness,
   } = opts;
 
   const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/collab`;
-  // Read-only views never attach Yjs. A viewer socket is read-only, and an empty
-  // live document often looks like "<p></p>", which used to overwrite the snapshot
-  // after mount. Editors still use Yjs, and fall back to the snapshot if it is empty.
+  // Read-only views never attach Yjs. Editors wait for the provider to sync,
+  // then mount — they must never setContent into a collaborative document.
   const bindCollab = !!(token && documentName && canEdit);
   let provider = null;
   if (bindCollab) {
+    showPlaceholder(element, html);
     provider = new HocuspocusProvider({
       url,
       name: documentName,
       token,
       onStatus: ({ status }) => { if (onStatus) onStatus(status); },
       onAwarenessChange: ({ states }) => {
-        if (!onAwareness) return;
-        const people = [];
-        for (const s of states || []) {
-          const u = s.user || (s.state && s.state.user);
-          if (u && u.name) people.push({ name: u.name, color: u.color || '#2563eb' });
-        }
-        onAwareness(people);
+        if (onAwareness) onAwareness(peopleFromStates(states));
       },
     });
+    await waitSynced(provider);
+    if (element) element.replaceChildren();
   }
 
   const extensions = [
@@ -90,7 +127,11 @@ export function createProjectEditor(element, opts = {}) {
     extensions.push(Collaboration.configure({ document: provider.document }));
     extensions.push(CollaborationCursor.configure({
       provider,
-      user: { name: user.name || 'You', color: user.color || '#2563eb' },
+      user: {
+        name: user.name || 'You',
+        color: user.color || '#2563eb',
+        avatarUrl: user.avatarUrl || user.avatar || null,
+      },
     }));
   }
 
@@ -112,22 +153,15 @@ export function createProjectEditor(element, opts = {}) {
     },
   });
 
-  const hasText = (ed) => !!(ed && String(ed.getText() || '').replace(/\s+/g, '').length);
-  const fillIfEmpty = () => {
-    if (!html || !editor || hasText(editor)) return;
-    editor.commands.setContent(html, false);
-  };
-
   if (!bindCollab) {
+    const hasText = (ed) => !!(ed && String(ed.getText() || '').replace(/\s+/g, '').length);
+    const fillIfEmpty = () => {
+      if (!html || !editor || hasText(editor)) return;
+      editor.commands.setContent(html, false);
+    };
     fillIfEmpty();
     queueMicrotask(fillIfEmpty);
     setTimeout(fillIfEmpty, 50);
-  } else if (provider) {
-    provider.on('synced', fillIfEmpty);
-    provider.on('sync', fillIfEmpty);
-    provider.on('authenticationFailed', fillIfEmpty);
-    provider.on('close', fillIfEmpty);
-    setTimeout(fillIfEmpty, 2000);
   }
 
   function destroy() {
@@ -136,7 +170,11 @@ export function createProjectEditor(element, opts = {}) {
   }
 
   function setEditable(v) { editor.setEditable(!!v); }
-  function setContent(nextHtml) { editor.commands.setContent(nextHtml || '', false); }
+  function setContent(nextHtml) {
+    // Never seed a live collaborative document from a snapshot on the client.
+    if (bindCollab) return;
+    editor.commands.setContent(nextHtml || '', false);
+  }
   function focus() { editor.commands.focus(); }
   function insertImage(src, alt = '') { editor.chain().focus().setImage({ src, alt }).run(); }
   function insertComment(id) {

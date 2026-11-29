@@ -174,14 +174,19 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
   route('GET', '/api/projects/([^/]+)/collab-token', async (ctx, [id]) => {
     const ctxp = await load(ctx, id);
     const color = ctxp.member && ctxp.member.color || (ctxp.user ? data.colorFor(ctxp.user.id) : '#64748b');
+    const name = (ctxp.user && (ctxp.user.displayName || ctxp.user.display_name || ctxp.user.username)) || 'Visitor';
+    const avatarUrl = (ctxp.user && (ctxp.user.avatarUrl || ctxp.user.avatar_url))
+      || (ctxp.member && (ctxp.member.avatarUrl || ctxp.member.avatar_url))
+      || null;
     const token = collab.signToken({
       projectId: ctxp.project.id,
       userId: ctxp.user && ctxp.user.id,
       canEdit: ctxp.canEdit,
-      name: (ctxp.user && (ctxp.user.displayName || ctxp.user.display_name)) || 'Visitor',
+      name,
       color,
+      avatarUrl,
     });
-    return { token, document: `project:${ctxp.project.id}`, canEdit: ctxp.canEdit, color, expiresIn: 7200 };
+    return { token, document: `project:${ctxp.project.id}`, canEdit: ctxp.canEdit, color, name, avatarUrl, expiresIn: 7200 };
   });
 
   route('GET', '/api/projects/([^/]+)/members', async (ctx, [id]) => {

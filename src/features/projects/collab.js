@@ -2,8 +2,10 @@ const jwt = require('jsonwebtoken');
 const { WebSocketServer } = require('ws');
 const { Hocuspocus } = require('@hocuspocus/server');
 const { Database } = require('@hocuspocus/extension-database');
+const Y = require('yjs');
 const config = require('../../config');
 const data = require('./data');
+const ydoc = require('./ydoc');
 
 let instance = null;
 let wss = null;
@@ -13,9 +15,17 @@ function parseName(name) {
   return m ? Number(m[1]) : null;
 }
 
-function signToken({ projectId, userId, canEdit, name, color }) {
+function signToken({ projectId, userId, canEdit, name, color, avatarUrl }) {
   return jwt.sign(
-    { typ: 'proj', pid: Number(projectId), uid: userId ? Number(userId) : 0, canEdit: !!canEdit, name: String(name || 'Visitor').slice(0, 80), color: color || '#2563eb' },
+    {
+      typ: 'proj',
+      pid: Number(projectId),
+      uid: userId ? Number(userId) : 0,
+      canEdit: !!canEdit,
+      name: String(name || 'Visitor').slice(0, 80),
+      color: color || '#2563eb',
+      avatar: avatarUrl ? String(avatarUrl).slice(0, 500) : '',
+    },
     config.JWT_SECRET,
     { expiresIn: '2h' }
   );
@@ -55,6 +65,7 @@ async function authenticate(payload = {}) {
       id: claims.uid || 0,
       name: claims.name || 'Visitor',
       color: claims.color || '#2563eb',
+      avatarUrl: claims.avatar || claims.avatarUrl || null,
     },
   };
 }
@@ -82,6 +93,27 @@ function getServer() {
     ],
     async onAuthenticate(payload) {
       return authenticate(payload);
+    },
+    // Runs after the Database extension has applied any stored Yjs state
+    // (the configuration hook is appended last). Seed only when still empty.
+    async onLoadDocument({ document, documentName }) {
+      const id = parseName(documentName);
+      if (!id) return;
+      const row = await data.ensureSnapshot(await data.getBySlugOrId(String(id)));
+      if (!row) return;
+      const head = await data.latestCommit(id);
+      const result = await ydoc.seedOrRepair(document, {
+        html: row.latest_snapshot_html,
+        text: row.latest_snapshot_text,
+        commitHtml: head && head.html,
+        commitText: head && head.plain_text,
+      });
+      if (result.changed) {
+        await data.saveDocument(id, Buffer.from(Y.encodeStateAsUpdate(document)));
+      }
+      if (result.snapshotHtml != null && result.snapshotText != null) {
+        await data.update(id, { html: result.snapshotHtml, text: result.snapshotText });
+      }
     },
   });
   return instance;

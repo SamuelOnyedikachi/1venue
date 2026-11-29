@@ -431,7 +431,7 @@ export async function mount(view, params) {
           body.replaceChildren(
             h('button', { class: 'btn ghost sm', type: 'button', html: icon('chevronLeft', { size: 14 }) + 'Back to history', onclick: () => { openCommit = null; paintHistory(); } }),
             h('div', { class: 'proj-commit-detail' },
-              h('div', { class: 'row gap-s' }, avatar(c.author.name, c.author.avatarUrl, 'sm'), h('div', { class: 'grow' },
+              h('div', { class: 'row gap-s' }, avatar(c.author.name, c.author.avatarUrl || c.author.avatar_url, 'sm'), h('div', { class: 'grow' },
                 h('div', { class: 'proj-commit-msg' }, c.message),
                 c.description ? h('div', { class: 'proj-commit-desc', style: { WebkitLineClamp: 'unset' } }, c.description) : null,
                 h('div', { class: 'proj-commit-meta' },
@@ -462,7 +462,7 @@ export async function mount(view, params) {
             class: 'proj-commit',
             onclick: () => { openCommit = c; paintHistory(); },
           },
-            avatar(c.author.name, c.author.avatarUrl, 'sm'),
+            avatar(c.author.name, c.author.avatarUrl || c.author.avatar_url, 'sm'),
             h('div', null,
               h('div', { class: 'proj-commit-msg' }, c.message),
               c.description ? h('div', { class: 'proj-commit-desc' }, c.description) : null,
@@ -561,7 +561,7 @@ export async function mount(view, params) {
     const list = h('div');
     for (const m of members) {
       list.append(h('div', { class: 'proj-member' },
-        avatar(m.name, m.avatarUrl, 'sm'),
+        avatar(m.name, m.avatarUrl || m.avatar_url, 'sm'),
         h('div', { class: 'grow' }, h('div', null, m.name), h('div', { class: 'tiny muted' }, '@' + m.username)),
         m.role === 'owner' ? h('span', { class: 'tiny muted' }, 'Owner') : (
           canManage ? h('select', { class: 'input', style: { width: 'auto' }, onchange: async (e) => {
@@ -599,7 +599,7 @@ export async function mount(view, params) {
           parts.push(h('b', { style: { marginTop: '.8rem' } }, 'Join requests'));
           for (const r of reqs.requests) {
             parts.push(h('div', { class: 'proj-member' },
-              avatar(r.user.name, r.user.avatarUrl, 'sm'),
+              avatar(r.user.name, r.user.avatarUrl || r.user.avatar_url, 'sm'),
               h('div', { class: 'grow' }, h('div', null, r.user.name), r.message ? h('div', { class: 'tiny muted' }, r.message) : null),
               h('button', { class: 'btn xs primary', type: 'button', onclick: async () => { try { await q(`/requests/${r.id}`, { method: 'POST', body: { action: 'approve' } }); toast('Approved', { icon: 'check' }); members = (await q('/members')).members; paintShare(); } catch (e) { toastErr(e); } } }, 'Approve'),
               h('button', { class: 'btn xs ghost', type: 'button', onclick: async () => { try { await q(`/requests/${r.id}`, { method: 'POST', body: { action: 'reject' } }); paintShare(); } catch (e) { toastErr(e); } } }, 'Decline'),
@@ -622,7 +622,7 @@ export async function mount(view, params) {
     const open = comments.filter((c) => !c.resolved);
     const done = comments.filter((c) => c.resolved);
     const render = (c) => h('div', { class: 'shade', style: { padding: '.6rem' } },
-      h('div', { class: 'row gap-s' }, avatar(c.author.name, c.author.avatarUrl, 'xs'), h('b', { class: 'grow small' }, c.author.name), h('span', { class: 'tiny muted' }, timeAgo(c.createdAt))),
+      h('div', { class: 'row gap-s' }, avatar(c.author.name, c.author.avatarUrl || c.author.avatar_url, 'xs'), h('b', { class: 'grow small' }, c.author.name), h('span', { class: 'tiny muted' }, timeAgo(c.createdAt))),
       c.quote ? h('p', { class: 'tiny muted', style: { fontStyle: 'italic' } }, c.quote) : null,
       h('p', { class: 'small', style: { margin: '.3rem 0 0' } }, c.body),
       h('div', { class: 'row gap-s', style: { marginTop: '.35rem' } },
@@ -684,30 +684,34 @@ export async function mount(view, params) {
   async function bootEditor() {
     const ver = (document.querySelector('script[src*="/js/app.js"]')?.getAttribute('src') || '').split('v=')[1] || '';
     const { createProjectEditor } = await import(`/vendor/project-editor/index.js?v=${ver}`);
+    const user = state.user || { displayName: 'Visitor' };
     let token = null, documentName = null, color = '#2563eb';
+    let avatarUrl = user.avatarUrl || user.avatar_url || null;
     if (canEdit) {
       try {
         const t = await q(`/collab-token${meeting ? `?meeting=${encodeURIComponent(meeting)}` : ''}`);
         token = t.token; documentName = t.document; color = t.color; canEdit = t.canEdit;
+        if (t.avatarUrl || t.avatar_url) avatarUrl = t.avatarUrl || t.avatar_url;
       } catch (_) {}
     }
-    const user = state.user || { displayName: 'Visitor' };
-    edApi = createProjectEditor(pageEl, {
+    let allowSave = false;
+    edApi = await createProjectEditor(pageEl, {
       token, documentName, canEdit,
-      user: { name: user.displayName || user.display_name || user.username || 'You', color },
+      user: { name: user.displayName || user.display_name || user.username || 'You', color, avatarUrl },
       html: snapshot.html,
       placeholder: 'Start writing, or paste from Word or Google Docs…',
       onStatus: (st) => { if (st === 'connected') saveState = 'Live'; else if (st === 'connecting') saveState = 'Connecting…'; paintChrome(); },
       onAwareness: (people) => {
-        presence.replaceChildren(...people.slice(0, 8).map((p) => avatar(p.name, null, 'sm')));
+        presence.replaceChildren(...people.slice(0, 8).map((p) => avatar(p.name, p.avatarUrl || p.avatar || p.avatar_url || null, 'sm')));
         presence.title = people.map((p) => p.name).join(', ');
       },
       onUpdate: ({ html, text, words: w, chars: c }) => {
         words = w; chars = c;
-        if (canEdit) pushSnapshot(html, text);
+        if (canEdit && allowSave) pushSnapshot(html, text);
         foot.querySelector('.words').textContent = `${w} word${w === 1 ? '' : 's'} · ${c} characters`;
       },
     });
+    allowSave = true;
     const nextRibbon = buildRibbon(() => edApi && edApi.editor, {
       canEdit,
       onImage: pickMedia,
@@ -736,10 +740,13 @@ export async function mount(view, params) {
     console.error(e);
   }
   const visibleText = () => String((edApi && edApi.editor && edApi.editor.getText()) || pageEl.innerText || '').replace(/\s+/g, '');
-  if (snapshot.html && !visibleText()) {
+  const isLive = !!(edApi && edApi.provider);
+  // Never setContent into a collaborative document — Yjs already has the truth
+  // after sync. Viewers can still fall back to the saved snapshot.
+  if (!isLive && snapshot.html && !visibleText()) {
     try { if (edApi) edApi.setContent(snapshot.html); } catch (_) {}
   }
-  if (snapshot.html && !visibleText()) {
+  if (!isLive && snapshot.html && !visibleText()) {
     try { if (edApi) edApi.destroy(); } catch (_) {}
     edApi = null;
     pageEl.replaceChildren();

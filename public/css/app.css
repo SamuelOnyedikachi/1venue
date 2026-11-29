@@ -3371,20 +3371,20 @@ button.list-item:hover {
 .nav-ic { position: relative; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .nav-badge {
   position: absolute;
-  top: -5px;
-  right: -7px;
+  top: -4px;
+  right: -6px;
   z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
   margin: 0;
   border-radius: 999px;
   background: var(--g-admin);
   color: #fff;
-  font: 700 .62rem/1 system-ui, sans-serif;
+  font: 700 .55rem/1 system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   pointer-events: none;
