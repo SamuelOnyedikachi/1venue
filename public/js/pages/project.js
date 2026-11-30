@@ -386,6 +386,12 @@ function buildSheetRibbon(getApi, { canEdit }) {
     wrapBtn,
     ribBtn('table', 'Merge cells', () => api() && api().mergeSelected && api().mergeSelected()),
   );
+  const fxName = h('span', { class: 'proj-fx-name', title: 'Active cell', 'aria-label': 'Active cell' }, 'A1');
+  const fxMirror = h('div', { class: 'proj-fx-mirror', 'aria-hidden': 'true' });
+  const fxField = h('input', { class: 'proj-fx-field', type: 'text', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Formula bar' });
+  const fx = h('div', { class: 'proj-fx' }, fxName, h('div', { class: 'proj-fx-input' }, fxMirror, fxField));
+  bar.append(fx);
+  bar.fx = { name: fxName, field: fxField, mirror: fxMirror };
   bar.sync = () => {
     const a = api();
     wrapBtn.classList.toggle('on', !!(a && a.isWrapped && a.isWrapped()));
@@ -1463,7 +1469,7 @@ export async function mount(view, params) {
         h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Start meeting', 'aria-label': 'Start meeting', onclick: () => startProjectMeeting(), html: icon('video', { size: 16 }) }),
         h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Schedule meeting', 'aria-label': 'Schedule meeting', onclick: () => scheduleProjectMeeting(), html: icon('calendar', { size: 16 }) }),
         h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Start presentation', 'aria-label': 'Start presentation', onclick: () => startPresentation(), html: icon('presentation', { size: 16 }) }),
-        h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Schedule presentation', 'aria-label': 'Schedule presentation', onclick: () => schedulePresentation(), html: icon('presentation', { size: 16 }) }),
+        h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Schedule presentation', 'aria-label': 'Schedule presentation', onclick: () => schedulePresentation(), html: icon('calendarScreen', { size: 16 }) }),
       );
     }
     const parts = [h('b', null, 'Contributors'), actions.length ? h('div', { class: 'proj-contrib-actions row wrap' }, ...actions) : null, list];
@@ -1737,6 +1743,7 @@ export async function mount(view, params) {
       });
       allowSave = true;
       const nextRibbon = buildSheetRibbon(() => edApi, { canEdit });
+      if (edApi && edApi.attachFormulaBar && nextRibbon.fx) edApi.attachFormulaBar(nextRibbon.fx);
       nextRibbon.sync && nextRibbon.sync();
       pageEl.addEventListener('mouseup', () => nextRibbon.sync && nextRibbon.sync());
       pageEl.addEventListener('keyup', () => nextRibbon.sync && nextRibbon.sync());

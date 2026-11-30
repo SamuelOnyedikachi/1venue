@@ -24,8 +24,8 @@ describe('project export polish (round 3)', () => {
     assert.match(page, /importSheetXlsx/);
     assert.match(page, /All files \(\.zip\)/);
     assert.match(read('public/js/room/tools.js'), /Choose a file to share/);
-    assert.match(read('public/index.html'), /app\.css\?v=97/);
-    assert.match(read('public/sw.js'), /v111-2026-11-30/);
+    assert.match(read('public/index.html'), /app\.css\?v=98/);
+    assert.match(read('public/sw.js'), /v112-2026-11-30/);
   });
 });
 

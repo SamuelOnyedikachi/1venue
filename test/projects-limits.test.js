@@ -41,8 +41,8 @@ describe('project import and sheet format limits', () => {
     const css = read('public/css/src/20-pages/projects.css');
     assert.match(css, /--proj-page-content-h/);
     assert.match(css, /proj-page-thead-repeat/);
-    assert.match(read('public/index.html'), /app\.css\?v=97/);
-    assert.match(read('public/sw.js'), /VERSION = 'v111-2026-11-30'/);
+    assert.match(read('public/index.html'), /app\.css\?v=98/);
+    assert.match(read('public/sw.js'), /VERSION = 'v112-2026-11-30'/);
   });
 });
 

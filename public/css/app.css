@@ -12836,6 +12836,99 @@ tr.proj-page-thead-repeat td {
 }
 .proj-color-custom:hover { background: var(--s3, #eef2f7); }
 .proj-border-head .proj-color-wrap { margin-right: .15rem; }
+
+
+/* Formula bar */
+.proj-fx {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 16rem;
+  min-width: 14rem;
+  margin-left: .4rem;
+  height: 32px;
+}
+.proj-fx-name {
+  flex: 0 0 3.1rem;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--s2, #f8fafc);
+  font: 600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--text);
+  letter-spacing: .02em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 .25rem;
+}
+.proj-fx-input { position: relative; flex: 1 1 auto; min-width: 0; height: 28px; }
+.proj-fx-mirror,
+.proj-fx-field {
+  font: 13px Inter, var(--font), system-ui, sans-serif;
+  letter-spacing: 0;
+  padding: 0 .65rem;
+  box-sizing: border-box;
+  line-height: 26px;
+}
+.proj-fx-field {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--text, #111);
+  outline: none;
+}
+.proj-fx-field:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
+.proj-fx-mirror {
+  position: absolute;
+  inset: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  overflow: hidden;
+  white-space: pre;
+  color: var(--text, #111);
+  pointer-events: none;
+  display: block;
+}
+.proj-sheet-host td.proj-sheet-ref {
+  outline: 2px solid var(--ref, #4485F5);
+  outline-offset: -2px;
+  position: relative;
+  z-index: 2;
+}
+
+/* Row height / column width popover (above fullscreen via overlay root) */
+.proj-size-pop {
+  position: fixed;
+  z-index: 2020;
+  min-width: 168px;
+  padding: .55rem .65rem .65rem;
+  border-radius: 14px;
+  background: var(--s1, #fff);
+  border: 1px solid var(--line-2, var(--line));
+  box-shadow: 0 18px 40px rgba(15, 23, 42, .18);
+}
+.proj-size-label { display: block; font-size: .72rem; font-weight: 650; color: var(--muted); margin-bottom: .35rem; }
+.proj-size-row { display: flex; align-items: center; gap: .4rem; }
+.proj-size-input {
+  width: 5.2rem;
+  height: 32px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0 .5rem;
+  font: 600 13px inherit;
+  background: var(--s1, #fff);
+  color: inherit;
+}
+.proj-size-unit { font-size: .8rem; color: var(--muted); font-weight: 600; }
 /* --- src/20-pages/sessions.css --- */
 /* Sessions list and an individual session: compact host-tools panels, transcript, AI cards. */
 .main.sess-view,

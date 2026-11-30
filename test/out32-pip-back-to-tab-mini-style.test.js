@@ -41,9 +41,9 @@ describe('native PiP back-to-tab and styled mini call bar', () => {
   });
 
   it('bumps the service worker and cache-bust query', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v111-2026-11-30'/);
-    assert.match(read('public/index.html'), /app\.css\?v=97/);
-    assert.match(read('public/index.html'), /app\.js\?v=97/);
+    assert.match(read('public/sw.js'), /VERSION = 'v112-2026-11-30'/);
+    assert.match(read('public/index.html'), /app\.css\?v=98/);
+    assert.match(read('public/index.html'), /app\.js\?v=98/);
   });
 
   it('treats a parked PiP close on a focused tab as return-to-meeting, not the mini bar', () => {

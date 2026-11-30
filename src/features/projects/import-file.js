@@ -185,7 +185,7 @@ async function parseImport({ format, filename, base64, text, html, buffer, uploa
     const parsed = await require('./sheet-xlsx').fromXlsx(buf);
     const csv = require('./sheet-csv');
     const extras = {};
-    for (const k of ['formats', 'wrap', 'borders', 'styles', 'merge']) if (parsed[k]) extras[k] = parsed[k];
+    for (const k of ['formats', 'wrap', 'borders', 'styles', 'merge', 'colWidths', 'rowHeights']) if (parsed[k]) extras[k] = parsed[k];
     return {
       kind: 'sheet',
       html: '',

@@ -93,6 +93,7 @@ const P = {
   spotlight: '<rect width="20" height="13" x="2" y="3" rx="2"/><rect width="5" height="3" x="2" y="18" rx="1"/><rect width="5" height="3" x="9.5" y="18" rx="1"/><rect width="5" height="3" x="17" y="18" rx="1"/>',
   speaker: '<circle cx="12" cy="8" r="5"/><path d="M3 21a9 9 0 0 1 18 0"/><path d="M19 3a7 7 0 0 1 0 10"/>',
   stage: '<path d="M2 20h20"/><path d="M5 20V9l7-5 7 5v11"/><path d="M9 20v-6h6v6"/>',
+  calendarScreen: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><rect x="7" y="12.5" width="10" height="6" rx="1"/><path d="M12 18.5v2"/><path d="M10 21h4"/>',
   calendar: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
   calendarPlus: '<path d="M8 2v4"/><path d="M16 2v4"/><path d="M21 13V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8"/><path d="M3 10h18"/><path d="M16 19h6"/><path d="M19 16v6"/>',
   clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',

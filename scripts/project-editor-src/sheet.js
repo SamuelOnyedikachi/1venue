@@ -1,5 +1,6 @@
 import { HocuspocusProvider } from '@hocuspocus/provider';
 import { MAX_ROWS, MAX_COLS, MIN_ROWS, capGrid, parseCsv, toCsv, sheetToJson, sheetToText } from './sheet-csv.js';
+import { REF_COLORS, a1, rangeA1, parseRefs, insertRef, mirrorHtml } from './sheet-fx.js';
 
 function loadCss(href) {
   if ([...document.querySelectorAll('link[rel="stylesheet"]')].some((l) => l.getAttribute('href') === href)) {
@@ -85,7 +86,7 @@ function writeY(ycells, ymeta, json) {
   else if (ymeta.get('styles')) ymeta.delete('styles');
   if (merge) ymeta.set('merge', typeof merge === 'string' ? merge : JSON.stringify(merge));
   else if (ymeta.get('merge')) ymeta.delete('merge');
-  for (const key of ['formats', 'wrap', 'borders']) {
+  for (const key of ['formats', 'wrap', 'borders', 'colWidths', 'rowHeights']) {
     const val = extra[key] || sheet[key] || null;
     if (val && Object.keys(val).length) ymeta.set(key, typeof val === 'string' ? val : JSON.stringify(val));
     else if (ymeta.get(key)) ymeta.delete(key);
@@ -123,6 +124,9 @@ function readY(ycells, ymeta) {
   try { formats = JSON.parse(ymeta.get('formats') || 'null'); } catch (_) {}
   try { wrap = JSON.parse(ymeta.get('wrap') || 'null'); } catch (_) {}
   try { borders = JSON.parse(ymeta.get('borders') || 'null'); } catch (_) {}
+  let colWidths = null, rowHeights = null;
+  try { colWidths = JSON.parse(ymeta.get('colWidths') || 'null'); } catch (_) {}
+  try { rowHeights = JSON.parse(ymeta.get('rowHeights') || 'null'); } catch (_) {}
   return {
     rows, cols, data,
     styles: styles || undefined,
@@ -130,6 +134,8 @@ function readY(ycells, ymeta) {
     formats: formats || undefined,
     wrap: wrap || undefined,
     borders: borders || undefined,
+    colWidths: colWidths || undefined,
+    rowHeights: rowHeights || undefined,
   };
 }
 
@@ -173,11 +179,24 @@ export async function createProjectSheet(element, opts = {}) {
   element.append(host);
 
   let applying = false;
+  const startCols = Math.max(1, Number(initial.cols) || 8);
+  const startRows = Math.max(initial.rows, MIN_ROWS);
+  const initColumns = Array.from({ length: startCols }, (_, i) => {
+    const w = initial.colWidths && (initial.colWidths[i] ?? initial.colWidths[String(i)]);
+    return { width: w ? Number(w) : 96 };
+  });
+  const initRows = {};
+  for (const [k, v] of Object.entries(initial.rowHeights || {})) {
+    const n = parseInt(v, 10);
+    if (n > 0) initRows[k] = { height: n + 'px' };
+  }
   const worksheet = factory(host, {
     data: initial.data.length ? capGrid(initial.data, { maxRows: initial.rows, maxCols: initial.cols }) : [Array(initial.cols).fill('')],
-    minDimensions: [initial.cols, Math.max(initial.rows, MIN_ROWS)],
+    minDimensions: [initial.cols, startRows],
     style: initial.styles || {},
     mergeCells: initial.merge || {},
+    columns: initColumns,
+    rows: initRows,
     defaultColWidth: 96,
     tableOverflow: true,
     tableWidth: '100%',
@@ -190,6 +209,7 @@ export async function createProjectSheet(element, opts = {}) {
     allowRenameColumn: false,
     about: false,
     editable: !!canEdit,
+    contextMenu: function (el, x, y, ev) { return buildContextMenu(x, y, ev); },
     onafterchanges: function () {
       if (applying || !canEdit) return;
       emit();
@@ -200,12 +220,523 @@ export async function createProjectSheet(element, opts = {}) {
     },
     oninsertrow: function () { if (canEdit) clampAndEmit(); },
     oninsertcolumn: function () { if (canEdit) clampAndEmit(); },
+    onresizecolumn: function () { if (canEdit) persistMeta(); },
+    onresizerow: function () { if (canEdit) persistMeta(); },
+    oneditionstart: function () { armEditor(); syncFx(); },
+    oneditionend: function () { clearRefHighlights(); pendingPick = null; fxBarFocused = false; syncFx(); },
+    onselection: function () { syncFx(); },
   });
   const inst = Array.isArray(worksheet) ? worksheet[0] : worksheet;
 
   const formatStore = Object.assign({}, initial.formats || {});
   const wrapStore = Object.assign({}, initial.wrap || {});
   const borderStore = Object.assign({}, initial.borders || {});
+
+
+  let fxBar = null;
+  let fxBarFocused = false;
+  let pickActive = false;
+  let pendingPick = null;
+  let pickStart = null;
+
+  function snapshotColWidths() {
+    const out = {};
+    try {
+      const all = inst.getWidth();
+      (all || []).forEach((w, i) => {
+        const n = parseInt(w, 10);
+        if (n && n !== 96) out[i] = n;
+      });
+    } catch (_) {}
+    return out;
+  }
+  function snapshotRowHeights() {
+    const out = {};
+    try {
+      const all = inst.getHeight();
+      if (all && typeof all === 'object') {
+        for (const [k, v] of Object.entries(all)) {
+          const n = parseInt(v, 10);
+          if (n > 0) out[k] = n;
+        }
+      }
+    } catch (_) {}
+    return out;
+  }
+  function applySizes(colWidths, rowHeights) {
+    if (colWidths) {
+      for (const [k, v] of Object.entries(colWidths)) {
+        const n = parseInt(v, 10);
+        if (n > 0) try { inst.setWidth(Number(k), n); } catch (_) {}
+      }
+    }
+    if (rowHeights) {
+      for (const [k, v] of Object.entries(rowHeights)) {
+        const n = parseInt(v, 10);
+        if (n > 0) try { inst.setHeight(Number(k), n); } catch (_) {}
+      }
+    }
+  }
+
+  function overlayRoot() {
+    return (typeof document !== 'undefined' && document.fullscreenElement) || document.body;
+  }
+
+  function openSizePop({ label, value, onApply, ev }) {
+    document.querySelectorAll('.proj-size-pop').forEach((n) => n.remove());
+    const pop = document.createElement('div');
+    pop.className = 'proj-size-pop';
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-label', label);
+    const lab = document.createElement('label');
+    lab.className = 'proj-size-label';
+    lab.textContent = label;
+    const inp = document.createElement('input');
+    inp.type = 'number';
+    inp.min = '8';
+    inp.max = '800';
+    inp.step = '1';
+    inp.value = String(parseInt(value, 10) || 24);
+    inp.className = 'proj-size-input';
+    inp.setAttribute('aria-label', label);
+    const unit = document.createElement('span');
+    unit.className = 'proj-size-unit';
+    unit.textContent = 'px';
+    const go = () => {
+      const n = parseInt(inp.value, 10);
+      pop.remove();
+      if (Number.isFinite(n) && n > 0 && onApply) onApply(n);
+    };
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); go(); }
+      if (e.key === 'Escape') { e.preventDefault(); pop.remove(); }
+    });
+    pop.addEventListener('pointerdown', (e) => e.stopPropagation());
+    const row = document.createElement('div');
+    row.className = 'proj-size-row';
+    row.append(inp, unit);
+    pop.append(lab, row);
+    overlayRoot().append(pop);
+    const px = ev && ev.clientX != null ? ev.clientX : 80;
+    const py = ev && ev.clientY != null ? ev.clientY : 80;
+    const place = () => {
+      if (!pop.isConnected) return;
+      const tw = pop.offsetWidth, th = pop.offsetHeight;
+      let left = px;
+      let top = py + 8;
+      if (left + tw > innerWidth - 8) left = Math.max(8, innerWidth - tw - 8);
+      if (top + th > innerHeight - 8) top = Math.max(8, py - th - 8);
+      pop.style.left = left + 'px';
+      pop.style.top = top + 'px';
+    };
+    const off = (e) => { if (!pop.contains(e.target)) pop.remove(); };
+    const onKey = (e) => { if (e.key === 'Escape') pop.remove(); };
+    const remove = pop.remove.bind(pop);
+    pop.remove = () => {
+      remove();
+      window.removeEventListener('resize', place);
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', off);
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('keydown', onKey);
+    setTimeout(() => { if (pop.isConnected) document.addEventListener('pointerdown', off); }, 0);
+    setTimeout(() => inp.focus(), 0);
+  }
+
+  function selectedRowIndexes(fallbackY) {
+    let ids = [];
+    try { ids = inst.getSelectedRows(true) || []; } catch (_) {}
+    if (!ids.length) {
+      const cells = selectedCells();
+      if (cells.length) ids = [...new Set(cells.map((c) => c.y))];
+    }
+    if (!ids.length && fallbackY != null && fallbackY !== '') ids = [Number(fallbackY)];
+    return ids.map(Number).filter(Number.isFinite);
+  }
+  function selectedColIndexes(fallbackX) {
+    let ids = [];
+    try { ids = inst.getSelectedColumns() || []; } catch (_) {}
+    if (!ids.length) {
+      const cells = selectedCells();
+      if (cells.length) ids = [...new Set(cells.map((c) => c.x))];
+    }
+    if (!ids.length && fallbackX != null && fallbackX !== '') ids = [Number(fallbackX)];
+    return ids.map(Number).filter(Number.isFinite);
+  }
+
+  function currentRowHeight(y) {
+    try {
+      const h = inst.getHeight(y);
+      const n = parseInt(h, 10);
+      if (n > 0) return n;
+    } catch (_) {}
+    try { return Math.round((inst.rows[y] && inst.rows[y].getBoundingClientRect().height) || 24); } catch (_) { return 24; }
+  }
+  function currentColWidth(x) {
+    try {
+      const w = inst.getWidth(x);
+      const n = parseInt(w, 10);
+      if (n > 0) return n;
+    } catch (_) {}
+    return 96;
+  }
+
+  function setRowHeights(px, rows) {
+    if (!canEdit) return;
+    const n = parseInt(px, 10);
+    if (!(n > 0)) return;
+    for (const y of rows) try { inst.setHeight(y, n); } catch (_) {}
+    persistMeta();
+  }
+  function setColWidths(px, cols) {
+    if (!canEdit) return;
+    const n = parseInt(px, 10);
+    if (!(n > 0)) return;
+    for (const x of cols) try { inst.setWidth(x, n); } catch (_) {}
+    persistMeta();
+  }
+
+  function buildContextMenu(x, y, ev) {
+    const items = [];
+    if (!canEdit) {
+      items.push({ title: 'Copy', onclick: () => { try { inst.copy(true); } catch (_) {} } });
+      return items;
+    }
+    if (y == null) {
+      items.push({ title: 'Insert column before', onclick: () => inst.insertColumn(1, parseInt(x), 1) });
+      items.push({ title: 'Insert column after', onclick: () => inst.insertColumn(1, parseInt(x), 0) });
+      items.push({ title: 'Delete selected columns', onclick: () => inst.deleteColumn(inst.getSelectedColumns().length ? undefined : parseInt(x)) });
+      items.push({ type: 'line' });
+      items.push({
+        title: 'Column width…',
+        onclick: () => {
+          const cols = selectedColIndexes(x);
+          openSizePop({
+            label: 'Column width',
+            value: currentColWidth(cols[0]),
+            ev,
+            onApply: (n) => setColWidths(n, cols),
+          });
+        },
+      });
+    } else {
+      items.push({ title: 'Insert row before', onclick: () => inst.insertRow(1, parseInt(y), 1) });
+      items.push({ title: 'Insert row after', onclick: () => inst.insertRow(1, parseInt(y)) });
+      items.push({ title: 'Delete selected rows', onclick: () => inst.deleteRow(inst.getSelectedRows().length ? undefined : parseInt(y)) });
+      items.push({ type: 'line' });
+      items.push({
+        title: 'Row height…',
+        onclick: () => {
+          const rows = selectedRowIndexes(y);
+          openSizePop({
+            label: 'Row height',
+            value: currentRowHeight(rows[0]),
+            ev,
+            onApply: (n) => setRowHeights(n, rows),
+          });
+        },
+      });
+      if (x != null && x !== '') {
+        items.push({
+          title: 'Column width…',
+          onclick: () => {
+            const cols = selectedColIndexes(x);
+            openSizePop({
+              label: 'Column width',
+              value: currentColWidth(cols[0]),
+              ev,
+              onApply: (n) => setColWidths(n, cols),
+            });
+          },
+        });
+      }
+    }
+    items.push({ type: 'line' });
+    items.push({ title: 'Copy', shortcut: 'Ctrl + C', onclick: () => { try { inst.copy(true); } catch (_) {} } });
+    if (navigator && navigator.clipboard) {
+      items.push({
+        title: 'Paste',
+        shortcut: 'Ctrl + V',
+        onclick: () => {
+          if (!inst.selectedCell) return;
+          navigator.clipboard.readText().then((text) => {
+            if (text) inst.paste(inst.selectedCell[0], inst.selectedCell[1], text);
+          });
+        },
+      });
+    }
+    return items;
+  }
+
+  function activeCoords() {
+    const sel = inst.selectedCell;
+    if (Array.isArray(sel) && sel.length >= 2) return { x: Number(sel[0]) || 0, y: Number(sel[1]) || 0 };
+    return { x: 0, y: 0 };
+  }
+  function rawValue(x, y) {
+    const v = inst.options.data[y] && inst.options.data[y][x];
+    return v == null ? '' : String(v);
+  }
+  function getEditorEl() {
+    if (!inst.edition) return null;
+    const cell = inst.edition[0];
+    return cell && cell.querySelector && cell.querySelector('input,textarea');
+  }
+  function editText() {
+    const ed = getEditorEl();
+    if (ed) return ed.value;
+    if (fxBar && fxBarFocused) return fxBar.field.value;
+    const a = activeCoords();
+    return rawValue(a.x, a.y);
+  }
+  function editCaret() {
+    const ed = getEditorEl();
+    if (ed && typeof ed.selectionStart === 'number') return ed.selectionStart;
+    if (fxBar && typeof fxBar.field.selectionStart === 'number') return fxBar.field.selectionStart;
+    return (editText() || '').length;
+  }
+
+  function clearRefHighlights() {
+    host.querySelectorAll('.proj-sheet-ref').forEach((el) => {
+      el.classList.remove('proj-sheet-ref');
+      el.style.removeProperty('--ref');
+    });
+  }
+  function applyHighlights(text) {
+    clearRefHighlights();
+    const src = text == null ? editText() : text;
+    if (!String(src).startsWith('=')) {
+      if (fxBar) fxBar.mirror.innerHTML = mirrorHtml(src);
+      return;
+    }
+    const refs = parseRefs(src);
+    for (const r of refs) {
+      for (let y = r.y0; y <= r.y1; y++) {
+        for (let x = r.x0; x <= r.x1; x++) {
+          let td = null;
+          try { td = inst.getCellFromCoords(x, y); } catch (_) {}
+          if (td) {
+            td.classList.add('proj-sheet-ref');
+            td.style.setProperty('--ref', r.color);
+          }
+        }
+      }
+    }
+    if (fxBar) fxBar.mirror.innerHTML = mirrorHtml(src);
+  }
+
+  function writeEditor(text, caret) {
+    const ed = getEditorEl();
+    if (ed) {
+      ed.value = text;
+      try { ed.setSelectionRange(caret, caret); } catch (_) {}
+    }
+    if (fxBar) {
+      fxBar.field.value = text;
+      try { fxBar.field.setSelectionRange(caret, caret); } catch (_) {}
+      fxBar.mirror.innerHTML = mirrorHtml(text);
+    }
+    applyHighlights(text);
+  }
+
+  function isPickMode() {
+    if (!canEdit) return false;
+    if (!inst.edition && !fxBarFocused) return false;
+    const text = editText();
+    if (!String(text).startsWith('=')) return false;
+    const caret = editCaret();
+    return !!insertRef(text, caret, pendingPick, 'A1');
+  }
+
+  function cellFromEvent(e) {
+    const td = e.target && e.target.closest && e.target.closest('td[data-x][data-y]');
+    if (!td || !host.contains(td)) return null;
+    if (td.classList.contains('jexcel_row') || td.classList.contains('jexcel_selectall')) return null;
+    const x = Number(td.getAttribute('data-x'));
+    const y = Number(td.getAttribute('data-y'));
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    if (inst.edition && Number(inst.edition[2]) === x && Number(inst.edition[3]) === y) return null;
+    return { x, y, el: td };
+  }
+
+  function applyPickedRange(x0, y0, x1, y1) {
+    const ref = rangeA1(x0, y0, x1, y1);
+    const text = editText();
+    const caret = editCaret();
+    const next = insertRef(text, caret, pendingPick, ref);
+    if (!next) return;
+    pendingPick = next.pending;
+    writeEditor(next.text, next.caret);
+  }
+
+  function onPickDown(e) {
+    if (e.button != null && e.button !== 0) return;
+    if (!isPickMode()) return;
+    const cell = cellFromEvent(e);
+    if (!cell) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    pickActive = true;
+    pickStart = { x: cell.x, y: cell.y };
+    applyPickedRange(cell.x, cell.y, cell.x, cell.y);
+  }
+  function onPickMove(e) {
+    if (!pickActive || !pickStart) return;
+    const cell = cellFromEvent(e);
+    if (!cell) return;
+    e.preventDefault();
+    applyPickedRange(pickStart.x, pickStart.y, cell.x, cell.y);
+  }
+  function onPickUp() {
+    pickActive = false;
+    pickStart = null;
+  }
+
+  host.addEventListener('mousedown', onPickDown, true);
+  host.addEventListener('mousemove', onPickMove, true);
+  window.addEventListener('mouseup', onPickUp, true);
+
+  function armEditor() {
+    const ed = getEditorEl();
+    if (!ed) {
+      setTimeout(() => {
+        const again = getEditorEl();
+        if (again) hookEditor(again);
+      }, 0);
+      return;
+    }
+    hookEditor(ed);
+  }
+  function hookEditor(ed) {
+    if (ed._projFx) return;
+    ed._projFx = true;
+    const prevBlur = ed.onblur;
+    ed.onblur = function (ev) {
+      if (pickActive || fxBarFocused) return;
+      if (typeof prevBlur === 'function') prevBlur.call(this, ev);
+    };
+    ed.addEventListener('input', () => {
+      pendingPick = null;
+      if (fxBar) {
+        fxBar.field.value = ed.value;
+        fxBar.mirror.innerHTML = mirrorHtml(ed.value);
+      }
+      applyHighlights(ed.value);
+    });
+    ed.addEventListener('keyup', () => applyHighlights(ed.value));
+    ed.addEventListener('click', () => applyHighlights(ed.value));
+    applyHighlights(ed.value);
+    if (fxBar) {
+      fxBar.field.value = ed.value;
+      fxBar.mirror.innerHTML = mirrorHtml(ed.value);
+    }
+  }
+
+  function ensureEditor() {
+    if (inst.edition) { armEditor(); return getEditorEl(); }
+    const a = activeCoords();
+    let cell = null;
+    try { cell = inst.getCellFromCoords(a.x, a.y); } catch (_) {}
+    if (cell && inst.openEditor) {
+      try { inst.openEditor(cell); } catch (_) {}
+      armEditor();
+    }
+    return getEditorEl();
+  }
+
+  function commitFx() {
+    const a = activeCoords();
+    if (inst.edition) {
+      try { inst.closeEditor(inst.edition[0], true); } catch (_) {}
+    } else if (fxBar) {
+      try { inst.setValueFromCoords ? inst.setValueFromCoords(a.x, a.y, fxBar.field.value) : inst.setValue(a1(a.x, a.y), fxBar.field.value); } catch (_) {}
+    }
+    clearRefHighlights();
+    pendingPick = null;
+    fxBarFocused = false;
+    try { inst.updateSelectionFromCoords(a.x, a.y + 1, a.x, a.y + 1); } catch (_) {}
+    syncFx();
+  }
+  function cancelFx() {
+    if (inst.edition) {
+      try { inst.closeEditor(inst.edition[0], false); } catch (_) {}
+    }
+    clearRefHighlights();
+    pendingPick = null;
+    fxBarFocused = false;
+    syncFx();
+  }
+
+  function syncFx() {
+    if (!fxBar) return;
+    const a = activeCoords();
+    fxBar.name.textContent = a1(a.x, a.y);
+    if (fxBarFocused || inst.edition) {
+      const text = inst.edition ? (getEditorEl() ? getEditorEl().value : fxBar.field.value) : rawValue(a.x, a.y);
+      if (document.activeElement !== fxBar.field) {
+        fxBar.field.value = text;
+        fxBar.mirror.innerHTML = mirrorHtml(text);
+      } else {
+        fxBar.mirror.innerHTML = mirrorHtml(fxBar.field.value);
+      }
+      if (String(text).startsWith('=')) applyHighlights(text);
+      else clearRefHighlights();
+      return;
+    }
+    const text = rawValue(a.x, a.y);
+    fxBar.field.value = text;
+    fxBar.mirror.innerHTML = mirrorHtml(text);
+    clearRefHighlights();
+  }
+
+  function attachFormulaBar(parts) {
+    fxBar = parts;
+    if (!parts) return;
+    const field = parts.field;
+    field.addEventListener('pointerdown', () => { fxBarFocused = true; });
+    field.addEventListener('focus', () => {
+      fxBarFocused = true;
+      if (canEdit) ensureEditor();
+      const ed = getEditorEl();
+      if (ed && field.value !== ed.value && !field.value) {
+        field.value = ed.value;
+        parts.mirror.innerHTML = mirrorHtml(ed.value);
+      }
+    });
+    field.addEventListener('blur', () => {
+      setTimeout(() => {
+        if (pickActive) return;
+        if (document.activeElement === field) return;
+        fxBarFocused = false;
+      }, 0);
+    });
+    field.addEventListener('input', () => {
+      if (!canEdit) return;
+      pendingPick = null;
+      const ed = ensureEditor() || getEditorEl();
+      if (ed) ed.value = field.value;
+      parts.mirror.innerHTML = mirrorHtml(field.value);
+      applyHighlights(field.value);
+    });
+    field.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        commitFx();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        cancelFx();
+      }
+    });
+    field.addEventListener('keyup', () => applyHighlights(field.value));
+    field.addEventListener('click', () => applyHighlights(field.value));
+    field.addEventListener('scroll', () => { parts.mirror.scrollLeft = field.scrollLeft; });
+    if (!canEdit) { field.readOnly = true; }
+    syncFx();
+  }
 
   function persistMeta() {
     emit();
@@ -264,6 +795,10 @@ export async function createProjectSheet(element, opts = {}) {
     if (formats && Object.keys(formats).length) out.formats = formats;
     if (wrapMap && Object.keys(wrapMap).length) out.wrap = wrapMap;
     if (borders && Object.keys(borders).length) out.borders = borders;
+    const colWidths = snapshotColWidths();
+    const rowHeights = snapshotRowHeights();
+    if (colWidths && Object.keys(colWidths).length) out.colWidths = colWidths;
+    if (rowHeights && Object.keys(rowHeights).length) out.rowHeights = rowHeights;
     return out;
   }
 
@@ -297,6 +832,7 @@ export async function createProjectSheet(element, opts = {}) {
       if (next.borders) Object.assign(borderStore, next.borders);
       applyFormats();
       applyWrapAndBorders();
+      applySizes(next.colWidths, next.rowHeights);
       applying = false;
       emit();
     };
@@ -305,6 +841,11 @@ export async function createProjectSheet(element, opts = {}) {
   }
 
   function destroy() {
+    try { host.removeEventListener('mousedown', onPickDown, true); } catch (_) {}
+    try { host.removeEventListener('mousemove', onPickMove, true); } catch (_) {}
+    try { window.removeEventListener('mouseup', onPickUp, true); } catch (_) {}
+    clearRefHighlights();
+    document.querySelectorAll('.proj-size-pop').forEach((n) => n.remove());
     try { if (inst && inst.destroy) inst.destroy(); } catch (_) {}
     try { if (provider) provider.destroy(); } catch (_) {}
     element.replaceChildren();
@@ -509,6 +1050,11 @@ export async function createProjectSheet(element, opts = {}) {
     isWrapped,
     setNumberFormat,
     selectedCells,
+    attachFormulaBar,
+    commitFx,
+    cancelFx,
+    setRowHeights,
+    setColWidths,
   };
 }
 

@@ -72,6 +72,8 @@ function extrasFromJson(json) {
     formats: raw.formats || {},
     wrap: raw.wrap || {},
     borders: raw.borders || {},
+    colWidths: raw.colWidths || {},
+    rowHeights: raw.rowHeights || {},
   };
 }
 
@@ -88,6 +90,19 @@ async function toXlsx(json, title = 'Sheet') {
       return s;
     });
     ws.addRow(values);
+  }
+
+  for (const [i, w] of Object.entries(extra.colWidths || {})) {
+    const n = parseInt(w, 10);
+    if (n > 0) {
+      try { ws.getColumn(Number(i) + 1).width = Math.max(1, n / 8); } catch (_) {}
+    }
+  }
+  for (const [i, h] of Object.entries(extra.rowHeights || {})) {
+    const n = parseInt(h, 10);
+    if (n > 0) {
+      try { ws.getRow(Number(i) + 1).height = n * 0.75; } catch (_) {}
+    }
   }
 
   for (let y = 0; y < sheet.rows; y++) {
@@ -201,6 +216,16 @@ async function fromXlsx(buffer) {
     }
     data.push(vals);
   }
+  const colWidths = {};
+  const rowHeights = {};
+  for (let c = 1; c <= lastCol; c++) {
+    const col = ws.getColumn(c);
+    if (col && col.width) colWidths[c - 1] = Math.round(Number(col.width) * 8);
+  }
+  for (let r = 1; r <= lastRow; r++) {
+    const row = ws.getRow(r);
+    if (row && row.height) rowHeights[r - 1] = Math.round(Number(row.height) / 0.75);
+  }
   const json = sheetToJson({ data });
   const merge = {};
   if (ws.model && Array.isArray(ws.model.merges)) {
@@ -223,6 +248,8 @@ async function fromXlsx(buffer) {
     borders: Object.keys(borders).length ? borders : undefined,
     styles: Object.keys(styles).length ? styles : undefined,
     merge: Object.keys(merge).length ? merge : undefined,
+    colWidths: Object.keys(colWidths).length ? colWidths : undefined,
+    rowHeights: Object.keys(rowHeights).length ? rowHeights : undefined,
   };
 }
 
