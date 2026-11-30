@@ -623,12 +623,32 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
 
   async function applyImport(ctxp, b, { replaceFile } = {}) {
     const importer = require('./import-file');
+    const uploadImage = async (buf, filename, mime) => {
+      const storage = require('../../venue/storage');
+      const rec = await storage.save(buf, {
+        filename: filename || 'image.png',
+        mime: mime || 'image/png',
+        ownerUserId: ctxp.user && ctxp.user.id,
+        purpose: 'content',
+      });
+      try {
+        await data.addMedia(ctxp.project.id, ctxp.user.id, {
+          id: rec.id,
+          filename: rec.filename,
+          url: rec.url,
+          mime: rec.mime,
+          size: rec.size,
+        });
+      } catch (_) {}
+      return rec.url;
+    };
     const parsed = await importer.parseImport({
       format: b.format || (b.filename && importer.extOf(b.filename)),
       filename: b.filename,
       base64: b.base64 || b.data,
       text: b.text || b.csv || b.md || '',
       html: b.html,
+      uploadImage,
     });
     const title = importer.titleFromName(b.filename, parsed.kind === 'sheet' ? 'Spreadsheet' : parsed.kind === 'slides' ? 'Presentation' : 'Document');
     if (replaceFile) {

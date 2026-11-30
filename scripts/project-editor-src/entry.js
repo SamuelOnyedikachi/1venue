@@ -21,7 +21,7 @@ import CharacterCount from '@tiptap/extension-character-count';
 import Collaboration from '@tiptap/extension-collaboration';
 import CollaborationCursor from '@tiptap/extension-collaboration-cursor';
 import { HocuspocusProvider } from '@hocuspocus/provider';
-import { FontSize, PageBreak, CommentMark, Slide, PagePagination } from './extensions.js';
+import { FontSize, PageBreak, CommentMark, Slide, SlideBoxAttrs, PagePagination } from './extensions.js';
 import { createProjectSheet } from './sheet.js';
 
 function cleanPasted(html) {
@@ -138,7 +138,7 @@ export async function createProjectEditor(element, opts = {}) {
     PageBreak,
     CommentMark,
   );
-  if (isSlides) extensions.push(Slide);
+  if (isSlides) extensions.push(Slide, SlideBoxAttrs);
   else extensions.push(PagePagination);
   if (bindCollab && provider) {
     extensions.push(Collaboration.configure({ document: provider.document }));
@@ -223,6 +223,6 @@ export async function createProjectEditor(element, opts = {}) {
   return { editor, provider, destroy, setEditable, setContent, focus, insertImage, insertComment, counts, slideEls, slideCount, insertSlide, setSlideLayout, kind: isSlides ? 'slides' : 'doc' };
 }
 
-export { FontSize, PageBreak, CommentMark, Slide, PagePagination };
+export { FontSize, PageBreak, CommentMark, Slide, SlideBoxAttrs, PagePagination };
 
 export { createProjectSheet };

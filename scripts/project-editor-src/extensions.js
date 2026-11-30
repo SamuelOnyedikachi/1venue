@@ -73,6 +73,11 @@ export const Slide = Node.create({
         parseHTML: (el) => el.getAttribute('data-layout') || 'title-body',
         renderHTML: (attrs) => ({ 'data-layout': attrs.layout || 'title-body' }),
       },
+      bg: {
+        default: null,
+        parseHTML: (el) => el.getAttribute('data-bg') || null,
+        renderHTML: (attrs) => (attrs.bg ? { 'data-bg': attrs.bg, style: 'background:' + attrs.bg } : {}),
+      },
     };
   },
   parseHTML() { return [{ tag: 'section[data-type="slide"]' }, { tag: 'div.proj-slide' }]; },
@@ -104,6 +109,28 @@ export const Slide = Node.create({
 });
 
 
+
+export const SlideBoxAttrs = Extension.create({
+  name: 'slideBoxAttrs',
+  addGlobalAttributes() {
+    return [{
+      types: ['paragraph', 'heading', 'image'],
+      attributes: {
+        box: {
+          default: null,
+          parseHTML: (el) => el.getAttribute('data-type') === 'slide-box' ? '1' : null,
+          renderHTML: (attrs) => (attrs.box ? { 'data-type': 'slide-box' } : {}),
+        },
+        boxStyle: {
+          default: null,
+          parseHTML: (el) => (el.getAttribute('data-type') === 'slide-box' ? (el.getAttribute('style') || null) : null),
+          renderHTML: (attrs) => (attrs.boxStyle ? { style: attrs.boxStyle } : {}),
+        },
+      },
+    }];
+  },
+});
+
 export const PAGE_H = 1123;
 export const PAGE_GAP = 28;
 export const PAGE_PAD = 72;
@@ -116,28 +143,91 @@ function blockHeight(el) {
   return el.offsetHeight + (parseFloat(st.marginTop) || 0) + (parseFloat(st.marginBottom) || 0);
 }
 
+function isGapEl(el) {
+  if (!el || !el.classList) return false;
+  return el.classList.contains('proj-page-gap') || el.classList.contains('proj-page-gap-row') || el.classList.contains('proj-page-thead-repeat');
+}
+
+function contentHeight(view) {
+  const pm = view.dom;
+  const st = pm.ownerDocument.defaultView.getComputedStyle(pm);
+  const padT = parseFloat(st.paddingTop) || PAGE_PAD;
+  const padB = parseFloat(st.paddingBottom) || PAGE_PAD;
+  const h = PAGE_H - padT - padB;
+  pm.style.setProperty('--proj-page-content-h', h + 'px');
+  return h;
+}
+
+function posBefore(view, el, typeName) {
+  try {
+    const pos = view.posAtDOM(el, 0);
+    const $p = view.state.doc.resolve(pos);
+    for (let d = $p.depth; d > 0; d--) {
+      const n = $p.node(d);
+      if (!typeName || n.type.name === typeName) return $p.before(d);
+    }
+    return pos;
+  } catch (_) { return null; }
+}
+
+function tableRows(table) {
+  return [...table.querySelectorAll(':scope > thead > tr, :scope > tbody > tr, :scope > tr')]
+    .filter((r) => !isGapEl(r));
+}
+
+function headerRowsOf(table) {
+  if (table.tHead && table.tHead.rows.length) return [...table.tHead.rows].filter((r) => !isGapEl(r));
+  const first = table.querySelector(':scope > tbody > tr, :scope > tr');
+  if (first && first.querySelector('th')) return [first];
+  return [];
+}
+
 function measureGaps(view) {
   const pm = view.dom;
   const kids = [...pm.children];
   const gaps = [];
   let used = 0;
-  const spacerExtra = PAGE_PAD + PAGE_GAP + PAGE_PAD;
+  const pageH = contentHeight(view);
+  const padT = parseFloat(view.dom.ownerDocument.defaultView.getComputedStyle(pm).paddingTop) || PAGE_PAD;
+  const padB = parseFloat(view.dom.ownerDocument.defaultView.getComputedStyle(pm).paddingBottom) || PAGE_PAD;
+  const spacerExtra = padB + PAGE_GAP + padT;
   for (const el of kids) {
-    if (el.classList && el.classList.contains('proj-page-gap')) continue;
-    const h = blockHeight(el);
+    if (isGapEl(el)) continue;
     const forced = el.matches && (el.matches('[data-type="page-break"]') || el.classList.contains('proj-page-break'));
-    if (used > 0 && (forced || used + h > PAGE_CONTENT_H)) {
-      let pos = 0;
-      try { pos = view.posAtDOM(el, 0); } catch (_) { continue; }
-      gaps.push({ pos, height: (PAGE_CONTENT_H - used) + spacerExtra });
-      used = Math.min(h, PAGE_CONTENT_H);
+    if (el.tagName === 'TABLE') {
+      const rows = tableRows(el);
+      const headers = headerRowsOf(el);
+      const headerH = headers.reduce((n, r) => n + r.offsetHeight, 0);
+      const topMargin = (parseFloat(view.dom.ownerDocument.defaultView.getComputedStyle(el).marginTop) || 0);
+      used += topMargin;
+      for (const row of rows) {
+        const rh = row.offsetHeight;
+        const isHeader = headers.includes(row);
+        if (used > 0 && used + rh > pageH) {
+          const pos = posBefore(view, row, 'tableRow');
+          if (pos == null) continue;
+          const repeat = !isHeader && headers.length > 0;
+          gaps.push({ pos, height: (pageH - used) + spacerExtra, kind: 'table', headerRepeat: repeat });
+          used = (repeat ? headerH : 0) + rh;
+        } else {
+          used += rh;
+        }
+      }
+      used += (parseFloat(view.dom.ownerDocument.defaultView.getComputedStyle(el).marginBottom) || 0);
+      continue;
+    }
+    const h = blockHeight(el);
+    if (used > 0 && (forced || used + h > pageH)) {
+      const pos = posBefore(view, el) || 0;
+      if (!pos) continue;
+      gaps.push({ pos, height: (pageH - used) + spacerExtra });
+      used = Math.min(h, pageH);
     } else {
       used += h;
       if (forced) {
-        let pos = 0;
-        try { pos = view.posAtDOM(el, el.childNodes.length || 0); } catch (_) { pos = 0; }
+        const pos = posBefore(view, el) || 0;
         if (pos) {
-          gaps.push({ pos, height: (PAGE_CONTENT_H - used) + spacerExtra });
+          gaps.push({ pos: pos + (el.nodeName ? 0 : 0), height: (pageH - used) + spacerExtra, after: true });
           used = 0;
         }
       }
@@ -146,15 +236,73 @@ function measureGaps(view) {
   return gaps;
 }
 
+function tableColCount(table) {
+  const row = tableRows(table)[0];
+  if (!row) return 1;
+  return [...row.children].reduce((n, c) => n + (Number(c.colSpan) || 1), 0);
+}
+
 function decorationsFromGaps(doc, gaps) {
-  const decos = gaps.map((g) => Decoration.widget(g.pos, () => {
-    const el = document.createElement('div');
-    el.className = 'proj-page-gap';
-    el.style.height = g.height + 'px';
-    el.setAttribute('contenteditable', 'false');
-    el.setAttribute('aria-hidden', 'true');
-    return el;
-  }, { side: -1, ignoreSelection: true, key: 'pg-' + g.pos + '-' + Math.round(g.height) }));
+  const decos = [];
+  for (const g of gaps) {
+    decos.push(Decoration.widget(g.pos, (view) => {
+      if (g.kind === 'table') {
+        const tr = document.createElement('tr');
+        tr.className = 'proj-page-gap-row';
+        tr.setAttribute('contenteditable', 'false');
+        tr.setAttribute('aria-hidden', 'true');
+        const td = document.createElement('td');
+        let cols = 1;
+        try {
+          const $p = view.state.doc.resolve(g.pos);
+          for (let d = $p.depth; d > 0; d--) {
+            if ($p.node(d).type.name === 'table') {
+              const table = view.nodeDOM($p.before(d));
+              if (table && table.tagName === 'TABLE') cols = tableColCount(table);
+              break;
+            }
+          }
+        } catch (_) {}
+        td.colSpan = cols;
+        td.style.height = g.height + 'px';
+        td.style.padding = '0';
+        td.style.border = '0';
+        td.style.background = 'transparent';
+        tr.append(td);
+        return tr;
+      }
+      const el = document.createElement('div');
+      el.className = 'proj-page-gap';
+      el.style.height = g.height + 'px';
+      el.setAttribute('contenteditable', 'false');
+      el.setAttribute('aria-hidden', 'true');
+      return el;
+    }, { side: -1, ignoreSelection: true, key: 'pg-' + g.pos + '-' + Math.round(g.height) }));
+    if (g.kind === 'table' && g.headerRepeat) {
+      decos.push(Decoration.widget(g.pos, (view) => {
+        const tr = document.createElement('tr');
+        tr.className = 'proj-page-thead-repeat';
+        tr.setAttribute('contenteditable', 'false');
+        tr.setAttribute('aria-hidden', 'true');
+        try {
+          const $p = view.state.doc.resolve(g.pos);
+          for (let d = $p.depth; d > 0; d--) {
+            if ($p.node(d).type.name === 'table') {
+              const table = view.nodeDOM($p.before(d));
+              const headers = table && headerRowsOf(table);
+              const src = headers && headers[0];
+              if (src) {
+                tr.innerHTML = src.innerHTML;
+                return tr;
+              }
+              break;
+            }
+          }
+        } catch (_) {}
+        return tr;
+      }, { side: 1, ignoreSelection: true, key: 'th-' + g.pos }));
+    }
+  }
   return DecorationSet.create(doc, decos);
 }
 

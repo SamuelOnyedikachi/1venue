@@ -213,16 +213,8 @@ function buildSheetRibbon(getApi, { canEdit }) {
   const color = h('input', { type: 'color', value: '#1a1a1a', title: 'Text colour', 'aria-label': 'Text colour', oninput: () => api() && api().applyStyle && api().applyStyle({ color: color.value }) });
   const fill = h('input', { type: 'color', value: '#ffffff', title: 'Fill colour', 'aria-label': 'Fill colour', oninput: () => api() && api().applyStyle && api().applyStyle({ 'background-color': fill.value }) });
   const format = h('select', { class: 'proj-select', 'aria-label': 'Number format', onchange: () => {
-    const a = api(); if (!a || !a.sheet) return;
-    const cells = a.selectedCells && a.selectedCells();
-    const cols = [...new Set((cells || []).map((c) => c.x))];
-    const mask = format.value;
-    for (const x of cols) {
-      if (a.sheet.options && a.sheet.options.columns && a.sheet.options.columns[x]) {
-        a.sheet.options.columns[x].mask = mask || undefined;
-      }
-    }
-    try { if (a.sheet.updateTable) a.sheet.updateTable(); } catch (_) {}
+    const a = api(); if (!a) return;
+    if (a.setNumberFormat) a.setNumberFormat(format.value);
   } },
     h('option', { value: '' }, 'General'),
     h('option', { value: '0' }, 'Number'),
@@ -231,6 +223,33 @@ function buildSheetRibbon(getApi, { canEdit }) {
     h('option', { value: '0%' }, 'Percent'),
     h('option', { value: '$#,##0.00' }, 'Currency'),
   );
+  const wrapBtn = ribBtn('type', 'Wrap text', () => {
+    const a = api(); if (!a || !a.setWrap) return;
+    const on = a.setWrap();
+    wrapBtn.classList.toggle('on', !!on);
+  });
+  const borderColor = h('input', { type: 'color', value: '#111827', 'aria-label': 'Border colour', title: 'Border colour' });
+  const borderWidth = h('select', { class: 'proj-select', 'aria-label': 'Border thickness' },
+    h('option', { value: 'thin' }, 'Thin'),
+    h('option', { value: 'medium' }, 'Medium'),
+    h('option', { value: 'thick' }, 'Thick'),
+  );
+  const borderBtn = ribBtn('grid', 'Borders', (e) => {
+    const apply = (mode) => {
+      const a = api(); if (!a || !a.setBorders) return;
+      a.setBorders({ mode, color: borderColor.value, width: borderWidth.value });
+    };
+    menu(e.currentTarget, [
+      { label: 'All borders', run: () => apply('all') },
+      { label: 'Outer', run: () => apply('outer') },
+      { label: 'Inner', run: () => apply('inner') },
+      { label: 'Top', run: () => apply('top') },
+      { label: 'Bottom', run: () => apply('bottom') },
+      { label: 'Left', run: () => apply('left') },
+      { label: 'Right', run: () => apply('right') },
+      { label: 'None', run: () => apply('none') },
+    ], { header: h('div', { class: 'proj-border-head', onclick: (ev) => ev.stopPropagation() }, h('span', { class: 'tiny muted' }, 'Colour'), borderColor, borderWidth) });
+  });
   const bar = h('div', { class: 'proj-ribbon' },
     ribBtn('undo', 'Undo', () => api() && api().undo && api().undo()),
     ribBtn('redo', 'Redo', () => api() && api().redo && api().redo()),
@@ -247,11 +266,15 @@ function buildSheetRibbon(getApi, { canEdit }) {
     ribBtn('alignCenter', 'Align centre', () => api() && api().applyStyle && api().applyStyle({ 'text-align': 'center' })),
     ribBtn('alignRight', 'Align right', () => api() && api().applyStyle && api().applyStyle({ 'text-align': 'right' })),
     h('span', { class: 'sep' }),
-    ribBtn('grid', 'Borders', () => api() && api().setBorder && api().setBorder('1px solid #111827')),
+    borderBtn,
     format,
-    ribBtn('type', 'Wrap text', () => api() && api().setWrap && api().setWrap(true)),
+    wrapBtn,
     ribBtn('table', 'Merge cells', () => api() && api().mergeSelected && api().mergeSelected()),
   );
+  bar.sync = () => {
+    const a = api();
+    wrapBtn.classList.toggle('on', !!(a && a.isWrapped && a.isWrapped()));
+  };
   return bar;
 }
 
@@ -459,12 +482,12 @@ export async function mount(view, params) {
   }
 
   function startImport() {
-    const input = h('input', { type: 'file', accept: '.md,.markdown,.txt,.html,.htm,.csv,.xlsx,.xls,.pptx,.json,text/plain,text/markdown,text/html,text/csv,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.presentationml.presentation' });
+    const input = h('input', { type: 'file', accept: '.docx,.md,.markdown,.txt,.html,.htm,.csv,.xlsx,.xls,.pptx,.json,text/plain,text/markdown,text/html,text/csv,application/json,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.presentationml.presentation' });
     input.onchange = async () => {
       const file = input.files && input.files[0];
       if (!file) return;
       const ext = (file.name.split('.').pop() || '').toLowerCase();
-      const kind = ['csv', 'xlsx', 'xls'].includes(ext) ? 'sheet' : (['pptx', 'ppt'].includes(ext) || ext === 'json' ? 'slides' : 'doc');
+      const kind = ['csv', 'xlsx', 'xls'].includes(ext) ? 'sheet' : (['pptx', 'ppt'].includes(ext) || ext === 'json' ? 'slides' : 'doc'); // docx included as doc
       if (ext === 'json') {
         // JSON may be a slide deck; confirm via content if needed on the server
       }
@@ -494,7 +517,7 @@ export async function mount(view, params) {
   async function runImport(file, { replace }) {
     const ext = (file.name.split('.').pop() || '').toLowerCase();
     const body = { filename: file.name, format: ext };
-    const binary = ['xlsx', 'xls', 'pptx', 'ppt'].includes(ext);
+    const binary = ['xlsx', 'xls', 'pptx', 'ppt', 'docx'].includes(ext);
     try {
       if (binary) {
         const buf = new Uint8Array(await file.arrayBuffer());
@@ -1569,6 +1592,9 @@ export async function mount(view, params) {
       });
       allowSave = true;
       const nextRibbon = buildSheetRibbon(() => edApi, { canEdit });
+      nextRibbon.sync && nextRibbon.sync();
+      pageEl.addEventListener('mouseup', () => nextRibbon.sync && nextRibbon.sync());
+      pageEl.addEventListener('keyup', () => nextRibbon.sync && nextRibbon.sync());
 
       ribbon.replaceWith(nextRibbon);
       ribbon = nextRibbon;

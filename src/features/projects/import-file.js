@@ -16,8 +16,8 @@ function extOf(name, format) {
 
 function inferKind(ext) {
   if (['xlsx', 'xls', 'csv'].includes(ext)) return 'sheet';
-  if (['pptx', 'ppt', 'json'].includes(ext)) return ext === 'json' ? null : 'slides';
-  if (['md', 'markdown', 'txt', 'html', 'htm'].includes(ext)) return 'doc';
+  if (['pptx', 'ppt'].includes(ext)) return 'slides';
+  if (['md', 'markdown', 'txt', 'html', 'htm', 'docx'].includes(ext)) return 'doc';
   return null;
 }
 
@@ -114,23 +114,40 @@ function slidesHtml(slides) {
   }).join('');
 }
 
-async function fromPptx(buffer) {
-  const zip = await JSZip.loadAsync(buffer);
-  const names = Object.keys(zip.files)
-    .filter((n) => /^ppt\/slides\/slide\d+\.xml$/i.test(n))
-    .sort((a, b) => Number(a.match(/(\d+)/)[1]) - Number(b.match(/(\d+)/)[1]));
-  const slides = [];
-  for (const name of names) {
-    const xml = await zip.files[name].async('string');
-    const texts = [...xml.matchAll(/<a:t(?:\s[^>]*)?>([^<]*)<\/a:t>/g)].map((m) => decodeXml(m[1]).trim()).filter(Boolean);
-    slides.push({
-      title: texts[0] || '',
-      body: texts.slice(1).join('\n'),
-      layout: texts.length <= 1 ? 'title' : 'title-body',
-    });
-  }
-  const html = slidesHtml(slides);
-  return { kind: 'slides', html, text: htmlToText(html), json: JSON.stringify({ slides }) };
+async function fromPptx(buffer, opts = {}) {
+  const parsed = await require('./import-pptx').fromPptx(buffer, opts);
+  const html = (parsed.slides || []).map((slide) => {
+    if (slide.boxes && slide.boxes.length) return require('./import-pptx').boxesHtml(slide);
+    return slidesHtml([slide]);
+  }).join('') || slidesHtml([]);
+  return { kind: 'slides', html, text: htmlToText(html), json: JSON.stringify({ slides: parsed.slides }) };
+}
+
+async function fromDocx(buffer, opts = {}) {
+  const mammoth = require('mammoth');
+  const convertImage = mammoth.images.imgElement(async (image) => {
+    const bytes = await image.read();
+    const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
+    const mime = (image.contentType || 'image/png').split(';')[0].trim();
+    const ext = (mime.split('/')[1] || 'png').replace('jpeg', 'jpg');
+    const filename = 'docx-image.' + ext;
+    if (typeof opts.uploadImage === 'function') {
+      try {
+        const src = await opts.uploadImage(buf, filename, mime);
+        if (src) return { src };
+      } catch (_) {}
+    }
+    return { src: `data:${mime};base64,${buf.toString('base64')}` };
+  });
+  const result = await mammoth.convertToHtml({ buffer }, {
+    convertImage,
+    styleMap: [
+      "p[style-name='Title'] => h1:fresh",
+      "p[style-name='Subtitle'] => h2:fresh",
+    ],
+  });
+  const html = sanitizeHtml(result.value || '<p></p>');
+  return { kind: 'doc', html: html.trim() ? html : '<p></p>', text: htmlToText(html), json: '' };
 }
 
 function fromSlideJson(raw) {
@@ -156,7 +173,7 @@ function fromDoc({ format, text, html }) {
   return { kind: 'doc', html: outHtml, text: htmlToText(outHtml), json: '' };
 }
 
-async function parseImport({ format, filename, base64, text, html, buffer } = {}) {
+async function parseImport({ format, filename, base64, text, html, buffer, uploadImage } = {}) {
   const ext = extOf(filename, format);
   let buf = buffer;
   if (!buf && base64) {
@@ -167,11 +184,13 @@ async function parseImport({ format, filename, base64, text, html, buffer } = {}
     if (!buf || !buf.length) throw fail(400, 'Choose an Excel file to import');
     const parsed = await require('./sheet-xlsx').fromXlsx(buf);
     const csv = require('./sheet-csv');
+    const extras = {};
+    for (const k of ['formats', 'wrap', 'borders', 'styles', 'merge']) if (parsed[k]) extras[k] = parsed[k];
     return {
       kind: 'sheet',
       html: '',
       text: csv.sheetToText(parsed),
-      json: JSON.stringify({ rows: parsed.rows, cols: parsed.cols, data: parsed.data }),
+      json: JSON.stringify({ rows: parsed.rows, cols: parsed.cols, data: parsed.data, ...extras }),
       truncated: !!parsed.truncated,
     };
   }
@@ -187,16 +206,20 @@ async function parseImport({ format, filename, base64, text, html, buffer } = {}
   }
   if (ext === 'pptx' || ext === 'ppt') {
     if (!buf || !buf.length) throw fail(400, 'Choose a PowerPoint file to import');
-    return fromPptx(buf);
+    return fromPptx(buf, { uploadImage });
   }
   if (ext === 'json') {
     return fromSlideJson(text || (buf ? buf.toString('utf8') : ''));
+  }
+  if (ext === 'docx') {
+    if (!buf || !buf.length) throw fail(400, 'Choose a Word file to import');
+    return fromDocx(buf, { uploadImage });
   }
   if (['md', 'markdown', 'txt', 'html', 'htm'].includes(ext) || text || html) {
     const fmt = ext || (html ? 'html' : 'txt');
     return fromDoc({ format: fmt, text: text || (buf && !html ? buf.toString('utf8') : ''), html });
   }
-  throw fail(400, 'Use a .md, .txt, .html, .csv, .xlsx, .pptx or JSON file');
+  throw fail(400, 'Use a .docx, .md, .txt, .html, .csv, .xlsx, .pptx or JSON file');
 }
 
 module.exports = {
@@ -207,4 +230,6 @@ module.exports = {
   parseImport,
   mdToHtml,
   slidesHtml,
+  fromDocx,
+  fromPptx,
 };

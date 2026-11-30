@@ -54,8 +54,8 @@ describe('project polish (invites, overlays, toolbars, import)', () => {
     assert.match(css, /proj-select/);
     assert.match(css, /font-family: Inter/);
     assert.doesNotMatch(css, /Calibri/);
-    assert.match(read('public/index.html'), /app\.css\?v=94/);
-    assert.match(read('public/sw.js'), /VERSION = 'v108-2026-11-30'/);
+    assert.match(read('public/index.html'), /app\.css\?v=95/);
+    assert.match(read('public/sw.js'), /VERSION = 'v109-2026-11-30'/);
   });
 });
 

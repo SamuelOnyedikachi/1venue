@@ -85,6 +85,11 @@ function writeY(ycells, ymeta, json) {
   else if (ymeta.get('styles')) ymeta.delete('styles');
   if (merge) ymeta.set('merge', typeof merge === 'string' ? merge : JSON.stringify(merge));
   else if (ymeta.get('merge')) ymeta.delete('merge');
+  for (const key of ['formats', 'wrap', 'borders']) {
+    const val = extra[key] || sheet[key] || null;
+    if (val && Object.keys(val).length) ymeta.set(key, typeof val === 'string' ? val : JSON.stringify(val));
+    else if (ymeta.get(key)) ymeta.delete(key);
+  }
   const keep = new Set();
   for (let r = 0; r < sheet.rows; r++) {
     for (let c = 0; c < sheet.cols; c++) {
@@ -112,10 +117,20 @@ function readY(ycells, ymeta) {
     for (let c = 0; c < cols; c++) row.push(ycells.get(r + ',' + c) || '');
     data.push(row);
   }
-  let styles = null, merge = null;
+  let styles = null, merge = null, formats = null, wrap = null, borders = null;
   try { styles = JSON.parse(ymeta.get('styles') || 'null'); } catch (_) {}
   try { merge = JSON.parse(ymeta.get('merge') || 'null'); } catch (_) {}
-  return { rows, cols, data, styles: styles || undefined, merge: merge || undefined };
+  try { formats = JSON.parse(ymeta.get('formats') || 'null'); } catch (_) {}
+  try { wrap = JSON.parse(ymeta.get('wrap') || 'null'); } catch (_) {}
+  try { borders = JSON.parse(ymeta.get('borders') || 'null'); } catch (_) {}
+  return {
+    rows, cols, data,
+    styles: styles || undefined,
+    merge: merge || undefined,
+    formats: formats || undefined,
+    wrap: wrap || undefined,
+    borders: borders || undefined,
+  };
 }
 
 export async function createProjectSheet(element, opts = {}) {
@@ -188,6 +203,51 @@ export async function createProjectSheet(element, opts = {}) {
   });
   const inst = Array.isArray(worksheet) ? worksheet[0] : worksheet;
 
+  const formatStore = Object.assign({}, initial.formats || {});
+  const wrapStore = Object.assign({}, initial.wrap || {});
+  const borderStore = Object.assign({}, initial.borders || {});
+
+  function persistMeta() {
+    emit();
+    if (ycells && ymeta) ydoc.transact(() => writeY(ycells, ymeta, currentJson()));
+  }
+
+  function applyFormats() {
+    if (!inst.options.columns) inst.options.columns = [];
+    const colFmt = {};
+    for (const [name, mask] of Object.entries(formatStore)) {
+      if (name === 'cols' && formatStore.cols) continue;
+      const m = String(name).match(/^([A-Z]+)(\d+)$/i);
+      if (!m) continue;
+      let x = 0;
+      for (const ch of m[1].toUpperCase()) x = x * 26 + (ch.charCodeAt(0) - 64);
+      x -= 1;
+      colFmt[x] = mask;
+    }
+    if (formatStore.cols) Object.assign(colFmt, formatStore.cols);
+    for (const [x, mask] of Object.entries(colFmt)) {
+      const i = Number(x);
+      inst.options.columns[i] = Object.assign({}, inst.options.columns[i] || {}, { mask: mask || undefined });
+    }
+    try { if (inst.updateTable) inst.updateTable(); } catch (_) {}
+  }
+
+  function applyWrapAndBorders() {
+    for (const [name, on] of Object.entries(wrapStore)) {
+      try { inst.setStyle(name, 'white-space', on ? 'pre-wrap' : 'nowrap'); } catch (_) {}
+    }
+    for (const [name, sides] of Object.entries(borderStore)) {
+      for (const side of ['top', 'bottom', 'left', 'right']) {
+        const spec = sides && sides[side];
+        const css = spec && (spec.style || (spec.w ? `${spec.w}px solid ${spec.color || '#111827'}` : ''));
+        try { inst.setStyle(name, 'border-' + side, css || ''); } catch (_) {}
+      }
+    }
+  }
+
+  applyFormats();
+  applyWrapAndBorders();
+
   function currentJson() {
     const data = inst.getData ? inst.getData() : [];
     const grid = capGrid(data);
@@ -195,9 +255,15 @@ export async function createProjectSheet(element, opts = {}) {
     let merge = {};
     try { styles = (inst.getStyle && inst.getStyle()) || {}; } catch (_) {}
     try { merge = (inst.getMerge && inst.getMerge()) || inst.options.mergeCells || {}; } catch (_) { merge = inst.options.mergeCells || {}; }
+    const formats = { ...formatStore };
+    const wrapMap = { ...wrapStore };
+    const borders = { ...borderStore };
     const out = { rows: grid.length, cols: grid[0] ? grid[0].length : 0, data: grid };
     if (styles && Object.keys(styles).length) out.styles = styles;
     if (merge && Object.keys(merge).length) out.merge = merge;
+    if (formats && Object.keys(formats).length) out.formats = formats;
+    if (wrapMap && Object.keys(wrapMap).length) out.wrap = wrapMap;
+    if (borders && Object.keys(borders).length) out.borders = borders;
     return out;
   }
 
@@ -226,6 +292,11 @@ export async function createProjectSheet(element, opts = {}) {
       const next = readY(ycells, ymeta);
       applying = true;
       try { inst.setData(next.data); } catch (_) {}
+      if (next.formats) Object.assign(formatStore, next.formats);
+      if (next.wrap) Object.assign(wrapStore, next.wrap);
+      if (next.borders) Object.assign(borderStore, next.borders);
+      applyFormats();
+      applyWrapAndBorders();
       applying = false;
       emit();
     };
@@ -321,12 +392,95 @@ export async function createProjectSheet(element, opts = {}) {
     if (ycells && ymeta) ydoc.transact(() => writeY(ycells, ymeta, currentJson()));
   }
 
-  function setBorder(style) {
-    applyStyle({ border: style || '1px solid #111827' });
+  function setNumberFormat(mask) {
+    if (!canEdit) return;
+    const cells = selectedCells();
+    if (!cells.length) return;
+    for (const c of cells) {
+      if (mask) formatStore[c.name] = mask;
+      else delete formatStore[c.name];
+    }
+    applyFormats();
+    persistMeta();
+  }
+
+  function isWrapped(name) {
+    if (name && wrapStore[name] != null) return !!wrapStore[name];
+    if (!name) {
+      const cells = selectedCells();
+      if (!cells.length) return false;
+      return cells.every((c) => isWrapped(c.name));
+    }
+    try {
+      const st = inst.getStyle ? inst.getStyle(name, 'white-space') : '';
+      return String(st || '').includes('pre-wrap');
+    } catch (_) { return false; }
   }
 
   function setWrap(on) {
-    applyStyle({ 'white-space': on ? 'pre-wrap' : 'nowrap' });
+    if (!canEdit) return;
+    const cells = selectedCells();
+    if (!cells.length) return;
+    const next = on == null ? !isWrapped(cells[0].name) : !!on;
+    for (const c of cells) wrapStore[c.name] = next;
+    applyStyle({ 'white-space': next ? 'pre-wrap' : 'nowrap' });
+    persistMeta();
+    return next;
+  }
+
+  function thicknessCss(width) {
+    const w = width === 'thick' ? 3 : width === 'medium' ? 2 : 1;
+    return w;
+  }
+
+  function setBorders({ mode = 'all', color = '#111827', width = 'thin' } = {}) {
+    if (!canEdit) return;
+    const cells = selectedCells();
+    if (!cells.length) return;
+    const px = thicknessCss(width);
+    const css = mode === 'none' ? '' : `${px}px solid ${color}`;
+    const xs = cells.map((c) => c.x), ys = cells.map((c) => c.y);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const sideOn = (c, side) => {
+      if (mode === 'none') return false;
+      if (mode === 'all') return true;
+      if (mode === side) return true;
+      if (mode === 'outer') {
+        if (side === 'left') return c.x === x0;
+        if (side === 'right') return c.x === x1;
+        if (side === 'top') return c.y === y0;
+        if (side === 'bottom') return c.y === y1;
+      }
+      if (mode === 'inner') {
+        if (side === 'left') return c.x !== x0;
+        if (side === 'right') return c.x !== x1;
+        if (side === 'top') return c.y !== y0;
+        if (side === 'bottom') return c.y !== y1;
+      }
+      return false;
+    };
+    for (const c of cells) {
+      const current = Object.assign({}, borderStore[c.name] || {});
+      for (const side of ['top', 'bottom', 'left', 'right']) {
+        if (mode === 'none') {
+          delete current[side];
+          try { inst.setStyle(c.name, 'border-' + side, ''); } catch (_) {}
+        } else if (sideOn(c, side)) {
+          current[side] = { w: px, color, style: css };
+          try { inst.setStyle(c.name, 'border-' + side, css); } catch (_) {}
+        }
+      }
+      if (Object.keys(current).length) borderStore[c.name] = current;
+      else delete borderStore[c.name];
+    }
+    persistMeta();
+  }
+
+  function setBorder(style) {
+    const color = /#([0-9A-Fa-f]{3,8})/.exec(style || '')?.[0] || '#111827';
+    const w = /(\d+(?:\.\d+)?)px/.exec(style || '');
+    const width = w && Number(w[1]) >= 3 ? 'thick' : w && Number(w[1]) >= 2 ? 'medium' : 'thin';
+    setBorders({ mode: 'all', color, width });
   }
 
   return {
@@ -350,7 +504,10 @@ export async function createProjectSheet(element, opts = {}) {
     toggleStyle,
     mergeSelected,
     setBorder,
+    setBorders,
     setWrap,
+    isWrapped,
+    setNumberFormat,
     selectedCells,
   };
 }
