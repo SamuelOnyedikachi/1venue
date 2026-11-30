@@ -20,7 +20,11 @@ describe('project contributors and presentations', () => {
     assert.match(editor, /openDraftMessage/);
     assert.match(editor, /does not auto-send|draft=/);
     assert.match(editor, /startMemberCall/);
-    assert.match(editor, /Start presentation/);
+    assert.match(editor, /'data-tip': 'Start meeting'/);
+    assert.match(editor, /'data-tip': 'Schedule meeting'/);
+    assert.match(editor, /'data-tip': 'Start presentation'/);
+    assert.match(editor, /'data-tip': 'Schedule presentation'/);
+    assert.match(editor, /icon-btn sm/);
     assert.match(editor, /visibility: v/);
     assert.match(editor, /unlisted/);
     assert.match(read('public/js/pages/messages.js'), /params\.draft/);

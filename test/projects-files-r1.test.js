@@ -109,6 +109,8 @@ test('backfill, file CRUD, permissions, soft-delete restore, and slides presente
 
     const sheet = await a.post(`/api/projects/${project.id}/files`, { kind: 'sheet', title: 'Budget' });
     assert.equal(sheet.status, 200, JSON.stringify(sheet.body));
+    const seed = JSON.parse(sheet.body.file.json);
+    assert.equal(seed.rows, 100);
 
     const listed = await a.get(`/api/projects/${project.id}/files`);
     assert.equal(listed.status, 200);

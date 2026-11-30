@@ -1,5 +1,5 @@
 import { HocuspocusProvider } from '@hocuspocus/provider';
-import { MAX_ROWS, MAX_COLS, capGrid, parseCsv, toCsv, sheetToJson, sheetToText } from './sheet-csv.js';
+import { MAX_ROWS, MAX_COLS, MIN_ROWS, capGrid, parseCsv, toCsv, sheetToJson, sheetToText } from './sheet-csv.js';
 
 function loadCss(href) {
   if ([...document.querySelectorAll('link[rel="stylesheet"]')].some((l) => l.getAttribute('href') === href)) {
@@ -109,7 +109,7 @@ function writeY(ycells, ymeta, json) {
 }
 
 function readY(ycells, ymeta) {
-  const rows = Math.max(1, Math.min(MAX_ROWS, Number(ymeta.get('rows')) || 1));
+  const rows = Math.max(MIN_ROWS, Math.min(MAX_ROWS, Number(ymeta.get('rows')) || MIN_ROWS));
   const cols = Math.max(1, Math.min(MAX_COLS, Number(ymeta.get('cols')) || 1));
   const data = [];
   for (let r = 0; r < rows; r++) {
@@ -160,7 +160,7 @@ export async function createProjectSheet(element, opts = {}) {
   const ydoc = provider && provider.document;
   const ycells = ydoc ? ydoc.getMap('cells') : null;
   const ymeta = ydoc ? ydoc.getMap('meta') : null;
-  let initial = sheetToJson(json || '{"rows":20,"cols":8,"data":[]}');
+  let initial = sheetToJson(json || JSON.stringify({ rows: MIN_ROWS, cols: 8, data: [] }));
   if (ycells && ymeta && (ymeta.get('rows') || ycells.size)) {
     initial = readY(ycells, ymeta);
   } else if (ycells && ymeta && canEdit) {
@@ -175,7 +175,7 @@ export async function createProjectSheet(element, opts = {}) {
   let applying = false;
   const worksheet = factory(host, {
     data: initial.data.length ? capGrid(initial.data, { maxRows: initial.rows, maxCols: initial.cols }) : [Array(initial.cols).fill('')],
-    minDimensions: [initial.cols, initial.rows],
+    minDimensions: [initial.cols, Math.max(initial.rows, MIN_ROWS)],
     style: initial.styles || {},
     mergeCells: initial.merge || {},
     defaultColWidth: 96,
@@ -438,7 +438,7 @@ export async function createProjectSheet(element, opts = {}) {
     const cells = selectedCells();
     if (!cells.length) return;
     const px = thicknessCss(width);
-    const css = mode === 'none' ? '' : `${px}px solid ${color}`;
+    const css = mode === 'none' || !color ? '' : `${px}px solid ${color}`;
     const xs = cells.map((c) => c.x), ys = cells.map((c) => c.y);
     const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
     const sideOn = (c, side) => {

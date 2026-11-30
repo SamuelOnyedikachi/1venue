@@ -1,6 +1,6 @@
 // /p/:slug — a Word-style editor with live cursors, GitHub-style history, and a media library.
 import { icon } from '../icons.js';
-import { h, api, toast, toastErr, timeAgo, avatar, sheet, menu, confirmDlg, copy, uploadFile, esc, isMobile } from '../ui.js';
+import { h, api, toast, toastErr, timeAgo, avatar, sheet, menu, confirmDlg, copy, uploadFile, esc, isMobile, overlayHost } from '../ui.js';
 import { navigate, requireLogin, setPageTitle, state, loginUrl } from '../app.js';
 import { createCommitCombobox, specialCompareOptions } from './project-compare.js';
 
@@ -98,6 +98,97 @@ function ribBtn(name, tip, fn) {
   return h('button', { class: 'icon-btn', type: 'button', 'data-tip': tip, 'aria-label': tip, onclick: fn, html: icon(name, { size: 16 }) });
 }
 
+
+const COLOR_SWATCHES = [
+  '#111827', '#374151', '#6b7280', '#d1d5db', '#f3f4f6', '#ffffff',
+  '#7f1d1d', '#dc2626', '#ea580c', '#d97706', '#ca8a04', '#65a30d',
+  '#047857', '#0f766e', '#0369a1', '#2563eb', '#6d28d9', '#be185d',
+  '#fde68a', '#bbf7d0', '#bfdbfe', '#e9d5ff', '#fecdd3', '#fecaca',
+];
+
+function colorWell({ label, value = '', onChange, onClear } = {}) {
+  let current = value || '';
+  const native = h('input', {
+    type: 'color',
+    class: 'proj-color-native',
+    value: /^#[0-9a-fA-F]{6}$/.test(current) ? current : '#000000',
+    tabIndex: -1,
+    'aria-hidden': 'true',
+  });
+  const btn = h('button', { class: 'proj-color-well', type: 'button', 'data-tip': label, 'aria-label': label });
+  const paint = () => {
+    btn.classList.toggle('is-empty', !current);
+    btn.style.setProperty('--swatch', current || 'transparent');
+  };
+  const set = (v, emit) => {
+    current = v || '';
+    if (/^#[0-9a-fA-F]{6}$/.test(current)) native.value = current;
+    paint();
+    if (emit === 'change' && onChange) onChange(current);
+    if (emit === 'clear' && onClear) onClear();
+  };
+  native.addEventListener('input', () => set(native.value, 'change'));
+  function openPop(e) {
+    if (e) { e.preventDefault(); e.stopPropagation(); }
+    document.querySelectorAll('.proj-color-pop').forEach((n) => n.remove());
+    const pop = h('div', { class: 'proj-color-pop', role: 'dialog', 'aria-label': label });
+    const grid = h('div', { class: 'proj-color-swatches' });
+    const clearBtn = h('button', { type: 'button', class: 'proj-color-swatch is-clear', 'data-tip': 'No colour', 'aria-label': 'No colour' });
+    clearBtn.addEventListener('click', (ev) => { ev.stopPropagation(); set('', 'clear'); pop.remove(); });
+    grid.append(clearBtn);
+    for (const hex of COLOR_SWATCHES) {
+      const sw = h('button', {
+        type: 'button',
+        class: 'proj-color-swatch' + (current && current.toLowerCase() === hex.toLowerCase() ? ' on' : ''),
+        style: { background: hex },
+        'data-tip': hex,
+        'aria-label': hex,
+      });
+      sw.addEventListener('click', (ev) => { ev.stopPropagation(); set(hex, 'change'); pop.remove(); });
+      grid.append(sw);
+    }
+    const custom = h('button', { type: 'button', class: 'proj-color-custom' }, 'Custom…');
+    custom.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      pop.remove();
+      try { if (native.showPicker) native.showPicker(); else native.click(); } catch (_) { native.click(); }
+    });
+    pop.append(grid, custom);
+    pop.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+    const host = overlayHost();
+    host.append(pop);
+    const place = () => {
+      if (!pop.isConnected) return;
+      const r = btn.getBoundingClientRect();
+      const tw = pop.offsetWidth, th = pop.offsetHeight;
+      let top = r.bottom + 6;
+      if (top + th > innerHeight - 8) top = Math.max(8, r.top - th - 6);
+      let left = r.left;
+      if (left + tw > innerWidth - 8) left = Math.max(8, innerWidth - tw - 8);
+      pop.style.left = left + 'px';
+      pop.style.top = top + 'px';
+    };
+    const onKey = (ev) => { if (ev.key === 'Escape') pop.remove(); };
+    const off = (ev) => { if (!pop.contains(ev.target) && ev.target !== btn) pop.remove(); };
+    const remove = pop.remove.bind(pop);
+    pop.remove = () => {
+      remove();
+      window.removeEventListener('resize', place);
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', off);
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('keydown', onKey);
+    setTimeout(() => { if (pop.isConnected) document.addEventListener('pointerdown', off); }, 0);
+  }
+  btn.addEventListener('click', openPop);
+  paint();
+  const wrap = h('span', { class: 'proj-color-wrap' }, btn, native);
+  Object.defineProperty(wrap, 'value', { get() { return current; }, set(v) { set(v); } });
+  return wrap;
+}
+
 function headerAction(name, tip, fn, extra = '') {
   return h('button', { class: 'icon-btn proj-action' + (extra ? ' ' + extra : ''), type: 'button', 'data-tip': tip, 'aria-label': tip, onclick: fn, html: icon(name, { size: 16 }) });
 }
@@ -135,8 +226,18 @@ function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak 
   const size = h('select', { class: 'proj-select', 'aria-label': 'Size', onchange: () => getEditor()?.chain().focus().setFontSize(size.value).run() },
     ...SIZES.map((v) => h('option', { value: v }, v.replace('px', ''))),
   );
-  const color = h('input', { type: 'color', value: '#1a1a1a', title: 'Text colour', 'aria-label': 'Text colour', oninput: () => getEditor()?.chain().focus().setColor(color.value).run() });
-  const highlight = h('input', { type: 'color', value: '#fde68a', title: 'Highlight', 'aria-label': 'Highlight', oninput: () => getEditor()?.chain().focus().setHighlight({ color: highlight.value }).run() });
+  const color = colorWell({
+    label: 'Text colour',
+    value: '#1a1a1a',
+    onChange: (v) => getEditor()?.chain().focus().setColor(v).run(),
+    onClear: () => getEditor()?.chain().focus().unsetColor().run(),
+  });
+  const highlight = colorWell({
+    label: 'Highlight',
+    value: '#fde68a',
+    onChange: (v) => getEditor()?.chain().focus().setHighlight({ color: v }).run(),
+    onClear: () => getEditor()?.chain().focus().unsetHighlight().run(),
+  });
   const bar = h('div', { class: 'proj-ribbon' },
     ribBtn('undo', 'Undo', () => getEditor()?.chain().focus().undo().run()),
     ribBtn('redo', 'Redo', () => getEditor()?.chain().focus().redo().run()),
@@ -210,8 +311,18 @@ function buildSheetRibbon(getApi, { canEdit }) {
   const size = h('select', { class: 'proj-select', 'aria-label': 'Size', onchange: () => api() && api().applyStyle && api().applyStyle({ 'font-size': size.value }) },
     ...SIZES.map((v) => h('option', { value: v }, v.replace('px', ''))),
   );
-  const color = h('input', { type: 'color', value: '#1a1a1a', title: 'Text colour', 'aria-label': 'Text colour', oninput: () => api() && api().applyStyle && api().applyStyle({ color: color.value }) });
-  const fill = h('input', { type: 'color', value: '#ffffff', title: 'Fill colour', 'aria-label': 'Fill colour', oninput: () => api() && api().applyStyle && api().applyStyle({ 'background-color': fill.value }) });
+  const color = colorWell({
+    label: 'Text colour',
+    value: '#1a1a1a',
+    onChange: (v) => api() && api().applyStyle && api().applyStyle({ color: v }),
+    onClear: () => api() && api().applyStyle && api().applyStyle({ color: '' }),
+  });
+  const fill = colorWell({
+    label: 'Fill colour',
+    value: '',
+    onChange: (v) => api() && api().applyStyle && api().applyStyle({ 'background-color': v }),
+    onClear: () => api() && api().applyStyle && api().applyStyle({ 'background-color': '' }),
+  });
   const format = h('select', { class: 'proj-select', 'aria-label': 'Number format', onchange: () => {
     const a = api(); if (!a) return;
     if (a.setNumberFormat) a.setNumberFormat(format.value);
@@ -228,7 +339,11 @@ function buildSheetRibbon(getApi, { canEdit }) {
     const on = a.setWrap();
     wrapBtn.classList.toggle('on', !!on);
   });
-  const borderColor = h('input', { type: 'color', value: '#111827', 'aria-label': 'Border colour', title: 'Border colour' });
+  const borderColor = colorWell({
+    label: 'Border colour',
+    value: '#111827',
+    onClear: () => { borderColor.value = ''; },
+  });
   const borderWidth = h('select', { class: 'proj-select', 'aria-label': 'Border thickness' },
     h('option', { value: 'thin' }, 'Thin'),
     h('option', { value: 'medium' }, 'Medium'),
@@ -633,12 +748,27 @@ export async function mount(view, params) {
   const onFsKey = (e) => { if (e.key === 'Escape' && document.body.classList.contains('proj-focus') && !document.fullscreenElement) setProjectFullscreen(false); };
   document.addEventListener('keydown', onFsKey);
 
+  function visInfo() {
+    const v = project.visibility;
+    if (v === 'public') return { key: 'public', label: 'Public', ic: 'globe' };
+    if (v === 'unlisted') return { key: 'unlisted', label: 'Unlisted', ic: 'eyeOff' };
+    return { key: 'private', label: 'Private', ic: 'lock' };
+  }
+  function paintVisBadge(el) {
+    const target = el || visBadge;
+    if (!target) return;
+    const st = visInfo();
+    target.className = 'proj-vis' + (st.key === 'public' ? ' public' : st.key === 'unlisted' ? ' unlisted' : '');
+    target.innerHTML = icon(st.ic, { size: 16 });
+    target.setAttribute('data-tip', st.label);
+    target.setAttribute('aria-label', st.label);
+  }
   const visBadge = h(canManage ? 'button' : 'span', {
-    class: `proj-vis${project.visibility === 'public' ? ' public' : ''}`,
+    class: 'proj-vis',
     type: canManage ? 'button' : undefined,
-    'data-tip': canManage ? (project.visibility === 'public' ? 'Make private' : 'Make public') : undefined,
     onclick: canManage ? (e) => { e.preventDefault(); changeVisibility(); } : undefined,
-  }, project.visibility === 'public' ? 'Public' : 'Private');
+  });
+  paintVisBadge(visBadge);
   const backBtn = h('a', { href: '/projects', 'data-link': '', class: 'icon-btn proj-back', 'data-tip': 'All projects', 'aria-label': 'All projects', html: icon('chevronLeft', { size: 18 }) });
   const chromeLine1 = h('div', { class: 'proj-chrome-line1' },
     backBtn,
@@ -662,8 +792,27 @@ export async function mount(view, params) {
   const presentHud = h('div', { class: 'proj-present-hud', hidden: true });
   desk.style.position = 'relative';
   desk.append(presentHud);
+
+  function docPageSkeleton() {
+    return h('div', { class: 'proj-page-skeleton', 'aria-hidden': 'true' },
+      h('i'), h('i'), h('i'), h('i'), h('i'),
+    );
+  }
+  function showDocShell() {
+    if (!pageEl.querySelector(':scope > .proj-papers')) {
+      pageEl.prepend(h('div', { class: 'proj-papers', 'aria-hidden': 'true' }, h('div', { class: 'proj-paper' })));
+    }
+    if (!pageEl.querySelector('.ProseMirror') && !pageEl.querySelector(':scope > .proj-page-skeleton')) {
+      pageEl.append(docPageSkeleton());
+    }
+  }
+  function preparePageShell(kind) {
+    if (kind === 'doc') showDocShell();
+  }
+
   app.dataset.kind = (currentFile && currentFile.kind) || 'doc';
   app.dataset.slideTheme = (currentFile && currentFile.theme) || 'light';
+  preparePageShell(app.dataset.kind);
 
   const KIND_ICON = { doc: 'fileText', sheet: 'table', slides: 'presentation' };
   const KIND_LABEL = { doc: 'Document', sheet: 'Spreadsheet', slides: 'Presentation' };
@@ -816,7 +965,7 @@ export async function mount(view, params) {
       canEdit ? ribBtn('plus', 'Add slide', () => edApi && edApi.insertSlide && edApi.insertSlide('title-body')) : null,
       canEdit ? layout : null,
       canEdit ? theme : null,
-      h('button', { class: 'icon-btn' + (presenting ? '' : ' primary'), type: 'button', 'data-tip': presenting ? 'Exit present' : 'Present', 'aria-label': presenting ? 'Exit present' : 'Present', onclick: () => setPresenting(!presenting), html: icon(presenting ? 'x' : 'play', { size: 16 }) }),
+      h('button', { class: 'icon-btn proj-present-btn' + (presenting ? '' : ' primary'), type: 'button', 'data-tip': presenting ? 'Exit present' : 'Present', 'aria-label': presenting ? 'Exit present' : 'Present', onclick: () => setPresenting(!presenting), html: icon(presenting ? 'x' : 'play', { size: 16 }) }),
     );
   }
 
@@ -833,6 +982,8 @@ export async function mount(view, params) {
     try { if (edApi) edApi.destroy(); } catch (_) {}
     edApi = null;
     pageEl.replaceChildren();
+    const pending = fileList.find((f) => Number(f.id) === Number(id));
+    preparePageShell((pending && pending.kind) || app.dataset.kind);
     try {
       const r = await api(`/api/projects/${project.id}?file=${id}${meeting ? `&meeting=${encodeURIComponent(meeting)}` : ''}`);
       currentFile = r.file;
@@ -843,6 +994,7 @@ export async function mount(view, params) {
     } catch (e) { toastErr(e); return; }
     app.dataset.kind = (currentFile && currentFile.kind) || 'doc';
     app.dataset.slideTheme = (currentFile && currentFile.theme) || 'light';
+    preparePageShell(app.dataset.kind);
     if (currentFile) {
       try { localStorage.setItem('proj-last-file:' + project.id, String(currentFile.id)); } catch (_) {}
     }
@@ -1308,10 +1460,10 @@ export async function mount(view, params) {
     }
     if (canEdit) {
       actions.push(
-        h('button', { class: 'btn sm', type: 'button', html: icon('video', { size: 14 }) + 'Start meeting', onclick: () => startProjectMeeting() }),
-        h('button', { class: 'btn sm', type: 'button', html: icon('calendar', { size: 14 }) + 'Schedule meeting', onclick: () => scheduleProjectMeeting() }),
-        h('button', { class: 'btn sm', type: 'button', html: icon('presentation', { size: 14 }) + 'Start presentation', onclick: () => startPresentation() }),
-        h('button', { class: 'btn sm', type: 'button', html: icon('presentation', { size: 14 }) + 'Schedule presentation', onclick: () => schedulePresentation() }),
+        h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Start meeting', 'aria-label': 'Start meeting', onclick: () => startProjectMeeting(), html: icon('video', { size: 16 }) }),
+        h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Schedule meeting', 'aria-label': 'Schedule meeting', onclick: () => scheduleProjectMeeting(), html: icon('calendar', { size: 16 }) }),
+        h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Start presentation', 'aria-label': 'Start presentation', onclick: () => startPresentation(), html: icon('presentation', { size: 16 }) }),
+        h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Schedule presentation', 'aria-label': 'Schedule presentation', onclick: () => schedulePresentation(), html: icon('presentation', { size: 16 }) }),
       );
     }
     const parts = [h('b', null, 'Contributors'), actions.length ? h('div', { class: 'proj-contrib-actions row wrap' }, ...actions) : null, list];
@@ -1483,14 +1635,7 @@ export async function mount(view, params) {
 
   function paintAll() {
     const vis = chrome.querySelector('.proj-vis');
-    if (vis) {
-      vis.className = `proj-vis${project.visibility === 'public' ? ' public' : ''}`;
-      vis.textContent = project.visibility === 'public' ? 'Public' : 'Private';
-      if (canManage) {
-        vis.setAttribute('data-tip', project.visibility === 'public' ? 'Make private' : 'Make public');
-        vis.setAttribute('aria-label', project.visibility === 'public' ? 'Make private' : 'Make public');
-      }
-    }
+    if (vis) paintVisBadge(vis);
     paintChrome();
     foot.querySelector('.words').textContent = words ? `${words} word${words === 1 ? '' : 's'} · ${chars} characters` : '';
   }

@@ -1,6 +1,7 @@
 'use strict';
 
 const MAX_ROWS = 1000;
+const MIN_ROWS = 100;
 const MAX_COLS = 50;
 
 function capGrid(data, { maxRows = MAX_ROWS, maxCols = MAX_COLS } = {}) {
@@ -74,4 +75,4 @@ function sheetToText(json) {
   return toCsv(s.data);
 }
 
-module.exports = { MAX_ROWS, MAX_COLS, capGrid, parseCsv, toCsv, sheetToJson, sheetToText };
+module.exports = { MAX_ROWS, MIN_ROWS, MAX_COLS, capGrid, parseCsv, toCsv, sheetToJson, sheetToText };

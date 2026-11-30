@@ -348,6 +348,7 @@ export const PagePagination = Extension.create({
         },
         view(view) {
           let timer = 0;
+          paintPapers(view, 1);
           const run = () => {
             if (!view || !view.dom || !view.dom.isConnected) return;
             const gaps = measureGaps(view);
@@ -375,9 +376,7 @@ export const PagePagination = Extension.create({
             destroy() {
               cancelAnimationFrame(timer);
               if (ro) ro.disconnect();
-              const host = view.dom && view.dom.parentElement;
-              const papers = host && host.querySelector(':scope > .proj-papers');
-              if (papers) papers.remove();
+              /* Leave .proj-papers in the host so the white page does not flash grey. */
             },
           };
         },

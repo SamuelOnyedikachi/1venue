@@ -4,6 +4,7 @@ const { q, one, many } = require('../../core/db');
 const KINDS = new Set(['doc', 'sheet', 'slides']);
 const THEMES = new Set(['light', 'dark', 'accent', 'muted']);
 const TITLES = { doc: 'Document', sheet: 'Spreadsheet', slides: 'Presentation' };
+const { MIN_ROWS } = require('./sheet-csv');
 
 function fail(status, message) {
   return Object.assign(new Error(message), { status, expose: true });
@@ -104,7 +105,7 @@ function defaultContent(kind) {
     };
   }
   if (kind === 'sheet') {
-    return { html: '', text: '', json: '{"rows":20,"cols":8,"data":[]}' };
+    return { html: '', text: '', json: JSON.stringify({ rows: MIN_ROWS, cols: 8, data: [] }) };
   }
   return { html: '', text: '', json: '' };
 }

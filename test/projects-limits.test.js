@@ -23,6 +23,10 @@ describe('project import and sheet format limits', () => {
     assert.match(read('src/features/projects/sheet-xlsx.js'), /wrapText/);
     assert.match(read('src/features/projects/sheet-xlsx.js'), /cell\.border/);
     const sheet = read('scripts/project-editor-src/sheet.js');
+    assert.match(sheet, /MIN_ROWS/);
+    assert.match(sheet, /Math\.max\(initial\.rows, MIN_ROWS\)/);
+    assert.match(read('src/features/projects/files.js'), /rows: MIN_ROWS/);
+    assert.match(read('scripts/project-editor-src/sheet-csv.js'), /MIN_ROWS = 100/);
     assert.match(sheet, /formatStore/);
     assert.match(sheet, /function setWrap/);
     assert.match(sheet, /function setBorders/);
@@ -37,8 +41,8 @@ describe('project import and sheet format limits', () => {
     const css = read('public/css/src/20-pages/projects.css');
     assert.match(css, /--proj-page-content-h/);
     assert.match(css, /proj-page-thead-repeat/);
-    assert.match(read('public/index.html'), /app\.css\?v=95/);
-    assert.match(read('public/sw.js'), /VERSION = 'v109-2026-11-30'/);
+    assert.match(read('public/index.html'), /app\.css\?v=97/);
+    assert.match(read('public/sw.js'), /VERSION = 'v111-2026-11-30'/);
   });
 });
 
