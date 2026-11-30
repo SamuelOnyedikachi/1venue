@@ -12165,8 +12165,9 @@ body[data-page="profile"] .main {
 .proj-vis { font-size: .68rem; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; padding: .1rem .4rem; border-radius: var(--r-pill); background: var(--s2, #eef2f7); color: var(--muted); }
 .proj-vis.public { background: #ecfdf5; color: #047857; }
 
-.main.proj-main { padding: 0; max-width: none; display: flex; flex-direction: column; min-height: calc(100dvh - var(--top-h) - var(--nav-h) - var(--safe-t) - var(--safe-b)); }
-.proj-app { display: flex; flex-direction: column; flex: 1; min-height: 0; background: #e8eaef; }
+.main.proj-main { padding: 0; max-width: none; display: flex; flex-direction: column; min-height: calc(100dvh - var(--top-h) - var(--nav-h) - var(--safe-t) - var(--safe-b)); max-height: calc(100dvh - var(--top-h) - var(--nav-h) - var(--safe-t) - var(--safe-b)); overflow: hidden; }
+.proj-app { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; background: #e8eaef; }
+.proj-sticky { flex: 0 0 auto; position: sticky; top: 0; z-index: 6; background: var(--s1, #fff); }
 [data-theme="dark"] .proj-app { background: #1a1d24; }
 .proj-chrome { display: flex; align-items: center; gap: .5rem .65rem; padding: .45rem .75rem; background: var(--s1, #fff); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .proj-chrome-line1, .proj-chrome-line2 { display: flex; align-items: center; gap: inherit; min-width: 0; }
@@ -12186,7 +12187,7 @@ body[data-page="profile"] .main {
 .proj-uncommitted:hover { background: #fed7aa; }
 [data-theme="dark"] .proj-uncommitted { background: #7c2d12; color: #ffedd5; }
 
-.proj-ribbon { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: .35rem .6rem; background: var(--s1, #fff); border-bottom: 1px solid var(--line); }
+.proj-ribbon { position: relative; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: .35rem .6rem; background: var(--s1, #fff); border-bottom: 1px solid var(--line); }
 .proj-ribbon .sep { width: 1px; height: 22px; background: var(--line); margin: 0 .3rem; }
 .proj-ribbon .icon-btn, .proj-ribbon button.rib { width: 32px; height: 32px; border: 0; background: transparent; border-radius: 8px; color: inherit; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .proj-ribbon .icon-btn.on, .proj-ribbon button.rib.on, .proj-ribbon .icon-btn:hover, .proj-ribbon button.rib:hover { background: var(--s2, #eef2f7); }
@@ -12260,6 +12261,11 @@ body[data-page="profile"] .main {
 .proj-media-item span { font-size: .65rem; padding: .3rem; text-align: center; color: var(--muted); word-break: break-all; }
 
 .proj-share-pane { display: flex; flex-direction: column; gap: .75rem; }
+.proj-invite-add { display: flex; flex-direction: column; gap: 0.85rem; margin-top: 0.6rem; }
+.proj-suggest { position: relative; min-width: 0; }
+.proj-suggest-list { position: absolute; left: 0; right: 0; top: calc(100% + 2px); z-index: 8; background: var(--s1, #fff); border: 1px solid var(--line); border-radius: 8px; max-height: 12rem; overflow: auto; box-shadow: 0 8px 24px rgba(15, 23, 42, .12); }
+.proj-suggest-item { display: flex; gap: .5rem; align-items: center; width: 100%; text-align: left; padding: .45rem .6rem; background: none; border: 0; cursor: pointer; font: inherit; }
+.proj-suggest-item:hover, .proj-suggest-item:focus { background: var(--s2, #f3f4f6); }
 .proj-member { display: flex; align-items: center; gap: .55rem; padding: .35rem 0; }
 .proj-member .grow { flex: 1; min-width: 0; }
 .proj-banner { display: flex; align-items: center; gap: .6rem; padding: .45rem .75rem; background: #eff6ff; border-bottom: 1px solid #bfdbfe; font-size: .85rem; }
@@ -12357,8 +12363,14 @@ body[data-page="profile"] .main {
 body.embed-project .topbar,
 body.embed-project .bottomnav,
 body.embed-project #cmd,
-body.embed-project .command-bar { display: none !important; }
-body.embed-project .main.proj-main { min-height: 100dvh; padding: 0; }
+body.embed-project .command-bar,
+body.proj-focus .topbar,
+body.proj-focus .bottomnav,
+body.proj-focus #cmd,
+body.proj-focus .command-bar { display: none !important; }
+body.embed-project .main.proj-main,
+body.proj-focus .main.proj-main { min-height: 100dvh; max-height: 100dvh; padding: 0; }
+body.proj-focus { overflow: hidden; }
 
 body[data-page="projects"] .main {
   min-width: 0;
@@ -12548,6 +12560,8 @@ body[data-page="projects"] .dz-head .proj-new {
   padding: 0;
   border-radius: 2px;
 }
+
+.proj-contrib-actions { gap: .45rem; margin: .15rem 0 .55rem; }
 /* --- src/20-pages/sessions.css --- */
 /* Sessions list and an individual session: compact host-tools panels, transcript, AI cards. */
 .main.sess-view,

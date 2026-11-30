@@ -10,10 +10,10 @@ const skip = !process.env.DATABASE_URL && process.env.DB_DRIVER !== 'sqlite' ? '
 
 describe('out38 auto-update and marketplace filter icons', () => {
   it('cache versions are v98 / ?v=84', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v105-2026-11-29'/);
-    assert.match(read('public/index.html'), /app\.css\?v=91/);
-    assert.match(read('public/index.html'), /app\.js\?v=91/);
-    assert.match(read('public/index.html'), /name="app-version" content="v105-2026-11-29"/);
+    assert.match(read('public/sw.js'), /VERSION = 'v106-2026-11-30'/);
+    assert.match(read('public/index.html'), /app\.css\?v=92/);
+    assert.match(read('public/index.html'), /app\.js\?v=92/);
+    assert.match(read('public/index.html'), /name="app-version" content="v106-2026-11-30"/);
     assert.match(read('public/index.html'), /data-asset="76"/);
   });
 
@@ -92,16 +92,16 @@ describe('out38 auto-update and marketplace filter icons', () => {
   it('import map remaps every public/js module to the asset query', () => {
     const { injectShell, importMapJson, readBuild, moduleUrls } = require(path.join(root, 'src/lib/build'));
     const b = readBuild();
-    assert.equal(b.version, 'v105-2026-11-29');
-    assert.equal(b.asset, '91');
+    assert.equal(b.version, 'v106-2026-11-30');
+    assert.equal(b.asset, '92');
     const map = importMapJson();
-    assert.equal(map.imports['/js/app.js'], '/js/app.js?v=91');
-    assert.equal(map.imports['/js/material-sale.js'], '/js/material-sale.js?v=91');
-    assert.equal(map.imports['/js/pages/market.js'], '/js/pages/market.js?v=91');
+    assert.equal(map.imports['/js/app.js'], '/js/app.js?v=92');
+    assert.equal(map.imports['/js/material-sale.js'], '/js/material-sale.js?v=92');
+    assert.equal(map.imports['/js/pages/market.js'], '/js/pages/market.js?v=92');
     assert.ok(moduleUrls().includes('/js/updates.js'));
     const html = injectShell(read('public/index.html'));
-    assert.match(html, /"\/js\/material-sale\.js":"\/js\/material-sale\.js\?v=91"/);
-    assert.match(html, /name="app-version" content="v105-2026-11-29"/);
+    assert.match(html, /"\/js\/material-sale\.js":"\/js\/material-sale\.js\?v=92"/);
+    assert.match(html, /name="app-version" content="v106-2026-11-30"/);
   });
 
   it('GET /api/version and the served shell include the versioned import map', { skip }, async () => {
@@ -110,14 +110,14 @@ describe('out38 auto-update and marketplace filter icons', () => {
     try {
       const ver = await client(s.base).get('/api/version');
       assert.equal(ver.status, 200);
-      assert.equal(ver.body.version, 'v105-2026-11-29');
-      assert.equal(String(ver.body.asset), '91');
+      assert.equal(ver.body.version, 'v106-2026-11-30');
+      assert.equal(String(ver.body.asset), '92');
       const home = await fetch(s.base + '/', { headers: { 'Accept-Encoding': 'identity' } });
       assert.equal(home.status, 200);
       const html = await home.text();
-      assert.match(html, /"\/js\/material-sale\.js":"\/js\/material-sale\.js\?v=91"/);
-      assert.match(html, /"\/js\/pages\/market\.js":"\/js\/pages\/market\.js\?v=91"/);
-      assert.match(html, /src="\/js\/app\.js\?v=91"/);
+      assert.match(html, /"\/js\/material-sale\.js":"\/js\/material-sale\.js\?v=92"/);
+      assert.match(html, /"\/js\/pages\/market\.js":"\/js\/pages\/market\.js\?v=92"/);
+      assert.match(html, /src="\/js\/app\.js\?v=92"/);
     } finally {
       await s.stop();
     }

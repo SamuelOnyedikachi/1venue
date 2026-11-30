@@ -334,6 +334,17 @@ module.exports = async function handle(req, res, parsed) {
           if (evSet && evSet.certs) meeting.settings.certs = require('../features/certificates/service').normalizeCerts(evSet.certs);
         } catch (_) {}
         await require('../venue/data').markEventLive(event.id, { code, historyId }).catch((e) => console.warn('[event live]', e.message));
+        const projectId = event.projectId || event.project_id;
+        if (projectId && authUser) {
+          try {
+            const pdata = require('../features/projects/data');
+            const projectRow = await pdata.getBySlugOrId(projectId);
+            if (projectRow) {
+              const row = await pdata.shareInMeeting({ code, historyId, projectId: projectRow.id, mode: 'readonly', sharedBy: authUser.id });
+              meeting.projectShare = { id: Number(row.id), projectId: Number(projectRow.id), slug: projectRow.slug, title: projectRow.title, mode: 'readonly', sharedBy: authUser.id };
+            }
+          } catch (e) { console.warn('[project share on start]', e.message); }
+        }
       }
       if (venue) await vdata.markVenueOpen(code, historyId).catch((e) => console.warn('[venue open]', e.message));
       try {

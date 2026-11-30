@@ -67,7 +67,10 @@ module.exports = function routes(route, kit) {
     const u = await getAuthUser(ctx.req, ctx.res);
     return { people: await data.suggestedPeople(u && u.id) };
   });
-  route('GET', '/api/users/search', async (ctx) => ({ users: await data.searchUsers(ctx.url.searchParams.get('q') || '', 10) }));
+  route('GET', '/api/users/search', async (ctx) => {
+    const u = await getAuthUser(ctx.req, ctx.res);
+    return { users: await data.searchUsers(ctx.url.searchParams.get('q') || '', 10, { allowEmail: !!u }) };
+  });
   async function resolveUserId(idOrName) {
     if (/^\d+$/.test(idOrName)) return int(idOrName);
     const db = require('../../../db');

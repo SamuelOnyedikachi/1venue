@@ -154,8 +154,14 @@ async function profileRail(userId, viewerId) {
   ]);
   return { upcoming, stats, venues, similarHosts: similar };
 }
-async function searchUsers(term, limit = 8) {
-  const tokens = [...new Set(String(term || '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [])].slice(0, 8);
+async function searchUsers(term, limit = 8, { allowEmail = false } = {}) {
+  const raw = String(term || '').trim();
+  if (allowEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)) {
+    const row = await one('SELECT * FROM users WHERE LOWER(email)=LOWER($1)', [raw.toLowerCase()]);
+    return row ? [userCard(row)] : [];
+  }
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)) return [];
+  const tokens = [...new Set(raw.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [])].slice(0, 8);
   if (!tokens.length) return [];
   const field = (i) => `LOWER(COALESCE(display_name,'')) LIKE $${i} OR LOWER(COALESCE(handle,'')) LIKE $${i} OR LOWER(username) LIKE $${i}`;
   const run = async (join) => {

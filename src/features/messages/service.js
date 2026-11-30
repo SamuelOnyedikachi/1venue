@@ -77,7 +77,7 @@ function msgOut(row, c, me = null) {
   };
 }
 function preview({ text, attachment, kind, payload }) {
-  if (kind === 'card' && payload) return ({ meeting: 'Meeting: ', schedule: 'Scheduled: ', venue: 'Venue: ', speaker_invite: 'Speaker invite: ', event_live: 'Live now: ', event: 'Event: ', confirm: '' }[payload.type] || '') + (payload.title || payload.type || '');
+  if (kind === 'card' && payload) return ({ meeting: 'Meeting: ', schedule: 'Scheduled: ', venue: 'Venue: ', speaker_invite: 'Speaker invite: ', project_invite: 'Project invite: ', event_live: 'Live now: ', event: 'Event: ', confirm: '' }[payload.type] || '') + (payload.title || payload.type || '');
   if (text) return String(text).slice(0, 140);
   if (attachment) return attachment.kind === 'voice' ? 'Voice note' : attachment.kind === 'image' ? 'Photo' : attachment.kind === 'passage' ? attachment.reference : attachment.kind === 'board' ? `Whiteboard: ${String(attachment.name || 'board').replace(/\.mwb$/i, '')}` : `File: ${attachment.name || 'file'}`;
   return '';

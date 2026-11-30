@@ -35,7 +35,7 @@ function card(p) {
   },
     h('div', { class: 'row gap-s' }, visBadge(p.visibility), roleLabel(p.role) ? h('span', { class: 'tiny muted' }, roleLabel(p.role)) : null),
     h('h3', null, p.title || 'Untitled'),
-    p.description ? h('p', null, p.description) : null,
+    (p.excerpt || p.description) ? h('p', null, p.excerpt || p.description) : null,
     h('div', { class: 'proj-card-meta' },
       avatar(p.ownerName, p.ownerAvatar, 'xs'),
       h('span', null, p.ownerName || ''),

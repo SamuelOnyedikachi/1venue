@@ -58,7 +58,11 @@ export async function mount(view, params) {
   document.body.dataset.page = 'messages';
   barVisible(false);
   if (params.id === 'new') {
-    try { const r = await api('/api/messages/dm', { method: 'POST', body: { userId: Number(params.user) } }); navigate(`/messages/${r.conversation.id}`, { replace: true }); }
+    try {
+      const r = await api('/api/messages/dm', { method: 'POST', body: { userId: Number(params.user) } });
+      const draftQ = params.draft ? `?draft=${encodeURIComponent(params.draft)}` : '';
+      navigate(`/messages/${r.conversation.id}${draftQ}`, { replace: true });
+    }
     catch (e) { toastErr(e); navigate('/messages', { replace: true }); }
     return { unmount: () => { barVisible(true); } };
   }
@@ -277,7 +281,13 @@ export async function mount(view, params) {
       if (pill) add(pill, h('button', { class: 'wa-ib msg-quick-btn', type: 'button', 'aria-label': 'Quick replies', 'data-tip': 'Quick replies (type /)', html: icon('quick', { size: 19 }), onclick: (e) => quickMenu(e.currentTarget) }),
         h('button', { class: 'wa-ib', type: 'button', 'aria-label': 'Send later', 'data-tip': 'Send later', html: icon('clock', { size: 19 }), onclick: () => sendLaterSheet() }));
     }
-    return composer.el;
+    if (params.draft && !S._draftApplied) {
+      S._draftApplied = true;
+      composer.setText(params.draft);
+      composer.focus();
+      try { history.replaceState(null, '', `/messages/${S.conv.id}`); } catch (_) {}
+    }
+        return composer.el;
   }
   function upsert(m, scroll = false) {
     const i = S.msgs.findIndex((x) => x.id === m.id);
@@ -307,24 +317,37 @@ export async function mount(view, params) {
     return h('div', { class: 'msg-file-wrap' }, card, h('button', { class: 'msg-transcript msg-ai-inline', type: 'button', onclick: () => analyseFile(m) }, I('sparkles', 14), h('span', null, done)));
   }
   async function refreshInviteStatuses() {
-    const ids = [...new Set((S.msgs || []).filter((m) => m.payload && m.payload.type === 'speaker_invite' && m.payload.inviteId).map((m) => m.payload.inviteId))];
-    if (!ids.length) return false;
+    const hasSpeaker = (S.msgs || []).some((m) => m.payload && m.payload.type === 'speaker_invite' && m.payload.inviteId);
+    const hasProject = (S.msgs || []).some((m) => m.payload && m.payload.type === 'project_invite' && m.payload.inviteId);
+    if (!hasSpeaker && !hasProject) return false;
     try {
-      const r = await api('/api/events/invites/mine');
-      const map = Object.fromEntries((r.invites || []).map((i) => [Number(i.id), i.status]));
       let changed = false;
-      for (const m of S.msgs) {
-        if (m.payload && m.payload.type === 'speaker_invite') {
-          const st = map[Number(m.payload.inviteId)];
-          if (st && m.payload.status !== st) { m.payload = { ...m.payload, status: st }; changed = true; }
+      if (hasSpeaker) {
+        const r = await api('/api/events/invites/mine');
+        const map = Object.fromEntries((r.invites || []).map((i) => [Number(i.id), i.status]));
+        for (const m of S.msgs) {
+          if (m.payload && m.payload.type === 'speaker_invite') {
+            const st = map[Number(m.payload.inviteId)];
+            if (st && m.payload.status !== st) { m.payload = { ...m.payload, status: st }; changed = true; }
+          }
+        }
+      }
+      if (hasProject) {
+        const r = await api('/api/projects/invites/mine');
+        const map = Object.fromEntries((r.invites || []).map((i) => [Number(i.id), i.status]));
+        for (const m of S.msgs) {
+          if (m.payload && m.payload.type === 'project_invite') {
+            const st = map[Number(m.payload.inviteId)];
+            if (st && m.payload.status !== st) { m.payload = { ...m.payload, status: st }; changed = true; }
+          }
         }
       }
       return changed;
     } catch { return false; }
   }
-  function markInviteStatus(inviteId, status) {
+  function markInviteStatus(inviteId, status, type = 'speaker_invite') {
     for (const m of S.msgs || []) {
-      if (m.payload && m.payload.type === 'speaker_invite' && Number(m.payload.inviteId) === Number(inviteId)) {
+      if (m.payload && m.payload.type === type && Number(m.payload.inviteId) === Number(inviteId)) {
         m.payload = { ...m.payload, status };
       }
     }
@@ -354,6 +377,33 @@ export async function mount(view, params) {
               h('button', { class: 'btn sm primary', type: 'button', onclick: () => act('accept') }, 'Accept'),
               h('button', { class: 'btn sm', type: 'button', onclick: () => act('decline') }, 'Decline'),
               h('button', { class: 'btn sm ghost', type: 'button', onclick: () => act('report') }, 'Report')),
+          resolved ? null : comment));
+    }
+    if (p.type === 'project_invite') {
+      const resolved = p.status === 'accepted' || p.status === 'declined' || p.status === 'expired' || p.status === 'superseded';
+      const comment = h('input', { class: 'input sm', placeholder: 'Comment to decline (required)', hidden: true });
+      const reason = h('input', { class: 'input sm', placeholder: 'Why are you reporting this?', hidden: true });
+      const act = async (action) => {
+        try {
+          if (action === 'decline' && !comment.value.trim()) { comment.hidden = false; comment.focus(); return toast('Add a short comment to decline', { icon: 'info' }); }
+          if (action === 'report' && !reason.value.trim()) { reason.hidden = false; comment.hidden = false; reason.focus(); return toast('Please say why you’re reporting this invite', { icon: 'info' }); }
+          await api(`/api/projects/invites/${p.inviteId}/${action}`, { method: 'POST', body: action === 'accept' ? {} : { comment: comment.value, reason: reason.value } });
+          toast(action === 'accept' ? 'Invite accepted' : action === 'report' ? 'Report sent' : 'Invite declined', { icon: 'check' });
+          if (action === 'accept') markInviteStatus(p.inviteId, 'accepted', 'project_invite');
+          else markInviteStatus(p.inviteId, 'declined', 'project_invite');
+        } catch (e) { toastErr(e); }
+      };
+      return h('div', { class: 'msg-card' }, h('span', { class: 'msg-card-ic', html: icon('file', { size: 20 }) }),
+        h('div', { class: 'msg-card-main' }, h('b', null, p.title || 'Project invite'), h('span', { class: 'tiny muted' }, [p.inviter, p.role && `as ${p.role}`].filter(Boolean).join(' · ') || 'You’re invited to a project')),
+        h('div', { class: 'col', style: { gap: '.35rem' } },
+          p.slug ? h('a', { class: 'btn sm', href: `/p/${p.slug}`, 'data-link': '' }, 'Project') : null,
+          resolved
+            ? h('span', { class: 'chip tiny' }, p.status === 'declined' ? 'Declined' : p.status === 'expired' ? 'Expired' : p.status === 'superseded' ? 'Updated' : 'Accepted')
+            : h('div', { class: 'row wrap', style: { gap: '.35rem' } },
+              h('button', { class: 'btn sm primary', type: 'button', onclick: () => act('accept') }, 'Accept'),
+              h('button', { class: 'btn sm', type: 'button', onclick: () => act('decline') }, 'Decline'),
+              h('button', { class: 'btn sm ghost', type: 'button', onclick: () => act('report') }, 'Report')),
+          resolved ? null : reason,
           resolved ? null : comment));
     }
     if (p.type === 'confirm') {

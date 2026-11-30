@@ -209,6 +209,11 @@ export async function mount(view, params) {
   }
 
   const project = data.project;
+  if (project.slug && slug && String(slug) !== String(project.slug)) {
+    const qs = location.search || '';
+    navigate(`/p/${project.slug}${qs}`, { replace: true });
+    return;
+  }
   setPageTitle(project.title || 'Project');
   let canEdit = !!data.canEdit;
   let canManage = !!data.canManage;
@@ -358,10 +363,59 @@ export async function mount(view, params) {
   });
 
   const histBtn = h('button', { class: 'btn ghost sm proj-action', type: 'button', html: icon('history', { size: 15 }) + 'History', onclick: () => toggleSide('history') });
-  const shareBtn = h('button', { class: 'btn ghost sm proj-action', type: 'button', html: icon('users', { size: 15 }) + 'Share', onclick: () => toggleSide('share') });
+  const shareBtn = h('button', { class: 'btn ghost sm proj-action', type: 'button', html: icon('users', { size: 15 }) + 'Contributors', onclick: () => toggleSide('share') });
   const mediaBtn = h('button', { class: 'btn ghost sm proj-action', type: 'button', html: icon('image', { size: 15 }) + 'Media', onclick: () => toggleSide('media') });
   const commentsBtn = h('button', { class: 'btn ghost sm proj-action', type: 'button', html: icon('chat', { size: 15 }) + 'Comments', onclick: () => toggleSide('comments') });
   const exportBtn = h('button', { class: 'btn ghost sm proj-action', type: 'button', html: icon('download', { size: 15 }) + 'Export', onclick: () => exportMenu(exportBtn) });
+  const excerptBtn = canManage ? h('button', { class: 'btn ghost sm proj-action', type: 'button' }) : null;
+  function paintExcerptBtn() {
+    if (!excerptBtn) return;
+    const has = !!(project.excerpt && String(project.excerpt).trim());
+    excerptBtn.innerHTML = icon('sparkles', { size: 15 }) + (has ? 'Regenerate excerpt' : 'Generate excerpt');
+    excerptBtn.setAttribute('data-tip', has ? 'Regenerate AI excerpt' : 'Generate AI excerpt');
+    excerptBtn.setAttribute('aria-label', has ? 'Regenerate excerpt' : 'Generate excerpt');
+  }
+  paintExcerptBtn();
+  if (excerptBtn) excerptBtn.onclick = async () => {
+    excerptBtn.disabled = true;
+    try {
+      const r = await q('/excerpt', { method: 'POST' });
+      if (r.project) Object.assign(project, r.project);
+      else project.excerpt = r.excerpt;
+      paintExcerptBtn();
+      toast(r.excerpt ? 'Excerpt updated' : 'Excerpt ready', { icon: 'sparkles', group: 'content' });
+    } catch (e) { toastErr(e); }
+    finally { excerptBtn.disabled = false; }
+  };
+  const fullBtn = h('button', { class: 'icon-btn proj-action proj-full-btn', type: 'button' });
+  function isProjectFullscreen() {
+    return document.body.classList.contains('proj-focus') || !!(document.fullscreenElement);
+  }
+  function paintFullBtn() {
+    const on = isProjectFullscreen();
+    fullBtn.innerHTML = icon(on ? 'minimize' : 'maximize', { size: 16 });
+    fullBtn.setAttribute('data-tip', on ? 'Exit fullscreen' : 'Fullscreen');
+    fullBtn.setAttribute('aria-label', on ? 'Exit fullscreen' : 'Fullscreen editor');
+    fullBtn.classList.toggle('on', on);
+  }
+  async function setProjectFullscreen(on) {
+    document.body.classList.toggle('proj-focus', !!on);
+    try {
+      if (on && !document.fullscreenElement && view.requestFullscreen) await view.requestFullscreen();
+      else if (!on && document.fullscreenElement) await document.exitFullscreen();
+    } catch (_) {}
+    paintFullBtn();
+  }
+  paintFullBtn();
+  fullBtn.onclick = () => setProjectFullscreen(!isProjectFullscreen());
+  const onFsChange = () => {
+    if (!document.fullscreenElement) document.body.classList.remove('proj-focus');
+    else document.body.classList.add('proj-focus');
+    paintFullBtn();
+  };
+  document.addEventListener('fullscreenchange', onFsChange);
+  const onFsKey = (e) => { if (e.key === 'Escape' && document.body.classList.contains('proj-focus') && !document.fullscreenElement) setProjectFullscreen(false); };
+  document.addEventListener('keydown', onFsKey);
 
   const visBadge = h('span', { class: `proj-vis${project.visibility === 'public' ? ' public' : ''}` }, project.visibility === 'public' ? 'Public' : 'Private');
   const backBtn = h('a', { href: '/projects', 'data-link': '', class: 'icon-btn proj-back', 'data-tip': 'All projects', 'aria-label': 'All projects', html: icon('chevronLeft', { size: 18 }) });
@@ -373,12 +427,13 @@ export async function mount(view, params) {
   const chromeLine2 = h('div', { class: 'proj-chrome-line2' },
     chromeStatus,
     uncommittedSlot,
-    histBtn, mediaBtn, commentsBtn, shareBtn, exportBtn, moreBtn,
+    histBtn, mediaBtn, excerptBtn, commentsBtn, shareBtn, exportBtn, fullBtn, moreBtn,
   );
   const chrome = h('div', { class: 'proj-chrome' }, chromeLine1, chromeLine2);
 
   let ribbon = h('div');
-  col.append(chrome, ribbon, desk, foot);
+  const sticky = h('div', { class: 'proj-sticky' }, chrome, ribbon);
+  col.append(sticky, desk, foot);
 
   let mobileSheet = null;
 
@@ -399,7 +454,7 @@ export async function mount(view, params) {
     history: { title: 'History', icon: 'history' },
     media: { title: 'Media', icon: 'image' },
     comments: { title: 'Comments', icon: 'chat' },
-    share: { title: 'Share', icon: 'users' },
+    share: { title: 'Contributors', icon: 'users' },
   };
 
   function openMobileTray(tab) {
@@ -662,7 +717,115 @@ export async function mount(view, params) {
     inp.click();
   }
 
+
+  function needLogin() {
+    if (state.user) return false;
+    location.href = loginUrl(location.pathname + location.search);
+    return true;
+  }
+  async function openDraftMessage(userId, name) {
+    if (needLogin()) return;
+    if (state.user && Number(state.user.id) === Number(userId)) return toast('That’s you', { icon: 'info' });
+    try {
+      const r = await api('/api/messages/dm', { method: 'POST', body: { userId: Number(userId) } });
+      const draft = `Hi${name ? ' ' + name : ''}, I’m writing about “${project.title}”.`;
+      navigate(`/messages/${r.conversation.id}?draft=${encodeURIComponent(draft)}`);
+    } catch (e) { toastErr(e); }
+  }
+  async function startMemberCall(userId, name, kind = 'audio') {
+    if (needLogin()) return;
+    if (state.user && Number(state.user.id) === Number(userId)) return toast('That’s you', { icon: 'info' });
+    try {
+      const r = await api('/api/messages/dm', { method: 'POST', body: { userId: Number(userId) } });
+      const cm = await import('../messages/call.js');
+      await cm.startCall(r.conversation.id, kind, name || 'Call');
+    } catch (e) { toastErr(e); }
+  }
+  function defaultWhen() {
+    const d = new Date(Date.now() + 3600000);
+    d.setMinutes(0, 0, 0);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+  function scheduleSheet({ title, presentation = false }) {
+    return new Promise((resolve) => {
+      const when = h('input', { class: 'input', type: 'datetime-local', value: defaultWhen() });
+      const vis = presentation ? h('label', { class: 'row gap-s', style: { alignItems: 'center' } },
+        h('input', { type: 'checkbox', name: 'public' }),
+        h('span', { class: 'small' }, 'Make this presentation public (discoverable as an event)'),
+      ) : null;
+      const s = sheet({ title, icon: presentation ? 'presentation' : 'calendar', onClose: () => resolve(null) });
+      const submit = () => {
+        const startsAt = when.value ? new Date(when.value).toISOString() : null;
+        const visibility = vis && vis.querySelector('input').checked ? 'public' : 'unlisted';
+        s.close();
+        resolve({ startsAt, visibility, startNow: false });
+      };
+      s.body.append(
+        h('label', { class: 'col', style: { gap: '.35rem' } }, h('span', { class: 'small muted' }, 'Starts'), when),
+        vis,
+        h('p', { class: 'tiny muted' }, presentation ? 'Attendees join as the audience. You can grant stage access once it starts. Presentations are unlisted unless you make them public.' : 'This opens a 1venue room for the project’s contributors.'),
+        h('div', { class: 'row', style: { justifyContent: 'flex-end', marginTop: '1rem', gap: '.5rem' } },
+          h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Cancel'),
+          h('button', { class: 'btn primary', type: 'button', onclick: submit }, 'Schedule'),
+        ),
+      );
+    });
+  }
+  async function goLiveRoom(body) {
+    const r = await api('/api/create', { method: 'POST', body });
+    if (r.code) navigate(`/${r.code}`);
+  }
+  async function startProjectMeeting() {
+    if (needLogin()) return;
+    try {
+      const planned = await q('/meetings', { method: 'POST', body: { startNow: true } });
+      await goLiveRoom({ name: planned.name || (project.title + ' meeting'), participantName: (state.user && (state.user.displayName || state.user.username)) || 'Host' });
+    } catch (e) { toastErr(e); }
+  }
+  async function scheduleProjectMeeting() {
+    if (needLogin()) return;
+    const picked = await scheduleSheet({ title: 'Schedule meeting' });
+    if (!picked) return;
+    try {
+      const r = await q('/meetings', { method: 'POST', body: { startsAt: picked.startsAt } });
+      toast('Meeting scheduled', { icon: 'calendar' });
+      if (r.url) copy(r.url.startsWith('http') ? r.url : location.origin + r.url, 'Meeting link copied');
+    } catch (e) { toastErr(e); }
+  }
+  async function startPresentation() {
+    if (needLogin()) return;
+    const picked = await new Promise((resolve) => {
+      const pub = h('input', { type: 'checkbox' });
+      const s = sheet({ title: 'Start presentation', icon: 'presentation', onClose: () => resolve(null) });
+      s.body.append(
+        h('p', { class: 'small' }, 'Attendees join as the audience. You can grant stage access once it starts.'),
+        h('label', { class: 'row gap-s', style: { alignItems: 'center' } }, pub, h('span', { class: 'small' }, 'Make it public (discoverable as an event). Default is unlisted.')),
+        h('div', { class: 'row', style: { justifyContent: 'flex-end', marginTop: '1rem', gap: '.5rem' } },
+          h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Cancel'),
+          h('button', { class: 'btn primary', type: 'button', onclick: () => { const v = pub.checked ? 'public' : 'unlisted'; s.close(); resolve({ visibility: v, startNow: true }); } }, 'Start'),
+        ),
+      );
+    });
+    if (!picked) return;
+    try {
+      const ev = await q('/presentations', { method: 'POST', body: picked });
+      await goLiveRoom({ name: ev.event.title, eventId: ev.event.id, stage: true, participantName: (state.user && (state.user.displayName || state.user.username)) || 'Host' });
+    } catch (e) { toastErr(e); }
+  }
+  async function schedulePresentation() {
+    if (needLogin()) return;
+    const picked = await scheduleSheet({ title: 'Schedule presentation', presentation: true });
+    if (!picked) return;
+    try {
+      const r = await q('/presentations', { method: 'POST', body: picked });
+      toast(picked.visibility === 'public' ? 'Public presentation scheduled' : 'Unlisted presentation scheduled', { icon: 'calendar' });
+      if (r.url) copy(r.url.startsWith('http') ? r.url : location.origin + r.url, 'Presentation link copied');
+    } catch (e) { toastErr(e); }
+  }
+
   async function paintShare() {
+
     const body = panelBody();
     const list = h('div');
     for (const m of members) {
@@ -675,13 +838,31 @@ export async function mount(view, params) {
           } }, h('option', { value: 'editor', selected: m.role === 'editor' }, 'Editor'), h('option', { value: 'viewer', selected: m.role === 'viewer' }, 'Viewer'))
             : h('span', { class: 'tiny muted' }, m.role)
         ),
+        state.user && Number(m.userId) !== Number(state.user.id) ? h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Message', 'aria-label': 'Message ' + m.name, onclick: () => openDraftMessage(m.userId, m.name), html: icon('messages', { size: 14 }) }) : null,
+        canEdit && state.user && Number(m.userId) !== Number(state.user.id) ? h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Call', 'aria-label': 'Call ' + m.name, onclick: () => startMemberCall(m.userId, m.name, 'audio'), html: icon('phone', { size: 14 }) }) : null,
         canManage && m.role !== 'owner' ? h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Remove', onclick: async () => {
           if (!(await confirmDlg(`Remove ${m.name} from this project?`, { ok: 'Remove', danger: true }))) return;
           try { await q(`/members/${m.userId}`, { method: 'DELETE' }); members = members.filter((x) => x.userId !== m.userId); paintShare(); } catch (e) { toastErr(e); }
         }, html: icon('x', { size: 14 }) }) : null,
       ));
     }
-    const parts = [h('b', null, 'People'), list];
+    const owner = members.find((m) => m.role === 'owner') || members[0];
+    const actions = [];
+    if (owner && state.user && Number(owner.userId) !== Number(state.user.id)) {
+      actions.push(h('button', { class: 'btn sm', type: 'button', html: icon('messages', { size: 14 }) + 'Message', onclick: () => openDraftMessage(owner.userId, owner.name) }));
+    } else if (owner && !state.user) {
+      actions.push(h('button', { class: 'btn sm', type: 'button', html: icon('messages', { size: 14 }) + 'Message', onclick: () => needLogin() }));
+    }
+    if (canEdit) {
+      actions.push(
+        h('button', { class: 'btn sm', type: 'button', html: icon('video', { size: 14 }) + 'Start meeting', onclick: () => startProjectMeeting() }),
+        h('button', { class: 'btn sm', type: 'button', html: icon('calendar', { size: 14 }) + 'Schedule meeting', onclick: () => scheduleProjectMeeting() }),
+        h('button', { class: 'btn sm', type: 'button', html: icon('presentation', { size: 14 }) + 'Start presentation', onclick: () => startPresentation() }),
+        h('button', { class: 'btn sm', type: 'button', html: icon('presentation', { size: 14 }) + 'Schedule presentation', onclick: () => schedulePresentation() }),
+      );
+    }
+    const parts = [h('b', null, 'Contributors'), actions.length ? h('div', { class: 'proj-contrib-actions row wrap' }, ...actions) : null, list];
+
     if (canManage) {
       const linkBtn = h('button', { class: 'btn sm', type: 'button', html: icon('link', { size: 14 }) + 'Copy invite link', onclick: async () => {
         try {
@@ -689,16 +870,76 @@ export async function mount(view, params) {
           copy(r.url, 'Invite link copied');
         } catch (e) { toastErr(e); }
       } });
-      const userInp = h('input', { class: 'input', placeholder: 'Add by username' });
+      const userInp = h('input', { class: 'input', placeholder: 'Name, username or email', autocomplete: 'off' });
+      const suggestBox = h('div', { class: 'proj-suggest-list', hidden: true });
+      let suggestTimer = 0;
+      let picked = null;
+      const hideSuggest = () => { suggestBox.hidden = true; suggestBox.replaceChildren(); };
+      const sendInvite = async (payload) => {
+        const r = await q('/invites', { method: 'POST', body: { role: 'editor', ...payload } });
+        toast(r.reused ? 'Invite already pending' : 'Invite sent. They’ll need to accept it.', { icon: 'check' });
+        userInp.value = '';
+        picked = null;
+        hideSuggest();
+        paintShare();
+      };
       const addBtn = h('button', { class: 'btn sm', type: 'button', onclick: async () => {
         try {
-          const r = await q('/members', { method: 'POST', body: { username: userInp.value, role: 'editor' } });
-          members = [...members.filter((x) => x.userId !== r.member.userId), r.member];
-          userInp.value = '';
-          paintShare();
+          const v = userInp.value.trim();
+          if (picked && picked.id) await sendInvite({ userId: picked.id });
+          else if (v) await sendInvite(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? { email: v } : { username: v });
+          else toast('Enter a name, username or email', { icon: 'info' });
         } catch (e) { toastErr(e); }
-      } }, 'Add');
-      parts.push(h('div', { class: 'row gap-s', style: { marginTop: '.6rem' } }, userInp, addBtn), linkBtn);
+      } }, 'Invite');
+      const paintSuggest = (users, qv) => {
+        const items = [];
+        for (const u of users || []) {
+          items.push(h('button', { class: 'proj-suggest-item', type: 'button', onclick: () => {
+            picked = u;
+            userInp.value = u.name || u.username || '';
+            hideSuggest();
+          } },
+            avatar(u.name || u.username, u.avatarUrl, 'xs'),
+            h('span', { class: 'grow' }, u.name || u.username, u.username ? h('span', { class: 'tiny muted' }, ' @' + u.username) : null),
+          ));
+        }
+        if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(qv) && !(users || []).length) {
+          items.push(h('button', { class: 'proj-suggest-item', type: 'button', onclick: () => { picked = { email: qv }; hideSuggest(); addBtn.click(); } },
+            h('span', null, 'Invite ' + qv + ' by email')));
+        }
+        if (!items.length) { hideSuggest(); return; }
+        suggestBox.hidden = false;
+        suggestBox.replaceChildren(...items);
+      };
+      userInp.addEventListener('input', () => {
+        picked = null;
+        const qv = userInp.value.trim();
+        clearTimeout(suggestTimer);
+        if (qv.length < 2) { hideSuggest(); return; }
+        suggestTimer = setTimeout(async () => {
+          try {
+            const r = await api('/api/users/search?q=' + encodeURIComponent(qv));
+            paintSuggest(r.users || [], qv);
+          } catch { hideSuggest(); }
+        }, 180);
+      });
+      userInp.addEventListener('blur', () => setTimeout(hideSuggest, 180));
+      parts.push(h('div', { class: 'proj-invite-add' },
+        h('div', { class: 'row gap-s' }, h('div', { class: 'proj-suggest grow' }, userInp, suggestBox), addBtn),
+        linkBtn,
+      ));
+      try {
+        const pending = await q('/invites?status=pending');
+        if ((pending.invites || []).length) {
+          parts.push(h('b', { style: { marginTop: '.4rem' } }, 'Pending invites'));
+          for (const inv of pending.invites) {
+            parts.push(h('div', { class: 'proj-member' },
+              h('div', { class: 'grow' }, h('div', null, inv.invitee || inv.email || 'Invite link'), h('div', { class: 'tiny muted' }, (inv.role || 'editor') + (inv.expiresAt ? ' · expires ' + timeAgo(inv.expiresAt) : ''))),
+              h('span', { class: 'chip tiny' }, 'Pending'),
+            ));
+          }
+        }
+      } catch (_) {}
       try {
         const reqs = await q('/requests');
         if ((reqs.requests || []).length) {
@@ -751,7 +992,7 @@ export async function mount(view, params) {
 
   function paintSide() {
     if (mobileSheet) { paintTab(sideTab); return; }
-    const tabs = [['history', 'History'], ['media', 'Media'], ['comments', 'Comments'], ['share', 'Share']];
+    const tabs = [['history', 'History'], ['media', 'Media'], ['comments', 'Comments'], ['share', 'Contributors']];
     side.replaceChildren(
       h('div', { class: 'proj-side-head' }, h('b', { class: 'grow' }, tabs.find((t) => t[0] === sideTab)?.[1] || ''), h('button', { class: 'icon-btn sm', type: 'button', onclick: () => toggleSide(sideTab), html: icon('x', { size: 16 }) })),
       h('div', { class: 'proj-side-tabs' }, ...tabs.map(([id, l]) => h('button', { class: sideTab === id ? 'on' : '', type: 'button', onclick: () => { sideTab = id; paintSide(); } }, l))),
@@ -878,6 +1119,10 @@ export async function mount(view, params) {
       edApi = null;
       view.className = 'main';
       document.body.classList.remove('embed-project');
+      document.body.classList.remove('proj-focus');
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('keydown', onFsKey);
+      try { if (document.fullscreenElement) document.exitFullscreen(); } catch (_) {}
     },
   };
 }

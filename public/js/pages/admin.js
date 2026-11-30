@@ -125,7 +125,7 @@ export async function mount(view) {
     return;
   }
   const content = h('div', { class: 'admin-content' }, head,
-    meetingsCard(), demoCard(), plansCard(), salesLeadsCard(), fxCard(), userPlanCard(), promoCard(), commerceCard(), reportsCard(), inviteReportsCard(), ttsCard());
+    meetingsCard(), demoCard(), plansCard(), salesLeadsCard(), fxCard(), userPlanCard(), promoCard(), commerceCard(), reportsCard(), inviteReportsCard(), projectInviteReportsCard(), ttsCard());
   const { rail, chips, links } = navigation();
   view.append(chips, h('div', { class: 'admin-layout' }, rail, content));
 
@@ -587,6 +587,29 @@ function inviteReportsCard() {
   }
   load().catch((e) => out.replaceChildren(h('p', { class: 'small' }, e.message || 'Could not load')));
   return section('invite-reports', 'alert', 'Speaker invite reports', 'When someone reports who invited them to speak at an event.', seg, out);
+}
+
+function projectInviteReportsCard() {
+  let status = 'open';
+  const out = h('div', { class: 'col', style: { gap: '.6rem' } }, loading());
+  const seg = h('div', { class: 'seg' });
+  const act = (id, st) => async (e) => { e.currentTarget.disabled = true; try { await api(`/api/admin/project-invite-reports/${id}`, { method: 'POST', body: { status: st } }); toast('Saved', { icon: 'check' }); await load(); } catch (err) { toastErr(err); } };
+  async function load() {
+    seg.replaceChildren(...[['open', 'Open'], ['actioned', 'Actioned'], ['dismissed', 'Dismissed'], ['all', 'All']].map(([k, l]) => h('button', { type: 'button', class: status === k ? 'on' : '', onclick: () => { status = k; load(); } }, l)));
+    const r = await api(`/api/admin/project-invite-reports?status=${status}`);
+    if (!r.reports.length) { out.replaceChildren(emptyState('check', 'No project-invite reports.')); return; }
+    out.replaceChildren(...r.reports.map((x) => h('div', { class: 'col admin-line', style: { gap: '.3rem' } },
+      h('span', { class: 'small' }, h('strong', null, x.reporter || 'User'), ` reported an invite${x.inviter ? ` from ${x.inviter}` : ''} · ${x.projectTitle || ''} · ${new Date(x.createdAt).toLocaleString()} · ${x.status}`),
+      x.reason ? h('span', { class: 'small' }, x.reason) : null,
+      x.comment ? h('span', { class: 'small muted' }, x.comment) : null,
+      h('div', { class: 'row wrap', style: { gap: '.5rem' } },
+        x.projectSlug ? h('a', { class: 'btn sm', href: `/p/${x.projectSlug}`, 'data-link': '' }, 'Project') : null,
+        x.status !== 'actioned' ? h('button', { class: 'btn sm primary', type: 'button', onclick: act(x.id, 'actioned') }, 'Mark actioned') : null,
+        x.status !== 'dismissed' ? h('button', { class: 'btn sm', type: 'button', onclick: act(x.id, 'dismissed') }, 'Dismiss') : null,
+        x.status !== 'open' ? h('button', { class: 'btn sm ghost', type: 'button', onclick: act(x.id, 'open') }, 'Reopen') : null))));
+  }
+  load().catch((e) => out.replaceChildren(h('p', { class: 'small' }, e.message || 'Could not load')));
+  return section('project-invite-reports', 'alert', 'Project invite reports', 'When someone reports a project collaborator invite.', seg, out);
 }
 
 function ttsCard() {

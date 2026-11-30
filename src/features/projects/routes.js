@@ -1,4 +1,6 @@
 const data = require('./data');
+const invites = require('./invites');
+const projectMeetings = require('./meetings');
 const collab = require('./collab');
 const { exportProject } = require('./export');
 const plans = require('../../lib/plans');
@@ -75,22 +77,47 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     return { project };
   });
 
+  route('GET', '/api/projects/invites/mine', async (ctx) => {
+    const u = await requireUser(ctx.req, ctx.res);
+    return invites.listMine(u);
+  });
+
+  route('POST', '/api/projects/invites/(\\d+)/(accept|decline|report)', async (ctx, [id, action]) => {
+    const u = await requireUser(ctx.req, ctx.res);
+    const b = (await ctx.body().catch(() => ({}))) || {};
+    if (action === 'accept') return invites.accept(u, id);
+    if (action === 'decline') return invites.decline(u, id, b.comment || b.reason);
+    return invites.report(u, id, b);
+  });
+
+  const admin = async (ctx) => { const u = await requireUser(ctx.req, ctx.res); if (!u.isAdmin) throw httpError(403, 'Admins only'); return u; };
+  route('GET', '/api/admin/project-invite-reports', async (ctx) => { await admin(ctx); return { reports: await invites.listReports(ctx.url.searchParams.get('status') || 'open') }; });
+  route('POST', '/api/admin/project-invite-reports/(\\d+)', async (ctx, [id]) => { const u = await admin(ctx); return invites.reviewReport(u.id, Number(id), await ctx.body()); });
+
   route('GET', '/api/projects/invite/([A-Za-z0-9_-]+)', async (ctx, [token]) => {
     const inv = await data.inviteByToken(token);
     if (!inv) throw httpError(404, 'This invite is not valid');
+    const status = data.inviteStatus(inv);
     return {
       title: inv.title,
       slug: inv.slug,
       role: inv.role,
       visibility: inv.visibility,
-      accepted: !!inv.accepted_at,
+      status,
+      accepted: status === 'accepted',
+      declined: status === 'declined',
+      expired: status === 'expired',
+      expiresAt: inv.expires_at || null,
+      inviter: inv.inviter_name || inv.inviter_username || null,
     };
   });
 
-  route('POST', '/api/projects/invite/([A-Za-z0-9_-]+)/accept', async (ctx, [token]) => {
+  route('POST', '/api/projects/invite/([A-Za-z0-9_-]+)/(accept|decline|report)', async (ctx, [token, action]) => {
     const u = await requireUser(ctx.req, ctx.res);
-    const project = await data.acceptInvite(token, u.id);
-    return { project };
+    const b = (await ctx.body().catch(() => ({}))) || {};
+    if (action === 'accept') return invites.accept(u, token);
+    if (action === 'decline') return invites.decline(u, token, b.comment || b.reason);
+    return invites.report(u, token, b);
   });
 
   route('GET', '/api/users/([\\w.-]+)/projects', async (ctx, [idOrName]) => {
@@ -149,6 +176,36 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     return { project: data.shapeProject(project, { role: ctxp.member && ctxp.member.role }) };
   });
 
+  route('POST', '/api/projects/([^/]+)/excerpt', async (ctx, [id]) => {
+    const ctxp = await load(ctx, id, { auth: true });
+    requireManage(ctxp);
+    const text = String(ctxp.row.latest_snapshot_text || '').trim();
+    if (!text && !data.meaningfulHtml(ctxp.row.latest_snapshot_html)) {
+      throw httpError(400, 'Write some content first, then generate an excerpt');
+    }
+    const t = await plans.takeAi({ kind: 'summary', ownerId: ctxp.user.id });
+    if (!t.ok) {
+      throw httpError(
+        t.topUp ? 402 : (t.needSignIn ? 401 : 429),
+        t.needSignIn ? 'Sign in to continue' : t.topUp ? 'Add credits to generate an excerpt' : (t.guestCap ? 'You’ve reached today’s AI limit. Try again tomorrow.' : 'You’ve used today’s AI allowance. Try again tomorrow.'),
+      );
+    }
+    let r;
+    try {
+      r = await require('../../venue/ai').excerpt(text, ctxp.project.title);
+    } catch (e) {
+      await t.refund();
+      throw e;
+    }
+    const excerpt = data.tidyExcerpt(r && r.text);
+    if (!excerpt) {
+      await t.refund();
+      throw httpError(502, 'The excerpt could not be generated. Try again.');
+    }
+    const project = await data.update(ctxp.project.id, { excerpt, excerptGeneratedAt: new Date().toISOString() });
+    return { project, excerpt, provider: r.provider, mock: !!r.mock };
+  });
+
   route('DELETE', '/api/projects/([^/]+)', async (ctx, [id]) => {
     const ctxp = await load(ctx, id, { auth: true });
     requireManage(ctxp);
@@ -198,16 +255,8 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     const ctxp = await load(ctx, id, { auth: true });
     requireManage(ctxp);
     const b = (await ctx.body().catch(() => ({}))) || {};
-    const { one } = require('../../core/db');
-    let userId = b.userId ? Number(b.userId) : null;
-    if (!userId && b.username) {
-      const u = await one('SELECT id FROM users WHERE LOWER(username)=LOWER($1)', [String(b.username).replace(/^@/, '')]);
-      if (!u) throw httpError(404, 'No account with that username');
-      userId = u.id;
-    }
-    if (!userId) throw httpError(400, 'Choose someone to add');
-    const member = await data.addMember(ctxp.project.id, userId, b.role || 'editor');
-    return { member };
+    if (!b.userId && !b.username && !b.email) throw httpError(400, 'Choose someone to invite');
+    return invites.issue(ctxp.project, ctxp.user, b);
   });
 
   route('PATCH', '/api/projects/([^/]+)/members/(\\d+)', async (ctx, [id, uid]) => {
@@ -231,27 +280,38 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     return { ok: true };
   });
 
+  route('GET', '/api/projects/([^/]+)/invites', async (ctx, [id]) => {
+    const ctxp = await load(ctx, id, { auth: true });
+    requireManage(ctxp);
+    return invites.listForProject(ctxp.project.id, ctx.url.searchParams.get('status') || 'pending');
+  });
+
   route('POST', '/api/projects/([^/]+)/invites', async (ctx, [id]) => {
     const ctxp = await load(ctx, id, { auth: true });
     requireManage(ctxp);
     const b = (await ctx.body().catch(() => ({}))) || {};
+    if (b.userId || b.username || b.email) return invites.issue(ctxp.project, ctxp.user, b);
     const inv = await data.createInvite({
       projectId: ctxp.project.id,
       invitedBy: ctxp.user.id,
       role: b.role,
-      email: b.email || null,
     });
     const url = siteUrl(`/p/invite/${inv.token}`);
-    if (b.userId) {
-      try {
-        const notify = require('../messages/notify');
-        await notify.send(b.userId, {
-          text: `${ctxp.user.displayName || ctxp.user.display_name || 'Someone'} invited you to edit “${ctxp.project.title}”.`,
-          links: [{ href: url, label: 'Open invite' }],
-        });
-      } catch (_) {}
-    }
-    return { token: inv.token, url, role: inv.role };
+    return { token: inv.token, url, role: inv.role, pending: true };
+  });
+
+  route('POST', '/api/projects/([^/]+)/presentations', async (ctx, [id]) => {
+    const ctxp = await load(ctx, id, { auth: true });
+    if (!ctxp.canEdit) throw httpError(403, 'Only contributors can schedule a presentation');
+    const b = (await ctx.body().catch(() => ({}))) || {};
+    return projectMeetings.schedulePresentation(ctxp.project, ctxp.user, b);
+  });
+
+  route('POST', '/api/projects/([^/]+)/meetings', async (ctx, [id]) => {
+    const ctxp = await load(ctx, id, { auth: true });
+    if (!ctxp.canEdit) throw httpError(403, 'Only contributors can start or schedule a meeting');
+    const b = (await ctx.body().catch(() => ({}))) || {};
+    return projectMeetings.scheduleMeeting(ctxp.project, ctxp.user, b);
   });
 
   route('POST', '/api/projects/([^/]+)/join', async (ctx, [id]) => {

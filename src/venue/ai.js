@@ -117,6 +117,13 @@ function mock(useCase, messages, opts) {
   const kw = keywords(input);
   const speakers = [...new Set((input.match(/^([^:\n]{2,40}):/gm) || []).map((s) => s.slice(0, -1).trim()))];
   switch (useCase) {
+    case 'excerpt': {
+      const body = input.replace(/^Project(?: titled "[^"]*")?:\s*/i, '').trim();
+      const bits = sentences(body);
+      let out = (bits.slice(0, 2).join(' ') || body.split(/\n/).map((s) => s.trim()).filter(Boolean)[0] || body).replace(/\s+/g, ' ').trim();
+      if (out.length > 280) out = out.slice(0, 277).replace(/\s+\S*$/, '') + '…';
+      return out || 'A short excerpt of this project.';
+    }
     case 'summary':
     case 'recap':
     case 'catchup': {
@@ -387,6 +394,10 @@ module.exports = {
     { role: 'system', content: SYS },
     { role: 'user', content: `Summarise this session${title ? ` titled "${title}"` : ''}. Give: a 2–3 sentence overview, key points as bullets, decisions, and notable quotes with the speaker name.\n\nTranscript ("Name: text"):\n${clip(transcript)}` },
   ]),
+  excerpt: (text, title) => chat('excerpt', [
+    { role: 'system', content: 'Write a short 1–2 sentence excerpt of this document for a project card. No title prefix, no markdown, no quotes around the whole text, at most 280 characters. Use only facts in the text.' },
+    { role: 'user', content: `Project${title ? ` titled "${title}"` : ''}:\n${clip(text, 12000)}` },
+  ], { maxTokens: 200, temperature: 0.3 }),
   actionItems: (transcript) => chat('action_items', [
     { role: 'system', content: SYS },
     { role: 'user', content: `List the action items as Markdown checkboxes "- [ ] Owner: task (due if mentioned)".\n\n${clip(transcript)}` },

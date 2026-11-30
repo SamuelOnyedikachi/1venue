@@ -25,10 +25,50 @@ async function uniqueSlug(title) {
   const base = slugify(title);
   let slug = base;
   for (let i = 0; i < 8; i++) {
-    if (!(await one('SELECT id FROM projects WHERE slug=$1', [slug]))) return slug;
+    if (!(await slugTaken(slug))) return slug;
     slug = `${base}-${crypto.randomBytes(2).toString('hex')}`;
   }
   return `${base}-${crypto.randomBytes(3).toString('hex')}`;
+}
+
+const CANONICAL_SLUG = /^[a-z0-9]{14}$/;
+const SLUG_CHARS = 'abcdefghijklmnopqrstuvwxyz0123456789';
+function isCanonicalSlug(s) {
+  return CANONICAL_SLUG.test(String(s || ''));
+}
+function randomSlug() {
+  let s = '';
+  for (let i = 0; i < 14; i++) s += SLUG_CHARS[crypto.randomInt(SLUG_CHARS.length)];
+  return s;
+}
+async function slugTaken(slug) {
+  return !!(await one(
+    'SELECT slug FROM projects WHERE slug=$1 UNION ALL SELECT slug FROM project_slug_aliases WHERE slug=$1 LIMIT 1',
+    [slug]
+  ));
+}
+async function uniqueRandomSlug() {
+  for (let i = 0; i < 16; i++) {
+    const slug = randomSlug();
+    if (!(await slugTaken(slug))) return slug;
+  }
+  throw Object.assign(new Error('Could not allocate a project id'), { status: 500 });
+}
+async function rememberAlias(projectId, oldSlug) {
+  if (!oldSlug) return;
+  await q(
+    `INSERT INTO project_slug_aliases (slug, project_id) VALUES ($1,$2)
+     ON CONFLICT (slug) DO NOTHING`,
+    [oldSlug, projectId]
+  );
+}
+async function ensureCanonicalSlug(row) {
+  if (!row || isCanonicalSlug(row.slug)) return row;
+  const next = await uniqueRandomSlug();
+  const old = row.slug;
+  await rememberAlias(row.id, old);
+  await q('UPDATE projects SET slug=$2 WHERE id=$1', [row.id, next]);
+  return { ...row, slug: next };
 }
 
 function makeHash() {
@@ -41,6 +81,19 @@ async function uniqueHash() {
     if (!(await one('SELECT id FROM project_commits WHERE hash=$1', [hash]))) return hash;
   }
   return crypto.randomBytes(8).toString('hex');
+}
+
+function tidyExcerpt(text) {
+  let s = String(text || '')
+    .replace(/_Generated locally:[^\n]*_?/g, '')
+    .replace(/^#+\s+/gm, '')
+    .replace(/\*\*?/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const parts = s.split(/(?<=[.!?])\s+/).filter(Boolean);
+  s = (parts.slice(0, 2).join(' ') || s).trim();
+  if (s.length > 400) s = s.slice(0, 397).replace(/\s+\S*$/, '') + '…';
+  return s;
 }
 
 function meaningfulHtml(html) {
@@ -81,6 +134,8 @@ function shapeProject(row, extras = {}) {
     slug: row.slug,
     title: row.title,
     description: row.description || '',
+    excerpt: row.excerpt || '',
+    excerptGeneratedAt: row.excerpt_generated_at || null,
     visibility: row.visibility,
     ownerId: Number(row.owner_id),
     ownerName: row.owner_name || null,
@@ -148,12 +203,20 @@ async function getBySlugOrId(idOrSlug) {
       [Number(raw)]
     )
     : null;
-  const row = byId || await one(
+  const bySlug = byId || await one(
     `SELECT p.*, o.display_name AS owner_name, o.username AS owner_username, o.avatar_url AS owner_avatar
        FROM projects p JOIN users o ON o.id=p.owner_id WHERE p.slug=$1`,
     [raw]
   );
-  return row;
+  const row = bySlug || await one(
+    `SELECT p.*, o.display_name AS owner_name, o.username AS owner_username, o.avatar_url AS owner_avatar
+       FROM project_slug_aliases a
+       JOIN projects p ON p.id=a.project_id
+       JOIN users o ON o.id=p.owner_id
+      WHERE a.slug=$1`,
+    [raw]
+  );
+  return row ? ensureCanonicalSlug(row) : null;
 }
 
 function canRead(project, member, { meetingShare } = {}) {
@@ -186,7 +249,7 @@ async function listProjects(userId, { q = '', filter = 'all', sort = 'updated', 
   else where.push("(m.user_id IS NOT NULL OR p.visibility='public')");
   if (terms) {
     params.push('%' + terms.replace(/[%_\\]/g, '') + '%');
-    where.push(`(p.title ILIKE $${params.length} OR COALESCE(p.description,'') ILIKE $${params.length})`);
+    where.push(`(p.title ILIKE $${params.length} OR COALESCE(p.description,'') ILIKE $${params.length} OR COALESCE(p.excerpt,'') ILIKE $${params.length})`);
   }
   const rows = await many(
     `SELECT p.*, m.role, o.display_name AS owner_name, o.username AS owner_username, o.avatar_url AS owner_avatar
@@ -198,7 +261,11 @@ async function listProjects(userId, { q = '', filter = 'all', sort = 'updated', 
       LIMIT ${cap}`,
     params
   );
-  return rows.map((r) => shapeProject(r, { role: r.role || (r.visibility === 'public' ? 'viewer' : null) }));
+  const out = [];
+  for (const r of rows) {
+    out.push(shapeProject(await ensureCanonicalSlug(r), { role: r.role || (r.visibility === 'public' ? 'viewer' : null) }));
+  }
+  return out;
 }
 
 async function listForUser(userId) {
@@ -242,7 +309,7 @@ async function countOwned(userId) {
 
 async function create({ ownerId, title, description = '', visibility = 'private' }) {
   const vis = visibility === 'public' ? 'public' : 'private';
-  const slug = await uniqueSlug(title);
+  const slug = await uniqueRandomSlug();
   const name = String(title || 'Untitled').trim().slice(0, 120) || 'Untitled';
   const desc = String(description || '').slice(0, 500);
   const project = await one(
@@ -265,6 +332,8 @@ async function update(projectId, patch) {
   const add = (col, v) => { vals.push(v); sets.push(`${col}=$${vals.length}`); };
   if (patch.title != null) add('title', String(patch.title).trim().slice(0, 120) || 'Untitled');
   if (patch.description != null) add('description', String(patch.description).slice(0, 500));
+  if (patch.excerpt != null) add('excerpt', String(patch.excerpt).slice(0, 400));
+  if (patch.excerptGeneratedAt != null) add('excerpt_generated_at', patch.excerptGeneratedAt);
   if (patch.visibility === 'public' || patch.visibility === 'private') add('visibility', patch.visibility);
   if (patch.html != null) add('latest_snapshot_html', String(patch.html));
   if (patch.text != null) add('latest_snapshot_text', String(patch.text));
@@ -315,42 +384,124 @@ async function removeMember(projectId, userId) {
   await q('DELETE FROM project_members WHERE project_id=$1 AND user_id=$2', [projectId, userId]);
 }
 
-async function createInvite({ projectId, invitedBy, role = 'editor', email = null, invitedUserId = null }) {
+function inviteStatus(inv) {
+  if (!inv) return 'invalid';
+  if (inv.accepted_at) return 'accepted';
+  if (inv.declined_at) return 'declined';
+  if (inv.expires_at && new Date(inv.expires_at) <= new Date()) return 'expired';
+  return 'pending';
+}
+
+function inviteFail(status, message) {
+  return Object.assign(new Error(message), { status, expose: true });
+}
+
+async function createInvite({ projectId, invitedBy, role = 'editor', email = null, invitedUserId = null, expiresAt = null }) {
   const r = role === 'viewer' ? 'viewer' : 'editor';
   const token = crypto.randomBytes(18).toString('base64url');
   const row = await one(
-    `INSERT INTO project_invites (project_id, token, role, email, invited_user_id, invited_by)
-     VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-    [projectId, token, r, email ? String(email).trim().toLowerCase().slice(0, 160) : null, invitedUserId, invitedBy]
+    `INSERT INTO project_invites (project_id, token, role, email, invited_user_id, invited_by, expires_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+    [projectId, token, r, email ? String(email).trim().toLowerCase().slice(0, 160) : null, invitedUserId || null, invitedBy, expiresAt || null]
   );
   return row;
 }
 
+const INVITE_SELECT = `SELECT i.*, p.title, p.slug, p.visibility, p.owner_id,
+      iv.display_name AS inviter_name, iv.username AS inviter_username,
+      iu.display_name AS invitee_name, iu.username AS invitee_username, iu.email AS invitee_account_email
+    FROM project_invites i
+    JOIN projects p ON p.id=i.project_id
+    LEFT JOIN users iv ON iv.id=i.invited_by
+    LEFT JOIN users iu ON iu.id=i.invited_user_id`;
+
 async function inviteByToken(token) {
-  return one(
-    `SELECT i.*, p.title, p.slug, p.visibility
-       FROM project_invites i JOIN projects p ON p.id=i.project_id
-      WHERE i.token=$1`,
-    [String(token || '')]
-  );
+  return one(`${INVITE_SELECT} WHERE i.token=$1`, [String(token || '')]);
 }
 
-async function acceptInvite(token, userId) {
-  const inv = await inviteByToken(token);
-  if (!inv) throw Object.assign(new Error('This invite is not valid'), { status: 404, expose: true });
-  if (inv.accepted_at) throw Object.assign(new Error('This invite has already been used'), { status: 409, expose: true });
-  if (inv.invited_user_id && Number(inv.invited_user_id) !== Number(userId)) {
-    throw Object.assign(new Error('This invite is for another account'), { status: 403, expose: true });
+async function inviteById(id) {
+  return one(`${INVITE_SELECT} WHERE i.id=$1`, [Number(id)]);
+}
+
+function canRespondToInvite(inv, user) {
+  if (!inv || !user) return false;
+  if (inv.invited_user_id) return Number(inv.invited_user_id) === Number(user.id);
+  if (inv.email) return String(user.email || '').toLowerCase() === String(inv.email).toLowerCase();
+  return true;
+}
+
+function shapeInvite(inv, extra = {}) {
+  if (!inv) return null;
+  return {
+    id: Number(inv.id),
+    token: inv.token,
+    role: inv.role,
+    email: inv.email || null,
+    invitedUserId: inv.invited_user_id ? Number(inv.invited_user_id) : null,
+    invitedBy: Number(inv.invited_by),
+    status: inviteStatus(inv),
+    expiresAt: inv.expires_at || null,
+    acceptedAt: inv.accepted_at || null,
+    declinedAt: inv.declined_at || null,
+    title: inv.title,
+    slug: inv.slug,
+    visibility: inv.visibility,
+    projectId: Number(inv.project_id),
+    inviter: inv.inviter_name || inv.inviter_username || null,
+    invitee: inv.invitee_name || inv.invitee_username || inv.email || null,
+    ...extra,
+  };
+}
+
+async function acceptInvite(tokenOrInvite, user) {
+  const inv = typeof tokenOrInvite === 'object' && tokenOrInvite && tokenOrInvite.id
+    ? tokenOrInvite
+    : await inviteByToken(tokenOrInvite);
+  const userId = user && user.id != null ? user.id : user;
+  const actor = user && user.email !== undefined ? user : await one('SELECT id, email, display_name, username FROM users WHERE id=$1', [userId]);
+  if (!inv) throw inviteFail(404, 'This invite is not valid');
+  const status = inviteStatus(inv);
+  if (status === 'accepted') throw inviteFail(409, 'This invite has already been used');
+  if (status === 'declined') throw inviteFail(409, 'This invite was declined');
+  if (status === 'expired') throw inviteFail(410, 'This invite has expired');
+  if (!canRespondToInvite(inv, actor)) {
+    if (inv.invited_user_id) throw inviteFail(403, 'This invite is for another account');
+    if (inv.email) throw inviteFail(403, `This invite was sent to ${inv.email}. Sign in with that email to accept it.`);
+    throw inviteFail(403, 'This invite is for another account');
   }
-  if (inv.email) {
-    const u = await one('SELECT email FROM users WHERE id=$1', [userId]);
-    if (u && u.email && String(u.email).toLowerCase() !== String(inv.email).toLowerCase()) {
-      // still allow if it was a link invite with an email hint
-    }
-  }
-  await addMember(inv.project_id, userId, inv.role);
+  await addMember(inv.project_id, actor.id, inv.role);
   await q('UPDATE project_invites SET accepted_at=NOW() WHERE id=$1', [inv.id]);
   return getBySlugOrId(inv.project_id).then((p) => shapeProject(p, { role: inv.role }));
+}
+
+async function findPendingInvite(projectId, { userId, email } = {}) {
+  if (userId) {
+    return one(
+      `${INVITE_SELECT} WHERE i.project_id=$1 AND i.invited_user_id=$2 AND i.accepted_at IS NULL AND i.declined_at IS NULL ORDER BY i.id DESC`,
+      [projectId, userId]
+    );
+  }
+  if (email) {
+    return one(
+      `${INVITE_SELECT} WHERE i.project_id=$1 AND LOWER(i.email)=LOWER($2) AND i.accepted_at IS NULL AND i.declined_at IS NULL ORDER BY i.id DESC`,
+      [projectId, String(email).trim().toLowerCase()]
+    );
+  }
+  return null;
+}
+
+async function listInvitesForProject(projectId, status = 'pending') {
+  const rows = await many(`${INVITE_SELECT} WHERE i.project_id=$1 ORDER BY i.id DESC`, [projectId]);
+  return rows.map((r) => shapeInvite(r)).filter((r) => status === 'all' || r.status === status);
+}
+
+async function listInvitesForUser(user) {
+  const email = String(user.email || '').toLowerCase();
+  const rows = await many(
+    `${INVITE_SELECT} WHERE i.invited_user_id=$1 OR (i.email IS NOT NULL AND LOWER(i.email)=$2) ORDER BY i.id DESC LIMIT 100`,
+    [user.id, email]
+  );
+  return rows.map((r) => shapeInvite(r));
 }
 
 async function requestJoin(projectId, userId, message = '') {
@@ -646,12 +797,14 @@ async function removeComment(projectId, commentId, userId, isOwner) {
 }
 
 module.exports = {
-  meaningfulHtml, ensureSnapshot, normalizeText,
+  tidyExcerpt, meaningfulHtml, ensureSnapshot, normalizeText,
   ROLES, colorFor, shapeProject, shapeMember, shapeCommit,
-  uniqueSlug, membership, getBySlugOrId, canRead, canEdit, canManage,
+  uniqueSlug, uniqueRandomSlug, isCanonicalSlug, randomSlug, rememberAlias, ensureCanonicalSlug,
+  membership, getBySlugOrId, canRead, canEdit, canManage,
   listForUser, listProjects, listPublicForUser, countOwned, create, update, remove,
   members, addMember, setRole, removeMember,
-  createInvite, inviteByToken, acceptInvite,
+  createInvite, inviteByToken, inviteById, acceptInvite, inviteStatus, canRespondToInvite, shapeInvite,
+  findPendingInvite, listInvitesForProject, listInvitesForUser, inviteFail,
   requestJoin, listRequests, resolveRequest, pendingRequest,
   saveDocument, loadDocument,
   latestCommit, getCommit, listCommits, resolveCompareRef, createCommit, compareCommits, uncommittedDiff,
