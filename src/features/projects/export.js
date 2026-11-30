@@ -1,6 +1,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { PDFDocument, rgb, StandardFonts } = require('pdf-lib');
+const sheetCsv = require('./sheet-csv');
+const sheetXlsx = require('./sheet-xlsx');
 
 const FONT_DIR = path.join(__dirname, '../../../assets/fonts');
 
@@ -418,9 +420,186 @@ function slugName(title, ext) {
   return `${s}.${ext}`;
 }
 
+function slideChunks(html) {
+  const src = String(html || '');
+  const re = /<(section|div)\b[^>]*(?:data-type=["']slide["']|class=["'][^"']*proj-slide)[^>]*>([\s\S]*?)<\/\1>/gi;
+  const chunks = [];
+  let m;
+  while ((m = re.exec(src))) chunks.push(m[0]);
+  return chunks.length ? chunks : [src];
+}
+
+async function toSlidesPdf(project) {
+  const doc = await PDFDocument.create();
+  const helv = await doc.embedFont(StandardFonts.Helvetica);
+  const helvBold = await doc.embedFont(StandardFonts.HelveticaBold);
+  let regular = helv, bold = helvBold;
+  try {
+    const fontkit = require('@pdf-lib/fontkit');
+    doc.registerFontkit(fontkit);
+    regular = await loadFont(doc, 'SourceSans3-Regular.ttf', helv);
+    bold = await loadFont(doc, 'SourceSans3-Semibold.ttf', helvBold);
+  } catch (_) {}
+  const pageW = 960, pageH = 540;
+  const margin = 48;
+  const maxW = pageW - margin * 2;
+  const ink = rgb(0.12, 0.14, 0.18);
+  const muted = rgb(0.4, 0.42, 0.48);
+  const chunks = slideChunks(project.html || '');
+  function wrap(font, size, text) {
+    const words = String(text || '').split(/\s+/).filter(Boolean);
+    const lines = [];
+    let cur = '';
+    for (const w of words) {
+      const next = cur ? cur + ' ' + w : w;
+      const width = font.widthOfTextAtSize(safeText(font, next), size);
+      if (width > maxW && cur) { lines.push(cur); cur = w; }
+      else cur = next;
+    }
+    if (cur) lines.push(cur);
+    return lines.length ? lines : [''];
+  }
+  function safeText(font, line) {
+    try { font.widthOfTextAtSize(line, 12); return line; } catch (_) {
+      return String(line || '').replace(/[^\x00-\xff]/g, '?');
+    }
+  }
+  for (const chunk of chunks) {
+    const page = doc.addPage([pageW, pageH]);
+    let y = pageH - margin;
+    const blocks = blocksFromHtml(chunk);
+    for (const b of blocks) {
+      const isHead = b.kind && /^h[1-6]$/.test(b.kind);
+      const size = b.kind === 'h1' ? 32 : b.kind === 'h2' ? 24 : b.kind === 'h3' ? 18 : 14;
+      const font = isHead ? bold : regular;
+      const lines = wrap(font, size, b.text || (b.kind === 'table' && b.rows ? b.rows.map((r) => r.join('  ')).join('\n') : ''));
+      for (const line of lines) {
+        if (y < margin + size) break;
+        try { page.drawText(safeText(font, line), { x: margin, y: y - size, size, font, color: isHead ? ink : ink }); } catch (_) {}
+        y -= size + 8;
+      }
+      y -= 8;
+    }
+    if (!blocks.length) {
+      const text = innerText(chunk);
+      if (text) {
+        try { page.drawText(safeText(regular, text).slice(0, 500), { x: margin, y: y - 16, size: 16, font: regular, color: muted }); } catch (_) {}
+      }
+    }
+  }
+  if (!chunks.length) doc.addPage([pageW, pageH]);
+  return Buffer.from(await doc.save());
+}
+
+
+async function toPptx(project) {
+  const PptxGenJS = require('pptxgenjs');
+  const pres = new PptxGenJS();
+  pres.defineLayout({ name: 'WIDE', width: 13.333, height: 7.5 });
+  pres.layout = 'WIDE';
+  const chunks = slideChunks(project.html || '');
+  const list = chunks.length ? chunks : [''];
+  for (const chunk of list) {
+    const slide = pres.addSlide();
+    const theme = project.theme || 'light';
+    if (theme === 'dark') slide.addShape(pres.ShapeType.rect, { x: 0, y: 0, w: 13.333, h: 7.5, fill: { color: '0F172A' } });
+    else if (theme === 'accent') slide.addShape(pres.ShapeType.rect, { x: 0, y: 0, w: 13.333, h: 7.5, fill: { color: '1E3A8A' } });
+    const color = theme === 'dark' || theme === 'accent' ? 'F8FAFC' : '111827';
+    const blocks = blocksFromHtml(chunk);
+    let y = 0.7;
+    if (!blocks.length) {
+      const text = innerText(chunk);
+      if (text) slide.addText(text.slice(0, 2000), { x: 0.7, y, w: 12, h: 1, fontSize: 20, color });
+      continue;
+    }
+    for (const b of blocks) {
+      const text = b.text || (b.kind === 'table' && b.rows ? b.rows.map((r) => r.join('  ')).join('\n') : '');
+      if (!text) continue;
+      const size = b.kind === 'h1' ? 36 : b.kind === 'h2' ? 24 : b.kind === 'h3' ? 18 : 16;
+      const h = b.kind === 'h1' ? 1.1 : 0.55;
+      if (y + h > 7.1) break;
+      slide.addText(String(text).slice(0, 2000), { x: 0.7, y, w: 12, h, fontSize: size, color, bold: /^h[1-3]$/.test(b.kind || '') });
+      y += h + 0.1;
+    }
+  }
+  const out = await pres.write('nodebuffer');
+  return Buffer.from(out);
+}
+
+async function exportOneFile(file, projectTitle) {
+  const pack = {
+    title: file.title || projectTitle,
+    html: file.html || '',
+    text: file.text || '',
+    json: file.json || '',
+    kind: file.kind,
+    theme: file.theme,
+  };
+  if (file.kind === 'sheet') {
+    const xlsx = await sheetXlsx.toXlsx(pack.json, pack.title);
+    const csv = Buffer.from(sheetCsv.sheetToText(pack.json), 'utf8');
+    return [
+      { name: slugName(pack.title, 'xlsx'), raw: xlsx },
+      { name: slugName(pack.title, 'csv'), raw: csv },
+    ];
+  }
+  if (file.kind === 'slides') {
+    const parts = [{ name: slugName(pack.title, 'pdf'), raw: await toSlidesPdf(pack) }];
+    try { parts.push({ name: slugName(pack.title, 'pptx'), raw: await toPptx(pack) }); } catch (_) {}
+    return parts;
+  }
+  const parts = [
+    { name: slugName(pack.title, 'pdf'), raw: await toPdf(pack) },
+    { name: slugName(pack.title, 'docx'), raw: await toDocx(pack) },
+  ];
+  return parts;
+}
+
+async function toProjectZip(project) {
+  const JSZip = require('jszip');
+  const zip = new JSZip();
+  const folder = zip.folder(slugName(project.title, 'zip').replace(/\.zip$/, '') || 'project');
+  const list = project.files && project.files.length
+    ? project.files
+    : [{ title: project.title, html: project.html, text: project.text, json: project.json, kind: project.kind || 'doc', theme: project.theme }];
+  const used = new Set();
+  for (const file of list) {
+    if (file.deletedAt) continue;
+    const parts = await exportOneFile(file, project.title);
+    for (const part of parts) {
+      let name = part.name;
+      if (used.has(name)) {
+        const i = name.lastIndexOf('.');
+        name = (i >= 0 ? name.slice(0, i) : name) + '-' + (file.id || used.size) + (i >= 0 ? name.slice(i) : '');
+      }
+      used.add(name);
+      folder.file(name, part.raw);
+    }
+  }
+  const raw = await zip.generateAsync({ type: 'nodebuffer' });
+  return Buffer.from(raw);
+}
+
 async function exportProject(project, format) {
   const fmt = String(format || 'pdf').toLowerCase();
   try {
+    if (fmt === 'csv') {
+      const json = project.json != null ? project.json : '';
+      const raw = Buffer.from(sheetCsv.sheetToText(json), 'utf8');
+      return { raw, type: 'text/csv; charset=utf-8', filename: slugName(project.title, 'csv') };
+    }
+    if (fmt === 'xlsx' || fmt === 'xls') {
+      const raw = await sheetXlsx.toXlsx(project.json != null ? project.json : '', project.title);
+      return { raw, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', filename: slugName(project.title, 'xlsx') };
+    }
+    if (fmt === 'pptx' || fmt === 'ppt') {
+      const raw = await toPptx(project);
+      return { raw, type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', filename: slugName(project.title, 'pptx') };
+    }
+    if (fmt === 'zip') {
+      const raw = await toProjectZip(project);
+      return { raw, type: 'application/zip', filename: slugName(project.title, 'zip') };
+    }
     if (fmt === 'md' || fmt === 'markdown') {
       const raw = Buffer.from(toMarkdown(project), 'utf8');
       return { raw, type: 'text/markdown; charset=utf-8', filename: slugName(project.title, 'md') };
@@ -428,6 +607,10 @@ async function exportProject(project, format) {
     if (fmt === 'docx' || fmt === 'doc' || fmt === 'word') {
       const raw = await toDocx(project);
       return { raw, type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', filename: slugName(project.title, 'docx') };
+    }
+    if ((fmt === 'pdf' || fmt === 'slides') && project.kind === 'slides') {
+      const raw = await toSlidesPdf(project);
+      return { raw, type: 'application/pdf', filename: slugName(project.title, 'pdf') };
     }
     const raw = await toPdf(project);
     return { raw, type: 'application/pdf', filename: slugName(project.title, 'pdf') };
@@ -440,4 +623,4 @@ async function exportProject(project, format) {
   }
 }
 
-module.exports = { exportProject, toMarkdown, toPdf, toDocx, blocksFromHtml };
+module.exports = { exportProject, toMarkdown, toPdf, toSlidesPdf, toPptx, toDocx, toProjectZip, blocksFromHtml };

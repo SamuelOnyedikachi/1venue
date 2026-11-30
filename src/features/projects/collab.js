@@ -11,15 +11,20 @@ let instance = null;
 let wss = null;
 
 function parseName(name) {
-  const m = /^project:(\d+)$/.exec(String(name || ''));
-  return m ? Number(m[1]) : null;
+  const s = String(name || '');
+  const f = /^file:(\d+)$/.exec(s);
+  if (f) return { fileId: Number(f[1]) };
+  const m = /^project:(\d+)$/.exec(s);
+  if (m) return { projectId: Number(m[1]) };
+  return null;
 }
 
-function signToken({ projectId, userId, canEdit, name, color, avatarUrl }) {
+function signToken({ projectId, fileId, userId, canEdit, name, color, avatarUrl }) {
   return jwt.sign(
     {
       typ: 'proj',
       pid: Number(projectId),
+      fid: fileId ? Number(fileId) : 0,
       uid: userId ? Number(userId) : 0,
       canEdit: !!canEdit,
       name: String(name || 'Visitor').slice(0, 80),
@@ -57,8 +62,15 @@ async function authenticate(payload = {}) {
   try { claims = verifyToken(token); } catch (_) {
     throw new Error('Sign in again to continue editing');
   }
-  const pid = parseName(documentName);
-  if (!pid || Number(claims.pid) !== pid) throw new Error('This document is not available');
+  const parsed = parseName(documentName);
+  if (!parsed) throw new Error('This document is not available');
+  if (parsed.fileId) {
+    if (claims.fid && Number(claims.fid) !== parsed.fileId) throw new Error('This document is not available');
+    const file = await require('./files').getFileById(parsed.fileId);
+    if (!file || Number(file.project_id) !== Number(claims.pid)) throw new Error('This document is not available');
+  } else if (Number(claims.pid) !== parsed.projectId) {
+    throw new Error('This document is not available');
+  }
   if (!claims.canEdit) markReadOnly(payload);
   return {
     user: {
@@ -79,15 +91,19 @@ function getServer() {
     extensions: [
       new Database({
         fetch: async ({ documentName }) => {
-          const id = parseName(documentName);
-          if (!id) return null;
-          const buf = await data.loadDocument(id);
+          const parsed = parseName(documentName);
+          if (!parsed) return null;
+          const buf = parsed.fileId
+            ? await require('./files').loadFileDocument(parsed.fileId)
+            : await data.loadDocument(parsed.projectId);
           return buf ? Buffer.from(buf) : null;
         },
         store: async ({ documentName, state }) => {
-          const id = parseName(documentName);
-          if (!id) return;
-          await data.saveDocument(id, Buffer.from(state));
+          const parsed = parseName(documentName);
+          if (!parsed) return;
+          const buf = Buffer.from(state);
+          if (parsed.fileId) await require('./files').saveFileDocument(parsed.fileId, buf);
+          else await data.saveDocument(parsed.projectId, buf);
         },
       }),
     ],
@@ -97,22 +113,48 @@ function getServer() {
     // Runs after the Database extension has applied any stored Yjs state
     // (the configuration hook is appended last). Seed only when still empty.
     async onLoadDocument({ document, documentName }) {
-      const id = parseName(documentName);
-      if (!id) return;
-      const row = await data.ensureSnapshot(await data.getBySlugOrId(String(id)));
-      if (!row) return;
-      const head = await data.latestCommit(id);
+      const parsed = parseName(documentName);
+      if (!parsed) return;
+      const files = require('./files');
+      let projectId, fileId, html, text;
+      if (parsed.fileId) {
+        const file = await files.getFileById(parsed.fileId);
+        if (!file) return;
+        projectId = Number(file.project_id);
+        fileId = Number(file.id);
+        const filled = await data.ensureFileSnapshot(file);
+        html = filled.latest_snapshot_html;
+        text = filled.latest_snapshot_text;
+        if (file.kind === 'sheet') return;
+        if (!(data.meaningfulHtml(html) || data.meaningfulHtml(text))) {
+          const seed = files.defaultContent(file.kind);
+          html = seed.html;
+          text = seed.text;
+        }
+      } else {
+        projectId = parsed.projectId;
+        const row = await data.ensureSnapshot(await data.getBySlugOrId(String(projectId)));
+        if (!row) return;
+        html = row.latest_snapshot_html;
+        text = row.latest_snapshot_text;
+        const f = await files.defaultFile(projectId);
+        fileId = f && f.id;
+      }
+      const head = await data.latestCommit(projectId, fileId);
       const result = await ydoc.seedOrRepair(document, {
-        html: row.latest_snapshot_html,
-        text: row.latest_snapshot_text,
+        html,
+        text,
         commitHtml: head && head.html,
         commitText: head && head.plain_text,
       });
       if (result.changed) {
-        await data.saveDocument(id, Buffer.from(Y.encodeStateAsUpdate(document)));
+        const buf = Buffer.from(Y.encodeStateAsUpdate(document));
+        if (fileId) await files.saveFileDocument(fileId, buf);
+        else await data.saveDocument(projectId, buf);
       }
       if (result.snapshotHtml != null && result.snapshotText != null) {
-        await data.update(id, { html: result.snapshotHtml, text: result.snapshotText });
+        if (fileId) await files.updateFile(projectId, fileId, { html: result.snapshotHtml, text: result.snapshotText });
+        else await data.update(projectId, { html: result.snapshotHtml, text: result.snapshotText });
       }
     },
   });
@@ -130,10 +172,20 @@ function handleUpgrade(req, socket, head) {
   });
 }
 
-async function closeDocument(projectId) {
+async function closeDocument(projectId, fileId) {
   if (!instance) return;
-  const name = `project:${projectId}`;
-  try { await instance.closeConnections(name); } catch (_) {}
+  const names = [];
+  if (fileId) names.push(`file:${fileId}`);
+  else {
+    names.push(`project:${projectId}`);
+    try {
+      const list = await require('./files').listFiles(projectId);
+      for (const f of list) names.push(`file:${f.id}`);
+    } catch (_) {}
+  }
+  for (const name of names) {
+    try { await instance.closeConnections(name); } catch (_) {}
+  }
 }
 
 module.exports = { signToken, verifyToken, authenticate, markReadOnly, handleUpgrade, closeDocument, getServer, parseName };

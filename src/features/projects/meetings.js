@@ -37,15 +37,17 @@ async function schedulePresentation(project, actor, body = {}) {
     startsAt: (startsAt || new Date(Date.now() + 3600000)).toISOString(),
     description: body.description || `Presentation of “${project.title}”. Attendees join as the audience; the host can grant stage access.`,
   }, { quiet: visibility !== 'public' });
-  await q('UPDATE events SET project_id=$2 WHERE id=$1', [ev.id, project.id]);
+  const fileId = body.fileId ? Number(body.fileId) : null;
+  await q('UPDATE events SET project_id=$2, project_file_id=$3 WHERE id=$1', [ev.id, project.id, fileId]);
   ev.projectId = Number(project.id);
+  ev.projectFileId = fileId;
   const url = siteUrl(`/e/${ev.slug}`);
   await notifyMembers(project, actor, {
     text: `{name} scheduled a presentation of “${project.title}”.`,
     card: { type: 'event', title: ev.title, slug: ev.slug, when: ev.startsAt, link: url },
     links: [{ href: url, label: 'Open presentation' }],
   });
-  return { event: { ...ev, projectId: Number(project.id) }, url, startNow: !!body.startNow };
+  return { event: { ...ev, projectId: Number(project.id), projectFileId: fileId }, url, startNow: !!body.startNow };
 }
 
 async function scheduleMeeting(project, actor, body = {}) {

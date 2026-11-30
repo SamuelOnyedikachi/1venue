@@ -1,4 +1,5 @@
 import { Editor } from '@tiptap/core';
+import Document from '@tiptap/extension-document';
 import StarterKit from '@tiptap/starter-kit';
 import Underline from '@tiptap/extension-underline';
 import Placeholder from '@tiptap/extension-placeholder';
@@ -20,7 +21,8 @@ import CharacterCount from '@tiptap/extension-character-count';
 import Collaboration from '@tiptap/extension-collaboration';
 import CollaborationCursor from '@tiptap/extension-collaboration-cursor';
 import { HocuspocusProvider } from '@hocuspocus/provider';
-import { FontSize, PageBreak, CommentMark } from './extensions.js';
+import { FontSize, PageBreak, CommentMark, Slide } from './extensions.js';
+import { createProjectSheet } from './sheet.js';
 
 function cleanPasted(html) {
   return String(html || '')
@@ -75,12 +77,14 @@ export async function createProjectEditor(element, opts = {}) {
   const {
     token, documentName, canEdit = false, user = { name: 'You', color: '#2563eb' },
     html = '', placeholder = 'Start writing…', onUpdate, onReady, onStatus, onAwareness,
+    kind = 'doc', follow = false,
   } = opts;
+  const isSlides = kind === 'slides';
 
   const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/collab`;
   // Read-only views never attach Yjs. Editors wait for the provider to sync,
   // then mount — they must never setContent into a collaborative document.
-  const bindCollab = !!(token && documentName && canEdit);
+  const bindCollab = !!(token && documentName && (canEdit || follow));
   let provider = null;
   if (bindCollab) {
     showPlaceholder(element, html);
@@ -97,11 +101,16 @@ export async function createProjectEditor(element, opts = {}) {
     if (element) element.replaceChildren();
   }
 
-  const extensions = [
+  const extensions = [];
+  if (isSlides) extensions.push(Document.extend({ content: 'slide+' }));
+  extensions.push(
     StarterKit.configure({
       history: provider ? false : true,
       heading: { levels: [1, 2, 3] },
+      document: isSlides ? false : undefined,
     }),
+  );
+  extensions.push(
     Underline,
     Placeholder.configure({ placeholder }),
     Link.configure({ openOnClick: false, autolink: true, HTMLAttributes: { rel: 'noopener noreferrer' } }),
@@ -122,7 +131,8 @@ export async function createProjectEditor(element, opts = {}) {
     CharacterCount,
     PageBreak,
     CommentMark,
-  ];
+  );
+  if (isSlides) extensions.push(Slide);
   if (bindCollab && provider) {
     extensions.push(Collaboration.configure({ document: provider.document }));
     extensions.push(CollaborationCursor.configure({
@@ -141,7 +151,7 @@ export async function createProjectEditor(element, opts = {}) {
     extensions,
     content: bindCollab ? undefined : (html || ''),
     editorProps: {
-      attributes: { class: 'proj-doc ProseMirror', spellcheck: 'true' },
+      attributes: { class: 'proj-doc ProseMirror' + (isSlides ? ' proj-slides' : ''), spellcheck: 'true' },
       transformPastedHTML: cleanPasted,
     },
     onUpdate: ({ editor: ed }) => {
@@ -183,8 +193,16 @@ export async function createProjectEditor(element, opts = {}) {
   function counts() {
     return { words: editor.storage.characterCount.words(), chars: editor.storage.characterCount.characters() };
   }
+  function slideEls() {
+    return element ? [...element.querySelectorAll('.proj-slide, section[data-type="slide"]')] : [];
+  }
+  function slideCount() { return slideEls().length; }
+  function insertSlide(layout) { editor.chain().focus().insertSlide(layout || 'title-body').run(); }
+  function setSlideLayout(layout) { editor.chain().focus().setSlideLayout(layout).run(); }
 
-  return { editor, provider, destroy, setEditable, setContent, focus, insertImage, insertComment, counts };
+  return { editor, provider, destroy, setEditable, setContent, focus, insertImage, insertComment, counts, slideEls, slideCount, insertSlide, setSlideLayout, kind: isSlides ? 'slides' : 'doc' };
 }
 
-export { FontSize, PageBreak, CommentMark };
+export { FontSize, PageBreak, CommentMark, Slide };
+
+export { createProjectSheet };

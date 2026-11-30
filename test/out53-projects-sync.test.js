@@ -34,11 +34,11 @@ describe('out53: no client seed into Yjs, uncommitted vs commit, avatars, badge'
     const page = read('public/js/pages/project.js');
     assert.match(page, /await createProjectEditor/);
     assert.match(page, /const isLive = !!\(edApi && edApi.provider\)/);
-    assert.match(page, /if \(!isLive && snapshot\.html/);
+    assert.match(page, /if \(!isSheet && !isLive && snapshot\.html/);
     assert.match(page, /if \(canEdit && allowSave\) pushSnapshot/);
-    assert.match(read('public/sw.js'), /VERSION = 'v106-2026-11-30'/);
-    assert.match(read('public/index.html'), /app\.js\?v=92/);
-    assert.match(read('public/index.html'), /app\.css\?v=92/);
+    assert.match(read('public/sw.js'), /VERSION = 'v107-2026-11-30'/);
+    assert.match(read('public/index.html'), /app\.js\?v=93/);
+    assert.match(read('public/index.html'), /app\.css\?v=93/);
   });
 
   it('compares uncommitted changes to the latest commit after normalizing', () => {

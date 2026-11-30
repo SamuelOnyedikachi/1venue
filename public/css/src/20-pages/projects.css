@@ -407,3 +407,56 @@ body[data-page="projects"] .dz-head .proj-new {
 }
 
 .proj-contrib-actions { gap: .45rem; margin: .15rem 0 .55rem; }
+
+
+/* Multi-file rail */
+.proj-app { display: flex; flex-direction: row; }
+.proj-files { width: 220px; flex: 0 0 220px; background: var(--s1, #fff); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; z-index: 4; }
+.proj-files-head { display: flex; align-items: center; gap: .4rem; padding: .55rem .65rem; border-bottom: 1px solid var(--line); font-weight: 650; font-size: .82rem; }
+.proj-files-list { flex: 1; overflow: auto; padding: .35rem; display: flex; flex-direction: column; gap: 2px; }
+.proj-file { display: flex; align-items: center; gap: .45rem; width: 100%; border: 0; background: transparent; text-align: left; padding: .4rem .5rem; border-radius: 8px; cursor: pointer; color: inherit; font: inherit; font-size: .82rem; }
+.proj-file:hover { background: var(--s2, #eef2f7); }
+.proj-file.on { background: var(--s2, #e8eef8); font-weight: 650; }
+.proj-file .i { flex: 0 0 auto; opacity: .7; }
+.proj-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj-files-foot { padding: .4rem .5rem .6rem; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: .25rem; }
+body.embed-project .proj-files,
+body.proj-presenting .proj-files { display: none; }
+.proj-app.is-presenting .proj-sticky,
+.proj-app.is-presenting .proj-foot,
+.proj-app.is-presenting .proj-side { display: none; }
+.proj-col { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+
+/* Slides */
+.proj-slide-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; padding: .3rem .6rem; background: var(--s1, #fff); border-bottom: 1px solid var(--line); font-size: .8rem; }
+.proj-app[data-kind="slides"] .proj-desk { padding: 1.25rem 1rem 3rem; align-items: flex-start; }
+.proj-app[data-kind="slides"] .proj-page { width: min(960px, 100%); min-height: 0; padding: 0; background: transparent; box-shadow: none; }
+.proj-app[data-kind="slides"] .proj-page .proj-doc,
+.proj-app[data-kind="slides"] .proj-page .ProseMirror { min-height: 0; }
+.proj-slide { aspect-ratio: 16 / 9; width: 100%; background: #fff; color: #111; padding: 3rem 3.25rem; margin: 0 0 1.25rem; box-shadow: 0 8px 30px rgba(15,23,42,.12); border-radius: 6px; overflow: hidden; box-sizing: border-box; }
+.proj-slide[data-layout="title"] { display: flex; flex-direction: column; justify-content: center; text-align: center; }
+.proj-slide[data-layout="two-col"] { columns: 2; column-gap: 2rem; }
+.proj-app[data-slide-theme="dark"] .proj-slide { background: #0f172a; color: #f8fafc; box-shadow: 0 8px 30px rgba(0,0,0,.45); }
+.proj-app[data-slide-theme="accent"] .proj-slide { background: #1e3a8a; color: #eff6ff; }
+.proj-app[data-slide-theme="muted"] .proj-slide { background: #f1f5f9; color: #0f172a; }
+.proj-app.is-presenting .proj-desk { padding: 0; background: #0b0d12; align-items: center; }
+.proj-app.is-presenting .proj-page { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
+.proj-app.is-presenting .proj-slide { display: none; margin: 0; width: min(100%, calc(100dvh * 16 / 9)); box-shadow: none; border-radius: 0; }
+.proj-app.is-presenting .proj-slide.is-current { display: block; }
+.proj-present-hud { position: absolute; bottom: 1rem; left: 50%; transform: translateX(-50%); display: flex; gap: .4rem; align-items: center; background: rgba(15,23,42,.7); color: #fff; padding: .3rem .5rem; border-radius: 999px; z-index: 8; }
+body.embed-project.proj-presenting .proj-present-hud { display: none; }
+
+.proj-sheet-placeholder { padding: 3rem 1.5rem; text-align: center; color: var(--muted); }
+
+@media (max-width: 860px) {
+  .proj-files { width: 168px; flex-basis: 168px; }
+}
+@media (max-width: 640px) {
+  .proj-app { flex-direction: column; }
+  .proj-files { width: 100%; flex-basis: auto; max-height: 30vh; border-right: 0; border-bottom: 1px solid var(--line); }
+}
+
+.proj-app[data-kind="sheet"] .proj-desk { padding: 0; justify-content: stretch; align-items: stretch; background: #fff; }
+.proj-app[data-kind="sheet"] .proj-page { width: 100%; min-height: 0; height: 100%; padding: 0; box-shadow: none; background: #fff; display: flex; }
+.proj-sheet-host, .proj-sheet-host .jexcel_container, .proj-sheet-host .jexcel { width: 100%; height: 100%; }
+.proj-app[data-kind="sheet"] .proj-page .proj-doc { min-height: 0; }

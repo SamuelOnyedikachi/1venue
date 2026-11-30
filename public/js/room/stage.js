@@ -144,6 +144,7 @@ export function createStage(R) {
       const want = (pick && sc.find((t) => t.id === pick)) || (autoScreen && sc.find((t) => t.id === autoScreen)) || sc[0];
       autoScreen = want.id; return ['screen:' + want.id];
     }
+    if (R.projectShare) return ['project:' + R.projectShare.projectId + ':' + (R.projectShare.fileId || '')];
     if (R.content) return ['content:' + R.content.type + ':' + (R.content.videoId || R.content.url) + ':' + R.content.remoteHolderId];
     if (R.timeline.slideshow || R.timelineView) return R.timeline.items.length ? ['timeline'] : null;
     if (R.scripture && R.scripture.mode === 'stage') return ['scripture:' + R.scripture.reference + ':' + R.scripture.at];
@@ -154,6 +155,27 @@ export function createStage(R) {
   function buildPresent(key) {
     presentCleanup && presentCleanup(); presentCleanup = null;
     present.replaceChildren(); present.dataset.kind = key.split(':')[0];
+    if (key.startsWith('project:')) {
+      const share = R.projectShare;
+      if (!share) return;
+      const fileBit = share.fileId ? `/f/${share.fileId}` : '';
+      const src = `/p/${encodeURIComponent(share.slug)}${fileBit}?meeting=${encodeURIComponent(R.code)}&embed=1`;
+      const iframe = h('iframe', { class: 'present-project', src, title: share.fileTitle || share.title || 'Project', allow: 'fullscreen' });
+      R._projectShareFrame = iframe;
+      iframe.addEventListener('load', () => {
+        try { iframe.contentWindow.postMessage({ type: 'project-present-goto', index: share.presentIndex || 0 }, location.origin); } catch (_) {}
+      });
+      const stop = R.isMod() ? closeBtn('Stop sharing', async () => {
+        try { await api(`/api/meeting/${R.code}/project-share`, { method: 'DELETE' }); } catch (_) {}
+        R.send('project-share-end', {});
+      }) : null;
+      present.append(
+        h('div', { class: 'present-head', 'data-group': 'content' }, I('fileText'), h('b', { class: 'grow ellipsis' }, share.fileTitle || share.title || 'Project'), h('span', { class: 'tiny muted' }, share.mode === 'editable' ? 'Editable' : 'View only'), stop),
+        h('div', { class: 'present-body' }, iframe),
+      );
+      presentCleanup = () => { if (R._projectShareFrame === iframe) R._projectShareFrame = null; };
+      return;
+    }
     if (key.startsWith('screen:')) {
       const t = tiles.get(key.slice(7) + ':screen');
       if (t) { present.append(t.el); t.el.classList.add('big'); }

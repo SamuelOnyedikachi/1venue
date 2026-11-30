@@ -56,3 +56,41 @@ export const CommentMark = Mark.create({
     return ['span', mergeAttributes(HTMLAttributes, { class: 'proj-comment-mark' }), 0];
   },
 });
+
+
+export const Slide = Node.create({
+  name: 'slide',
+  group: 'block',
+  content: 'block+',
+  defining: true,
+  isolating: true,
+  addAttributes() {
+    return {
+      layout: {
+        default: 'title-body',
+        parseHTML: (el) => el.getAttribute('data-layout') || 'title-body',
+        renderHTML: (attrs) => ({ 'data-layout': attrs.layout || 'title-body' }),
+      },
+    };
+  },
+  parseHTML() { return [{ tag: 'section[data-type="slide"]' }, { tag: 'div.proj-slide' }]; },
+  renderHTML({ HTMLAttributes }) {
+    return ['section', mergeAttributes(HTMLAttributes, { 'data-type': 'slide', class: 'proj-slide' }), 0];
+  },
+  addCommands() {
+    return {
+      setSlideLayout: (layout) => ({ commands }) => commands.updateAttributes(this.name, { layout }),
+      insertSlide: (layout = 'title-body') => ({ commands, state }) => {
+        const atEnd = state.selection.to >= state.doc.content.size - 2;
+        return commands.insertContentAt(atEnd ? state.doc.content.size : state.selection.to, {
+          type: this.name,
+          attrs: { layout },
+          content: [
+            { type: 'heading', attrs: { level: layout === 'title' ? 1 : 2 } },
+            { type: 'paragraph' },
+          ],
+        });
+      },
+    };
+  },
+});

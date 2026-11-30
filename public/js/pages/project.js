@@ -227,8 +227,42 @@ export async function mount(view, params) {
   let compareFrom = '', compareTo = '';
   let fromCombo = null, toCombo = null;
   let comments = data.comments || [];
+  let fileList = data.files || [];
+  let currentFile = data.file || fileList[0] || null;
+  if (params.fileId) {
+    const found = fileList.find((f) => Number(f.id) === Number(params.fileId));
+    if (found) currentFile = found;
+  }
+  if (currentFile && (data.file || currentFile.html != null)) {
+    snapshot = {
+      html: (data.file && data.file.html) || currentFile.html || snapshot.html,
+      text: (data.file && data.file.text) || currentFile.text || snapshot.text,
+      json: (data.file && data.file.json) || currentFile.json || '',
+    };
+  }
+  if (!params.fileId && !embed) {
+    try {
+      const last = Number(localStorage.getItem('proj-last-file:' + project.id) || 0);
+      const found = last && fileList.find((f) => Number(f.id) === last);
+      if (found) currentFile = found;
+    } catch (_) {}
+  }
+  if (currentFile) {
+    try { localStorage.setItem('proj-last-file:' + project.id, String(currentFile.id)); } catch (_) {}
+  }
+  if (currentFile && !embed && !params.fileId) {
+    try { history.replaceState(null, '', `/p/${project.slug}/f/${currentFile.id}${location.search || ''}`); } catch (_) {}
+  }
+  let presentIndex = Number((data.meetingShare && data.meetingShare.presentIndex) || 0) || 0;
+  let presenting = !!(embed && currentFile && currentFile.kind === 'slides');
 
-  const q = (path, opts) => api(`/api/projects/${project.id}${path}`, opts);
+  const q = (path, opts) => {
+    const extra = [];
+    if (currentFile) extra.push('file=' + encodeURIComponent(currentFile.id));
+    if (meeting && !/[?&]meeting=/.test(path)) extra.push('meeting=' + encodeURIComponent(meeting));
+    const join = extra.length ? (path.includes('?') ? '&' : '?') : '';
+    return api(`/api/projects/${project.id}${path}${join}${extra.join('&')}`, opts);
+  };
 
   const chromeStatus = h('span', { class: 'proj-status' }, saveState);
   const presence = h('div', { class: 'proj-presence' });
@@ -253,8 +287,8 @@ export async function mount(view, params) {
     },
   });
 
-  function pushSnapshot(html, text) {
-    snapshot = { html, text };
+  function pushSnapshot(html, text, json) {
+    snapshot = { html, text, json: json != null ? json : snapshot.json };
     saveState = 'Saving…';
     paintChrome();
     saveSoon();
@@ -283,7 +317,9 @@ export async function mount(view, params) {
   async function openCommitDialog(preset) {
     if (!canEdit) return;
     if (edApi) {
-      snapshot = { html: edApi.editor.getHTML(), text: edApi.editor.getText() };
+      snapshot = edApi.editor
+        ? { html: edApi.editor.getHTML(), text: edApi.editor.getText(), json: snapshot.json }
+        : { html: snapshot.html, text: edApi.exportCsv ? edApi.exportCsv() : snapshot.text, json: edApi.getJson ? JSON.stringify(edApi.getJson()) : snapshot.json };
       await q('/snapshot', { method: 'POST', body: snapshot }).catch(() => {});
     }
     commitDialog({
@@ -301,10 +337,12 @@ export async function mount(view, params) {
   async function doExport(format) {
     try {
       if (edApi && canEdit) {
-        snapshot = { html: edApi.editor.getHTML(), text: edApi.editor.getText() };
+        snapshot = edApi.editor
+          ? { html: edApi.editor.getHTML(), text: edApi.editor.getText(), json: snapshot.json }
+          : { html: snapshot.html, text: edApi.exportCsv ? edApi.exportCsv() : snapshot.text, json: edApi.getJson ? JSON.stringify(edApi.getJson()) : snapshot.json };
         await q('/snapshot', { method: 'POST', body: snapshot }).catch(() => {});
       }
-      const res = await fetch(`/api/projects/${project.id}/export?format=${format}`);
+      const res = await fetch(`/api/projects/${project.id}/export?format=${format}${currentFile ? `&file=${currentFile.id}` : ''}`);
       if (!res.ok) {
         let msg = `Couldn't export this project as ${format === 'docx' ? 'Word' : format.toUpperCase()}.`;
         try {
@@ -334,11 +372,24 @@ export async function mount(view, params) {
   const side = h('aside', { class: 'proj-side', hidden: true });
 
   function exportMenu(anchor) {
-    menu(anchor, [
-      { label: 'Word (.docx)', icon: 'file', run: () => doExport('docx') },
-      { label: 'PDF', icon: 'fileText', run: () => doExport('pdf') },
-      { label: 'Markdown (.md)', icon: 'fileText', run: () => doExport('md') },
-    ]);
+    const items = currentFile && currentFile.kind === 'sheet'
+      ? [
+        { label: 'Excel (.xlsx)', icon: 'table', run: () => doExport('xlsx') },
+        { label: 'CSV', icon: 'table', run: () => doExport('csv') },
+        { label: 'PDF', icon: 'fileText', run: () => doExport('pdf') },
+      ]
+      : currentFile && currentFile.kind === 'slides'
+        ? [
+          { label: 'PDF', icon: 'fileText', run: () => doExport('pdf') },
+          { label: 'PowerPoint (.pptx)', icon: 'presentation', run: () => doExport('pptx') },
+        ]
+        : [
+          { label: 'Word (.docx)', icon: 'file', run: () => doExport('docx') },
+          { label: 'PDF', icon: 'fileText', run: () => doExport('pdf') },
+          { label: 'Markdown (.md)', icon: 'fileText', run: () => doExport('md') },
+        ];
+    items.push({ label: 'All files (.zip)', icon: 'download', run: () => doExport('zip') });
+    menu(anchor, items);
   }
 
   const moreBtn = h('button', {
@@ -434,6 +485,222 @@ export async function mount(view, params) {
   let ribbon = h('div');
   const sticky = h('div', { class: 'proj-sticky' }, chrome, ribbon);
   col.append(sticky, desk, foot);
+
+  const filesRail = h('nav', { class: 'proj-files', 'aria-label': 'Project files' });
+  const slideBar = h('div', { class: 'proj-slide-bar', hidden: true });
+  sticky.append(slideBar);
+  const presentHud = h('div', { class: 'proj-present-hud', hidden: true });
+  desk.style.position = 'relative';
+  desk.append(presentHud);
+  app.dataset.kind = (currentFile && currentFile.kind) || 'doc';
+  app.dataset.slideTheme = (currentFile && currentFile.theme) || 'light';
+
+  const KIND_ICON = { doc: 'fileText', sheet: 'table', slides: 'presentation' };
+  const KIND_LABEL = { doc: 'Document', sheet: 'Spreadsheet', slides: 'Presentation' };
+
+  function fileUrl(id) { return `/p/${project.slug}/f/${id}`; }
+
+  function paintFiles() {
+    const head = h('div', { class: 'proj-files-head' },
+      h('span', { class: 'grow' }, 'Files'),
+      canEdit ? h('button', { class: 'icon-btn', type: 'button', 'data-tip': 'New file', 'aria-label': 'New file', html: icon('plus', { size: 16 }), onclick: (e) => {
+        e.stopPropagation();
+        menu(e.currentTarget, [
+          { label: 'Document', icon: 'fileText', run: () => createKind('doc') },
+          { label: 'Spreadsheet', icon: 'table', run: () => createKind('sheet') },
+          { label: 'Presentation', icon: 'presentation', run: () => createKind('slides') },
+        ]);
+      } }) : null,
+    );
+    const list = h('div', { class: 'proj-files-list' });
+    for (const f of fileList) {
+      const btn = h('button', {
+        class: 'proj-file' + (currentFile && Number(currentFile.id) === Number(f.id) ? ' on' : ''),
+        type: 'button',
+        onclick: () => openFile(f.id),
+      }, h('span', { class: 'i', html: icon(KIND_ICON[f.kind] || 'file', { size: 14 }) }), h('span', { class: 'proj-file-name', title: f.title }, f.title || KIND_LABEL[f.kind] || 'Untitled'));
+      if (canEdit) {
+        btn.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          menu(btn, [
+            { label: 'Rename', icon: 'fileText', run: () => renameFile(f) },
+            { label: 'Move to trash', icon: 'trash', run: () => trashFile(f) },
+          ]);
+        });
+      }
+      list.append(btn);
+    }
+    const footEl = h('div', { class: 'proj-files-foot' },
+      h('button', { class: 'btn ghost sm', type: 'button', html: icon('trash', { size: 14 }) + ' Trash', onclick: showTrash }),
+    );
+    filesRail.replaceChildren(head, list, footEl);
+  }
+
+  async function createKind(kind) {
+    try {
+      const r = await q('/files', { method: 'POST', body: { kind } });
+      fileList = (fileList || []).concat([r.file]);
+      await openFile(r.file.id);
+      toast(`${KIND_LABEL[kind] || 'File'} created`, { icon: 'check', ms: 1200 });
+    } catch (e) { toastErr(e); }
+  }
+
+  async function renameFile(f) {
+    const name = prompt('File name', f.title || '');
+    if (name == null) return;
+    try {
+      const r = await q(`/files/${f.id}`, { method: 'PATCH', body: { title: name } });
+      const i = fileList.findIndex((x) => Number(x.id) === Number(f.id));
+      if (i >= 0) fileList[i] = { ...fileList[i], ...r.file };
+      if (currentFile && Number(currentFile.id) === Number(f.id)) currentFile = { ...currentFile, ...r.file };
+      paintFiles();
+    } catch (e) { toastErr(e); }
+  }
+
+  async function trashFile(f) {
+    if (!(await confirmDlg(`Move “${f.title}” to the trash? You can restore it later.`, { ok: 'Move to trash' }))) return;
+    try {
+      await q(`/files/${f.id}`, { method: 'DELETE' });
+      fileList = fileList.filter((x) => Number(x.id) !== Number(f.id));
+      if (currentFile && Number(currentFile.id) === Number(f.id)) {
+        currentFile = fileList[0] || null;
+        if (currentFile) await openFile(currentFile.id);
+      } else paintFiles();
+    } catch (e) { toastErr(e); }
+  }
+
+  async function showTrash() {
+    const s = sheet({ title: 'Trash', icon: 'trash', group: 'content' });
+    let rows = [];
+    try { rows = (await q('/files?trash=1')).files || []; } catch (e) { toastErr(e); }
+    if (!rows.length) {
+      s.body.append(h('p', { class: 'muted' }, 'Trash is empty.'));
+      return;
+    }
+    for (const f of rows) {
+      s.body.append(h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '.5rem', marginBottom: '.5rem' } },
+        h('div', null, h('b', null, f.title), h('div', { class: 'tiny muted' }, KIND_LABEL[f.kind] || f.kind)),
+        canEdit ? h('button', { class: 'btn sm', type: 'button', onclick: async () => {
+          try {
+            const r = await q(`/files/${f.id}/restore`, { method: 'POST' });
+            fileList.push(r.file);
+            paintFiles();
+            s.close();
+            toast('File restored', { icon: 'check', ms: 1200 });
+          } catch (e) { toastErr(e); }
+        } }, 'Restore') : null,
+      ));
+    }
+  }
+
+  function applyPresent(index) {
+    const els = (edApi && edApi.slideEls && edApi.slideEls()) || [...pageEl.querySelectorAll('.proj-slide, section[data-type="slide"]')];
+    if (!els.length) return;
+    presentIndex = Math.max(0, Math.min(els.length - 1, Number(index) || 0));
+    els.forEach((el, i) => el.classList.toggle('is-current', i === presentIndex));
+    presentHud.replaceChildren(
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Previous slide', html: icon('chevronLeft', { size: 16 }), onclick: () => applyPresent(presentIndex - 1) }),
+      h('span', null, `${presentIndex + 1} / ${els.length}`),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Next slide', html: icon('chevronRight', { size: 16 }), onclick: () => applyPresent(presentIndex + 1) }),
+    );
+    if (embed) {
+      try { window.parent.postMessage({ type: 'project-present', index: presentIndex }, '*'); } catch (_) {}
+    }
+  }
+
+  function setPresenting(on) {
+    presenting = !!on;
+    document.body.classList.toggle('proj-presenting', presenting);
+    app.classList.toggle('is-presenting', presenting);
+    presentHud.hidden = !presenting || !!embed;
+    if (presenting) {
+      applyPresent(presentIndex);
+      setProjectFullscreen(true).catch(() => {});
+    } else {
+      [...pageEl.querySelectorAll('.is-current')].forEach((el) => el.classList.remove('is-current'));
+    }
+    paintSlideBar();
+  }
+
+  function paintSlideBar() {
+    const isSlides = currentFile && currentFile.kind === 'slides';
+    slideBar.hidden = !isSlides;
+    if (!isSlides) return;
+    const theme = h('select', { 'aria-label': 'Theme', onchange: async () => {
+      try {
+        await q(`/files/${currentFile.id}`, { method: 'PATCH', body: { theme: theme.value } });
+        currentFile.theme = theme.value;
+        app.dataset.slideTheme = theme.value;
+      } catch (e) { toastErr(e); }
+    } },
+      ...[['light', 'Light'], ['dark', 'Dark'], ['accent', 'Accent'], ['muted', 'Muted']].map(([v, l]) => h('option', { value: v, selected: (currentFile.theme || 'light') === v }, l)),
+    );
+    const layout = h('select', { 'aria-label': 'Layout', onchange: () => edApi && edApi.setSlideLayout && edApi.setSlideLayout(layout.value) },
+      ...[['title', 'Title'], ['title-body', 'Title and body'], ['two-col', 'Two columns'], ['blank', 'Blank'], ['image-text', 'Image and text']].map(([v, l]) => h('option', { value: v }, l)),
+    );
+    slideBar.replaceChildren(
+      canEdit ? h('button', { class: 'btn sm', type: 'button', onclick: () => edApi && edApi.insertSlide && edApi.insertSlide('title-body') }, 'Add slide') : null,
+      canEdit ? layout : null,
+      canEdit ? theme : null,
+      h('button', { class: 'btn sm primary', type: 'button', onclick: () => setPresenting(!presenting) }, presenting ? 'Exit present' : 'Present'),
+    );
+  }
+
+  async function openFile(id, { fromRoute = false } = {}) {
+    if (currentFile && Number(currentFile.id) === Number(id) && edApi) return;
+    if (edApi && canEdit) {
+      try {
+        snapshot = edApi.editor
+          ? { html: edApi.editor.getHTML(), text: edApi.editor.getText(), json: snapshot.json }
+          : { html: snapshot.html, text: edApi.exportCsv ? edApi.exportCsv() : snapshot.text, json: edApi.getJson ? JSON.stringify(edApi.getJson()) : snapshot.json };
+        await q('/snapshot', { method: 'POST', body: snapshot });
+      } catch (_) {}
+    }
+    try { if (edApi) edApi.destroy(); } catch (_) {}
+    edApi = null;
+    pageEl.replaceChildren();
+    try {
+      const r = await api(`/api/projects/${project.id}?file=${id}${meeting ? `&meeting=${encodeURIComponent(meeting)}` : ''}`);
+      currentFile = r.file;
+      fileList = r.files || fileList;
+      comments = r.comments || [];
+      uncommitted = r.uncommitted || { changes: 0 };
+      snapshot = { html: (currentFile && currentFile.html) || '', text: (currentFile && currentFile.text) || '', json: (currentFile && currentFile.json) || '' };
+    } catch (e) { toastErr(e); return; }
+    app.dataset.kind = (currentFile && currentFile.kind) || 'doc';
+    app.dataset.slideTheme = (currentFile && currentFile.theme) || 'light';
+    if (currentFile) {
+      try { localStorage.setItem('proj-last-file:' + project.id, String(currentFile.id)); } catch (_) {}
+    }
+    if (!fromRoute && !embed && currentFile) {
+      try { history.pushState(null, '', fileUrl(currentFile.id) + (location.search || '')); } catch (_) {}
+    }
+    paintFiles();
+    paintSlideBar();
+    paintChrome();
+    try { await bootEditor(); } catch (e) { console.error(e); }
+  }
+
+  function onPresentKey(e) {
+    if (!presenting) return;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === ' ') {
+      e.preventDefault(); applyPresent(presentIndex + 1);
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'PageUp') {
+      e.preventDefault(); applyPresent(presentIndex - 1);
+    } else if (e.key === 'Escape') {
+      setPresenting(false);
+    }
+  }
+  document.addEventListener('keydown', onPresentKey);
+  const onPresentMessage = (e) => {
+    const d = e && e.data;
+    if (!d || typeof d !== 'object') return;
+    if (d.type === 'project-present-goto' && currentFile && currentFile.kind === 'slides') {
+      setPresenting(true);
+      applyPresent(d.index);
+    }
+  };
+  window.addEventListener('message', onPresentMessage);
 
   let mobileSheet = null;
 
@@ -747,6 +1014,13 @@ export async function mount(view, params) {
     const pad = (n) => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
+  function fileSelect() {
+    const prefer = fileList.find((f) => f.kind === 'slides') || currentFile || fileList[0];
+    return h('select', { class: 'input', 'aria-label': 'File' },
+      ...fileList.map((f) => h('option', { value: f.id, selected: prefer && Number(prefer.id) === Number(f.id) }, `${f.title} (${f.kind})`)),
+    );
+  }
+
   function scheduleSheet({ title, presentation = false }) {
     return new Promise((resolve) => {
       const when = h('input', { class: 'input', type: 'datetime-local', value: defaultWhen() });
@@ -754,14 +1028,17 @@ export async function mount(view, params) {
         h('input', { type: 'checkbox', name: 'public' }),
         h('span', { class: 'small' }, 'Make this presentation public (discoverable as an event)'),
       ) : null;
+      const fileEl = presentation && fileList.length ? fileSelect() : null;
       const s = sheet({ title, icon: presentation ? 'presentation' : 'calendar', onClose: () => resolve(null) });
       const submit = () => {
         const startsAt = when.value ? new Date(when.value).toISOString() : null;
         const visibility = vis && vis.querySelector('input').checked ? 'public' : 'unlisted';
+        const fileId = fileEl ? Number(fileEl.value) : undefined;
         s.close();
-        resolve({ startsAt, visibility, startNow: false });
+        resolve({ startsAt, visibility, startNow: false, fileId });
       };
       s.body.append(
+        fileEl ? h('label', { class: 'col', style: { gap: '.35rem' } }, h('span', { class: 'small muted' }, 'File'), fileEl) : null,
         h('label', { class: 'col', style: { gap: '.35rem' } }, h('span', { class: 'small muted' }, 'Starts'), when),
         vis,
         h('p', { class: 'tiny muted' }, presentation ? 'Attendees join as the audience. You can grant stage access once it starts. Presentations are unlisted unless you make them public.' : 'This opens a 1venue room for the project’s contributors.'),
@@ -797,13 +1074,15 @@ export async function mount(view, params) {
     if (needLogin()) return;
     const picked = await new Promise((resolve) => {
       const pub = h('input', { type: 'checkbox' });
+      const fileEl = fileList.length ? fileSelect() : null;
       const s = sheet({ title: 'Start presentation', icon: 'presentation', onClose: () => resolve(null) });
       s.body.append(
         h('p', { class: 'small' }, 'Attendees join as the audience. You can grant stage access once it starts.'),
+        fileEl ? h('label', { class: 'col', style: { gap: '.35rem' } }, h('span', { class: 'small muted' }, 'File'), fileEl) : null,
         h('label', { class: 'row gap-s', style: { alignItems: 'center' } }, pub, h('span', { class: 'small' }, 'Make it public (discoverable as an event). Default is unlisted.')),
         h('div', { class: 'row', style: { justifyContent: 'flex-end', marginTop: '1rem', gap: '.5rem' } },
           h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Cancel'),
-          h('button', { class: 'btn primary', type: 'button', onclick: () => { const v = pub.checked ? 'public' : 'unlisted'; s.close(); resolve({ visibility: v, startNow: true }); } }, 'Start'),
+          h('button', { class: 'btn primary', type: 'button', onclick: () => { const v = pub.checked ? 'public' : 'unlisted'; s.close(); resolve({ visibility: v, startNow: true, fileId: fileEl ? Number(fileEl.value) : undefined }); } }, 'Start'),
         ),
       );
     });
@@ -1033,25 +1312,109 @@ export async function mount(view, params) {
     } catch (e) { toastErr(e); }
   }
 
+  async function importSheetCsv() {
+    const input = h('input', { type: 'file', accept: '.csv,text/csv,text/plain' });
+    input.onchange = async () => {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      const text = await file.text();
+      try {
+        const parsed = edApi && edApi.importCsv && edApi.importCsv(text);
+        if (parsed && parsed.truncated) toast('Imported up to 1,000 rows and 50 columns', { icon: 'alert' });
+        else toast('CSV imported', { icon: 'check', ms: 1200 });
+      } catch (e) { toastErr(e); }
+    };
+    input.click();
+  }
+
+  async function importSheetXlsx() {
+    const input = h('input', { type: 'file', accept: '.xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    input.onchange = async () => {
+      const file = input.files && input.files[0];
+      if (!file || !currentFile) return;
+      const buf = new Uint8Array(await file.arrayBuffer());
+      let binary = '';
+      for (const b of buf) binary += String.fromCharCode(b);
+      const base64 = btoa(binary);
+      try {
+        const r = await q(`/files/${currentFile.id}/import`, { method: 'POST', body: { format: 'xlsx', base64 } });
+        snapshot = { html: '', text: (r.file && r.file.text) || '', json: (r.file && r.file.json) || '' };
+        if (edApi && edApi.importCsv) edApi.importCsv((r.file && r.file.text) || '');
+        if (r.truncated) toast('Imported up to 1,000 rows and 50 columns', { icon: 'alert' });
+        else toast('Excel file imported', { icon: 'check', ms: 1200 });
+      } catch (e) { toastErr(e); }
+    };
+    input.click();
+  }
+
   async function bootEditor() {
     const ver = (document.querySelector('script[src*="/js/app.js"]')?.getAttribute('src') || '').split('v=')[1] || '';
     const { createProjectEditor } = await import(`/vendor/project-editor/index.js?v=${ver}`);
     const user = state.user || { displayName: 'Visitor' };
-    let token = null, documentName = null, color = '#2563eb';
-    let avatarUrl = user.avatarUrl || user.avatar_url || null;
-    if (canEdit) {
+    const kind = (currentFile && currentFile.kind) || 'doc';
+    if (kind === 'sheet') {
+      const { createProjectSheet } = await import(`/vendor/project-editor/index.js?v=${ver}`);
+      const user = state.user || { displayName: 'Visitor' };
+      let token = null, documentName = null, color = '#2563eb';
+      let avatarUrl = user.avatarUrl || user.avatar_url || null;
       try {
         const t = await q(`/collab-token${meeting ? `?meeting=${encodeURIComponent(meeting)}` : ''}`);
-        token = t.token; documentName = t.document; color = t.color; canEdit = t.canEdit;
+        token = t.token; documentName = t.document; color = t.color;
+        if (embed) canEdit = false;
+        else if (t.canEdit != null) canEdit = t.canEdit;
         if (t.avatarUrl || t.avatar_url) avatarUrl = t.avatarUrl || t.avatar_url;
+        if (!canEdit && !embed) { token = null; documentName = null; }
       } catch (_) {}
+      let allowSave = false;
+      edApi = await createProjectSheet(pageEl, {
+        token, documentName, canEdit, follow: !!embed,
+        user: { name: user.displayName || user.display_name || user.username || 'You', color, avatarUrl },
+        json: snapshot.json || '',
+        onStatus: (st) => { if (st === 'connected') saveState = 'Live'; else if (st === 'connecting') saveState = 'Connecting…'; paintChrome(); },
+        onAwareness: (people) => {
+          presence.replaceChildren(...people.slice(0, 8).map((p) => avatar(p.name, p.avatarUrl || p.avatar || p.avatar_url || null, 'sm')));
+          presence.title = people.map((p) => p.name).join(', ');
+        },
+        onUpdate: ({ text, json, words: w, chars: c }) => {
+          words = w; chars = c;
+          if (canEdit && allowSave) pushSnapshot('', text, json);
+          foot.querySelector('.words').textContent = `${w} cell${w === 1 ? '' : 's with values'} · ${c} characters`;
+        },
+      });
+      allowSave = true;
+      const nextRibbon = h('div', { class: 'proj-ribbon' },
+        canEdit ? h('button', { class: 'btn sm', type: 'button', onclick: importSheetCsv }, 'Import CSV') : h('span', { class: 'rib-lab' }, 'View only'),
+        canEdit ? h('button', { class: 'btn sm', type: 'button', onclick: importSheetXlsx }, 'Import Excel') : null,
+        h('button', { class: 'btn sm', type: 'button', onclick: () => {
+          const csv = edApi && edApi.exportCsv ? edApi.exportCsv() : '';
+          const blob = new Blob([csv], { type: 'text/csv' });
+          const a = h('a', { href: URL.createObjectURL(blob), download: `${(currentFile && currentFile.title) || 'sheet'}.csv` });
+          document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+        } }, 'Export CSV'),
+      );
+      ribbon.replaceWith(nextRibbon);
+      ribbon = nextRibbon;
+      paintSlideBar();
+      return;
     }
+    let token = null, documentName = null, color = '#2563eb';
+    let avatarUrl = user.avatarUrl || user.avatar_url || null;
+    try {
+      const t = await q(`/collab-token${meeting ? `?meeting=${encodeURIComponent(meeting)}` : ''}`);
+      token = t.token; documentName = t.document; color = t.color;
+      if (t.canEdit != null && !embed) canEdit = t.canEdit;
+      if (embed && kind === 'sheet') canEdit = false;
+      if (t.avatarUrl || t.avatar_url) avatarUrl = t.avatarUrl || t.avatar_url;
+      if (!canEdit && !embed) { token = null; documentName = null; }
+    } catch (_) {}
     let allowSave = false;
     edApi = await createProjectEditor(pageEl, {
       token, documentName, canEdit,
+      kind,
+      follow: !!embed,
       user: { name: user.displayName || user.display_name || user.username || 'You', color, avatarUrl },
       html: snapshot.html,
-      placeholder: 'Start writing, or paste from Word or Google Docs…',
+      placeholder: kind === 'slides' ? 'Add a title…' : 'Start writing, or paste from Word or Google Docs…',
       onStatus: (st) => { if (st === 'connected') saveState = 'Live'; else if (st === 'connecting') saveState = 'Connecting…'; paintChrome(); },
       onAwareness: (people) => {
         presence.replaceChildren(...people.slice(0, 8).map((p) => avatar(p.name, p.avatarUrl || p.avatar || p.avatar_url || null, 'sm')));
@@ -1075,6 +1438,11 @@ export async function mount(view, params) {
     ribbon = nextRibbon;
     edApi.editor.on('selectionUpdate', () => ribbon.sync && ribbon.sync());
     edApi.editor.on('transaction', () => ribbon.sync && ribbon.sync());
+    paintSlideBar();
+    if (kind === 'slides' && (presenting || embed)) {
+      setPresenting(true);
+      applyPresent(presentIndex);
+    }
   }
 
   // Join request banner for public visitors
@@ -1085,7 +1453,9 @@ export async function mount(view, params) {
     ));
   }
 
-  app.replaceChildren(...banners, col, side);
+  app.replaceChildren(...banners, filesRail, col, side);
+  paintFiles();
+  paintSlideBar();
   if (params.tab) toggleSide(params.tab);
   paintChrome();
   try { await bootEditor(); } catch (e) {
@@ -1093,12 +1463,13 @@ export async function mount(view, params) {
   }
   const visibleText = () => String((edApi && edApi.editor && edApi.editor.getText()) || pageEl.innerText || '').replace(/\s+/g, '');
   const isLive = !!(edApi && edApi.provider);
+  const isSheet = !!(edApi && edApi.kind === 'sheet') || (currentFile && currentFile.kind === 'sheet');
   // Never setContent into a collaborative document — Yjs already has the truth
   // after sync. Viewers can still fall back to the saved snapshot.
-  if (!isLive && snapshot.html && !visibleText()) {
+  if (!isSheet && !isLive && snapshot.html && !visibleText()) {
     try { if (edApi) edApi.setContent(snapshot.html); } catch (_) {}
   }
-  if (!isLive && snapshot.html && !visibleText()) {
+  if (!isSheet && !isLive && snapshot.html && !visibleText()) {
     try { if (edApi) edApi.destroy(); } catch (_) {}
     edApi = null;
     pageEl.replaceChildren();
@@ -1120,9 +1491,19 @@ export async function mount(view, params) {
       view.className = 'main';
       document.body.classList.remove('embed-project');
       document.body.classList.remove('proj-focus');
+      document.body.classList.remove('proj-presenting');
       document.removeEventListener('fullscreenchange', onFsChange);
       document.removeEventListener('keydown', onFsKey);
+      document.removeEventListener('keydown', onPresentKey);
+      window.removeEventListener('message', onPresentMessage);
       try { if (document.fullscreenElement) document.exitFullscreen(); } catch (_) {}
+    },
+    holds(path) {
+      return path === `/p/${project.slug}` || path.startsWith(`/p/${project.slug}/f/`);
+    },
+    async update(next) {
+      const id = Number(next && next.fileId) || 0;
+      if (id && (!currentFile || id !== Number(currentFile.id))) await openFile(id, { fromRoute: true });
     },
   };
 }

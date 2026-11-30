@@ -127,6 +127,25 @@ async function ensureSnapshot(row) {
   return { ...row, latest_snapshot_html: html, latest_snapshot_text: text };
 }
 
+async function ensureFileSnapshot(file) {
+  if (!file) return file;
+  const head = await latestCommit(file.project_id, file.id);
+  if (meaningfulHtml(file.latest_snapshot_html) || meaningfulHtml(file.latest_snapshot_text) || meaningfulHtml(file.latest_snapshot_json)) {
+    if (head && isRepeatOf(file.latest_snapshot_text, head.plain_text)) {
+      const html = head.html || '';
+      const text = head.plain_text || '';
+      await require('./files').updateFile(file.project_id, file.id, { html, text });
+      return { ...file, latest_snapshot_html: html, latest_snapshot_text: text };
+    }
+    return file;
+  }
+  if (!head || !(meaningfulHtml(head.html) || meaningfulHtml(head.plain_text))) return file;
+  const html = head.html || '';
+  const text = head.plain_text || '';
+  await require('./files').updateFile(file.project_id, file.id, { html, text });
+  return { ...file, latest_snapshot_html: html, latest_snapshot_text: text };
+}
+
 function shapeProject(row, extras = {}) {
   if (!row) return null;
   return {
@@ -322,6 +341,7 @@ async function create({ ownerId, title, description = '', visibility = 'private'
     [project.id, ownerId, colorFor(ownerId)]
   );
   await q(`INSERT INTO project_documents (project_id, data) VALUES ($1, NULL)`, [project.id]);
+  await require('./files').createFile(project.id, { kind: 'doc', title: name });
   const owner = await one('SELECT display_name AS owner_name, username AS owner_username, avatar_url AS owner_avatar FROM users WHERE id=$1', [ownerId]);
   return shapeProject({ ...project, ...owner }, { role: 'owner' });
 }
@@ -553,20 +573,51 @@ async function pendingRequest(projectId, userId) {
   );
 }
 
-async function saveDocument(projectId, data) {
+async function saveDocument(projectId, data, fileId) {
   await q(
     `INSERT INTO project_documents (project_id, data, updated_at) VALUES ($1,$2,NOW())
      ON CONFLICT (project_id) DO UPDATE SET data=EXCLUDED.data, updated_at=NOW()`,
     [projectId, data]
   );
+  const files = require('./files');
+  let fid = fileId ? Number(fileId) : 0;
+  if (!fid) {
+    const f = await files.defaultFile(projectId);
+    fid = f && f.id;
+  }
+  if (fid) await files.saveFileDocument(fid, data);
 }
 
-async function loadDocument(projectId) {
+async function loadDocument(projectId, fileId) {
+  const files = require('./files');
+  let fid = fileId ? Number(fileId) : 0;
+  if (!fid) {
+    const f = await files.defaultFile(projectId);
+    fid = f && f.id;
+  }
+  if (fid) {
+    const data = await files.loadFileDocument(fid);
+    if (data) return data;
+  }
   const row = await one('SELECT data FROM project_documents WHERE project_id=$1', [projectId]);
   return row && row.data ? row.data : null;
 }
 
-async function latestCommit(projectId) {
+function fileClause(fileId, param) {
+  if (!fileId) return { sql: '', params: [] };
+  return { sql: ` AND c.file_id=$${param}`, params: [Number(fileId)] };
+}
+
+async function latestCommit(projectId, fileId) {
+  if (fileId) {
+    return one(
+      `SELECT c.*, ${USER_COLS}
+         FROM project_commits c JOIN users u ON u.id=c.author_id
+        WHERE c.project_id=$1 AND c.file_id=$2
+        ORDER BY c.id DESC LIMIT 1`,
+      [projectId, Number(fileId)]
+    );
+  }
   return one(
     `SELECT c.*, ${USER_COLS}
        FROM project_commits c JOIN users u ON u.id=c.author_id
@@ -592,12 +643,15 @@ async function getCommit(projectId, idOrHash) {
   return row;
 }
 
-async function listCommits(projectId, { limit = 200, q = '' } = {}) {
+async function listCommits(projectId, { limit = 200, q = '', fileId = null } = {}) {
   const cap = Math.min(500, Math.max(1, Number(limit) || 200));
   const query = String(q || '').trim();
+  const fid = fileId ? Number(fileId) : 0;
+  const fileSql = fid ? ' AND c.file_id=$' + (query ? '4' : '3') : '';
   let rows;
   if (query) {
     const like = `%${query.replace(/[%_\\]/g, '')}%`;
+    const params = fid ? [projectId, cap, like, fid] : [projectId, cap, like];
     rows = await many(
       `SELECT c.*, ${USER_COLS}
          FROM project_commits c JOIN users u ON u.id=c.author_id
@@ -608,19 +662,20 @@ async function listCommits(projectId, { limit = 200, q = '' } = {}) {
             OR c.hash ILIKE $3
             OR u.display_name ILIKE $3
             OR u.username ILIKE $3
-          )
+          )${fileSql}
         ORDER BY c.id DESC
         LIMIT $2`,
-      [projectId, cap, like]
+      params
     );
   } else {
+    const params = fid ? [projectId, cap, fid] : [projectId, cap];
     rows = await many(
       `SELECT c.*, ${USER_COLS}
          FROM project_commits c JOIN users u ON u.id=c.author_id
-        WHERE c.project_id=$1
+        WHERE c.project_id=$1${fileSql}
         ORDER BY c.id DESC
         LIMIT $2`,
-      [projectId, cap]
+      params
     );
   }
   return rows.map((r) => shapeCommit(r));
@@ -629,12 +684,29 @@ async function listCommits(projectId, { limit = 200, q = '' } = {}) {
 const COMPARE_LATEST = new Set(['latest', 'head', 'current']);
 const COMPARE_WORKING = new Set(['working', 'working-copy', 'working_copy', 'uncommitted']);
 
-async function resolveCompareRef(projectId, ref) {
+async function resolveCompareRef(projectId, ref, fileId) {
   const raw = String(ref || '').trim();
   if (!raw) return null;
   const key = raw.toLowerCase();
-  if (COMPARE_LATEST.has(key)) return latestCommit(projectId);
+  if (COMPARE_LATEST.has(key)) return latestCommit(projectId, fileId);
   if (COMPARE_WORKING.has(key)) {
+    if (fileId) {
+      const f = await require('./files').getFileRow(projectId, fileId);
+      if (!f) return null;
+      return {
+        id: 0,
+        hash: 'working',
+        message: 'Working copy',
+        description: '',
+        plain_text: f.latest_snapshot_text || '',
+        html: f.latest_snapshot_html || '',
+        author_id: null,
+        author_name: 'Working copy',
+        author_username: '',
+        author_avatar: null,
+        created_at: f.updated_at,
+      };
+    }
     const row = await one('SELECT * FROM projects WHERE id=$1', [projectId]);
     if (!row) return null;
     return {
@@ -654,27 +726,39 @@ async function resolveCompareRef(projectId, ref) {
   return getCommit(projectId, raw);
 }
 
-async function createCommit({ projectId, authorId, message, description = '', html = '', text = '', snapshot = null, parentId = null }) {
+async function createCommit({ projectId, authorId, message, description = '', html = '', text = '', snapshot = null, parentId = null, fileId = null, json = null }) {
+  const files = require('./files');
+  let fid = fileId ? Number(fileId) : 0;
+  if (!fid) {
+    const f = await files.defaultFile(projectId);
+    fid = f && f.id;
+  }
   const msg = String(message || '').trim().slice(0, 160) || 'Update';
   const desc = String(description || '').trim().slice(0, 2000);
   const parent = parentId
     ? await one('SELECT * FROM project_commits WHERE id=$1 AND project_id=$2', [parentId, projectId])
-    : await latestCommit(projectId);
+    : await latestCommit(projectId, fid);
   const before = parent ? parent.plain_text || '' : '';
   const after = String(text || '');
   const d = diffLines(before, after);
   const hash = await uniqueHash();
   const row = await one(
     `INSERT INTO project_commits
-       (project_id, author_id, hash, message, description, parent_id, snapshot, html, plain_text, additions, deletions)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+       (project_id, author_id, hash, message, description, parent_id, snapshot, html, plain_text, additions, deletions, file_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
      RETURNING *`,
-    [projectId, authorId, hash, msg, desc, parent ? parent.id : null, snapshot, String(html || ''), after, d.additions, d.deletions]
+    [projectId, authorId, hash, msg, desc, parent ? parent.id : null, snapshot, String(html || ''), after, d.additions, d.deletions, fid || null]
   );
-  await q(
-    `UPDATE projects SET latest_snapshot_html=$2, latest_snapshot_text=$3, updated_at=NOW() WHERE id=$1`,
-    [projectId, String(html || ''), after]
-  );
+  if (fid) {
+    const patch = { html: String(html || ''), text: after };
+    if (json != null) patch.json = json;
+    await files.updateFile(projectId, fid, patch);
+  } else {
+    await q(
+      `UPDATE projects SET latest_snapshot_html=$2, latest_snapshot_text=$3, updated_at=NOW() WHERE id=$1`,
+      [projectId, String(html || ''), after]
+    );
+  }
   const full = await getCommit(projectId, row.id);
   return shapeCommit(full, { includeText: false });
 }
@@ -734,14 +818,25 @@ async function activeShare(code) {
   );
 }
 
-async function shareInMeeting({ code, historyId, projectId, mode, sharedBy }) {
-  const m = mode === 'editable' ? 'editable' : 'readonly';
+async function shareInMeeting({ code, historyId, projectId, mode, sharedBy, fileId = null, presentIndex = 0 }) {
+  const files = require('./files');
+  const file = await files.pickPresentationFile(projectId, fileId);
+  const fid = file && file.id;
+  // Sheets are view/follow only in v1, even if the host asked for editable.
+  const wantEdit = mode === 'editable' && (!file || file.kind !== 'sheet');
+  const m = wantEdit ? 'editable' : 'readonly';
   await q(`UPDATE meeting_project_shares SET ended_at=NOW() WHERE code=$1 AND ended_at IS NULL`, [code]);
   return one(
-    `INSERT INTO meeting_project_shares (code, history_id, project_id, mode, shared_by)
-     VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-    [code, historyId || null, projectId, m, sharedBy]
+    `INSERT INTO meeting_project_shares (code, history_id, project_id, mode, shared_by, file_id, present_index)
+     VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+    [code, historyId || null, projectId, m, sharedBy, fid || null, Math.max(0, Number(presentIndex) || 0)]
   );
+}
+
+async function updateSharePresent(code, presentIndex) {
+  const idx = Math.max(0, Number(presentIndex) || 0);
+  await q(`UPDATE meeting_project_shares SET present_index=$2 WHERE code=$1 AND ended_at IS NULL`, [code, idx]);
+  return activeShare(code);
 }
 
 async function endShare(code) {
@@ -749,16 +844,23 @@ async function endShare(code) {
 }
 
 
-async function listComments(projectId) {
+async function listComments(projectId, fileId) {
+  const fid = fileId ? Number(fileId) : 0;
   const rows = await many(
-    `SELECT c.*, u.display_name, u.username, u.avatar_url
-       FROM project_comments c JOIN users u ON u.id=c.user_id
-      WHERE c.project_id=$1
-      ORDER BY c.id`,
-    [projectId]
+    fid
+      ? `SELECT c.*, u.display_name, u.username, u.avatar_url
+           FROM project_comments c JOIN users u ON u.id=c.user_id
+          WHERE c.project_id=$1 AND (c.file_id=$2 OR c.file_id IS NULL)
+          ORDER BY c.id`
+      : `SELECT c.*, u.display_name, u.username, u.avatar_url
+           FROM project_comments c JOIN users u ON u.id=c.user_id
+          WHERE c.project_id=$1
+          ORDER BY c.id`,
+    fid ? [projectId, fid] : [projectId]
   );
   return rows.map((r) => ({
     id: Number(r.id),
+    fileId: r.file_id ? Number(r.file_id) : null,
     markId: r.mark_id,
     quote: r.quote || '',
     body: r.body,
@@ -769,14 +871,14 @@ async function listComments(projectId) {
   }));
 }
 
-async function addComment(projectId, userId, { markId, quote = '', body }) {
+async function addComment(projectId, userId, { markId, quote = '', body, fileId = null }) {
   const text = String(body || '').trim().slice(0, 2000);
   if (!text) throw Object.assign(new Error('Write a comment'), { status: 400, expose: true });
   const row = await one(
-    `INSERT INTO project_comments (project_id, user_id, mark_id, quote, body) VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-    [projectId, userId, String(markId || crypto.randomBytes(6).toString('hex')).slice(0, 40), String(quote || '').slice(0, 500), text]
+    `INSERT INTO project_comments (project_id, user_id, mark_id, quote, body, file_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+    [projectId, userId, String(markId || crypto.randomBytes(6).toString('hex')).slice(0, 40), String(quote || '').slice(0, 500), text, fileId ? Number(fileId) : null]
   );
-  const [c] = await listComments(projectId).then((all) => all.filter((x) => x.id === Number(row.id)));
+  const [c] = await listComments(projectId, fileId).then((all) => all.filter((x) => x.id === Number(row.id)));
   return c;
 }
 
@@ -797,7 +899,7 @@ async function removeComment(projectId, commentId, userId, isOwner) {
 }
 
 module.exports = {
-  tidyExcerpt, meaningfulHtml, ensureSnapshot, normalizeText,
+  tidyExcerpt, meaningfulHtml, ensureSnapshot, ensureFileSnapshot, normalizeText,
   ROLES, colorFor, shapeProject, shapeMember, shapeCommit,
   uniqueSlug, uniqueRandomSlug, isCanonicalSlug, randomSlug, rememberAlias, ensureCanonicalSlug,
   membership, getBySlugOrId, canRead, canEdit, canManage,
@@ -809,7 +911,7 @@ module.exports = {
   saveDocument, loadDocument,
   latestCommit, getCommit, listCommits, resolveCompareRef, createCommit, compareCommits, uncommittedDiff,
   listMedia, addMedia, getMedia, removeMedia,
-  activeShare, shareInMeeting, endShare,
+  activeShare, shareInMeeting, updateSharePresent, endShare,
   listComments, addComment, resolveComment, removeComment,
   tx, q, one, many,
 };

@@ -534,6 +534,19 @@ Object.assign(Room.prototype, {
     this.tools = buildTools(this);
     this.panel = createPanel(this);
     this.stageR = createStage(this);
+    if (!this._projectPresentBound) {
+      this._projectPresentBound = true;
+      window.addEventListener('message', (e) => {
+        if (e.origin && e.origin !== location.origin) return;
+        const d = e.data;
+        if (!d || d.type !== 'project-present' || !this.projectShare) return;
+        if (!this.isMod || !this.isMod()) return;
+        const idx = Number(d.index) || 0;
+        if (this.projectShare.presentIndex === idx) return;
+        this.projectShare.presentIndex = idx;
+        this.send('project-share-present', { index: idx });
+      });
+    }
     this.buildUi();
     trackLiveMeeting(this);
     this.connectWs();
@@ -685,6 +698,15 @@ Object.assign(Room.prototype, {
     this.rafC = requestAnimationFrame(() => { if (!this.alive) return; this.stageR.render(); this.stageR.paintAll(); this.panel.refresh(); this.paintHead(); refreshBar(); });
   },
   renderStage(force) { this.stageR.render(force); },
+  renderProjectShare() {
+    this.stageR && this.stageR.render(true);
+    const frame = this._projectShareFrame;
+    const share = this.projectShare;
+    if (frame && frame.contentWindow && share) {
+      try { frame.contentWindow.postMessage({ type: 'project-present-goto', index: share.presentIndex || 0 }, location.origin); } catch (_) {}
+    }
+  },
+
   cycleLayout(dir = 1) { const L = ['grid', 'spotlight', 'speaker', 'screenshare']; this.setLayout(L[(L.indexOf(this.layout) + dir + 4) % 4]); },
   setLayout(l, { fromHost = false } = {}) {
     if (this.security?.forceLayout && !this.isMod() && !fromHost) {

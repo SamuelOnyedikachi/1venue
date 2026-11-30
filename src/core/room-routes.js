@@ -340,8 +340,21 @@ module.exports = async function handle(req, res, parsed) {
             const pdata = require('../features/projects/data');
             const projectRow = await pdata.getBySlugOrId(projectId);
             if (projectRow) {
-              const row = await pdata.shareInMeeting({ code, historyId, projectId: projectRow.id, mode: 'readonly', sharedBy: authUser.id });
-              meeting.projectShare = { id: Number(row.id), projectId: Number(projectRow.id), slug: projectRow.slug, title: projectRow.title, mode: 'readonly', sharedBy: authUser.id };
+              const files = require('../features/projects/files');
+              const file = await files.pickPresentationFile(projectRow.id, event.projectFileId || event.project_file_id);
+              const row = await pdata.shareInMeeting({ code, historyId, projectId: projectRow.id, mode: 'readonly', sharedBy: authUser.id, fileId: file && file.id });
+              meeting.projectShare = {
+                id: Number(row.id),
+                projectId: Number(projectRow.id),
+                slug: projectRow.slug,
+                title: projectRow.title,
+                mode: 'readonly',
+                sharedBy: authUser.id,
+                fileId: file && file.id,
+                fileKind: file && file.kind,
+                fileTitle: file && file.title,
+                presentIndex: 0,
+              };
             }
           } catch (e) { console.warn('[project share on start]', e.message); }
         }

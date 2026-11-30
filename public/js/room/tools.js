@@ -1,5 +1,5 @@
 // Tool views for the room panel (rendered inside panels.js → Tools).
-import { h, esc, api, toast, toastErr, copy, download, md, uploadFile, timeAgo, debounce, fmtDur, reportClientError, deckKind, DECK_HELP } from '../ui.js';
+import { h, esc, api, toast, toastErr, copy, download, md, uploadFile, timeAgo, debounce, fmtDur, reportClientError, deckKind, DECK_HELP, sheet } from '../ui.js';
 import { state } from '../app.js';
 import { icon } from '../icons.js';
 import { translationSelect, versesEl, refLabel, makeListenBtn } from '../pages/bible.js';
@@ -695,9 +695,32 @@ export function buildTools(R) {
       }
       async function shareProject(p, mode) {
         try {
-          const r = await api(`/api/meeting/${R.code}/project-share`, { method: 'POST', body: { projectId: p.id, mode } });
+          let fileId;
+          try {
+            const rec = await api(`/api/projects/${p.id}`);
+            const files = rec.files || [];
+            if (files.length > 1) {
+              const picked = await new Promise((resolve) => {
+                const prefer = files.find((f) => f.kind === 'slides') || files[0];
+                const sel = h('select', { class: 'input', 'aria-label': 'File' },
+                  ...files.map((f) => h('option', { value: f.id, selected: Number(prefer.id) === Number(f.id) }, `${f.title} (${f.kind})`)));
+                const s = sheet({ title: 'Choose a file to share', icon: 'fileText', onClose: () => resolve(null) });
+                s.body.append(
+                  h('p', { class: 'small' }, 'Everyone in the meeting will see this file.'),
+                  sel,
+                  h('div', { class: 'row', style: { justifyContent: 'flex-end', marginTop: '1rem', gap: '.5rem' } },
+                    h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Cancel'),
+                    h('button', { class: 'btn primary', type: 'button', onclick: () => { const id = Number(sel.value); s.close(); resolve(id); } }, 'Share'),
+                  ),
+                );
+              });
+              if (picked == null) return;
+              fileId = picked;
+            } else if (files[0]) fileId = files[0].id;
+          } catch (_) {}
+          const r = await api(`/api/meeting/${R.code}/project-share`, { method: 'POST', body: { projectId: p.id, mode, fileId } });
           R.projectShare = r.share;
-          R.send('project-share', { projectId: p.id, mode });
+          R.send('project-share', { projectId: p.id, mode, fileId });
           if (R.renderProjectShare) R.renderProjectShare({ open: true });
           toast('Project shared', { icon: 'fileText', group: 'content' });
         } catch (e) { toastErr(e); }

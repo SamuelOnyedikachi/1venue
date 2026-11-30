@@ -1,4 +1,5 @@
 const data = require('./data');
+const files = require('./files');
 const invites = require('./invites');
 const projectMeetings = require('./meetings');
 const collab = require('./collab');
@@ -22,6 +23,7 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
   async function load(ctx, idOrSlug, { auth = false } = {}) {
     const projectRow = await data.ensureSnapshot(await data.getBySlugOrId(idOrSlug));
     if (!projectRow) throw httpError(404, 'Project not found');
+    await files.ensureProjectFiles(projectRow);
     const user = auth ? await requireUser(ctx.req, ctx.res) : await getAuthUser(ctx.req, ctx.res);
     const member = user ? await data.membership(projectRow.id, user.id) : null;
     const shareCode = ctx.url.searchParams.get('meeting') || ctx.url.searchParams.get('share') || '';
@@ -41,6 +43,35 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
   }
   function requireManage(ctxPack) {
     if (!ctxPack.canManage) throw httpError(403, 'Only the owner can do that');
+  }
+
+  async function currentFile(ctx, ctxp, body) {
+    const raw = (body && (body.fileId || body.file)) || ctx.url.searchParams.get('file') || ctx.url.searchParams.get('fileId');
+    const file = await files.resolveFile(ctxp.project.id, raw ? Number(raw) : 0, { includeSnapshot: true });
+    if (raw && !file) throw httpError(404, 'File not found');
+    return file;
+  }
+
+  function snapOf(file, row) {
+    if (!file) return row;
+    return { ...row, latest_snapshot_html: file.html || '', latest_snapshot_text: file.text || '', updated_at: file.updatedAt };
+  }
+
+  function shapeShare(row, file, extra = {}) {
+    if (!row) return null;
+    return {
+      id: row.id ? Number(row.id) : undefined,
+      projectId: Number(row.project_id || (extra.project && extra.project.id) || extra.projectId),
+      slug: row.slug || (extra.project && extra.project.slug),
+      title: row.title || (extra.project && extra.project.title),
+      mode: row.mode,
+      code: row.code,
+      fileId: (file && file.id) || (row.file_id ? Number(row.file_id) : null),
+      fileKind: (file && file.kind) || extra.fileKind || null,
+      fileTitle: (file && file.title) || extra.fileTitle || null,
+      presentIndex: Number(row.present_index || extra.presentIndex || 0) || 0,
+      sharedBy: extra.sharedBy || row.shared_by || null,
+    };
   }
 
   route('GET', '/api/projects', async (ctx) => {
@@ -134,18 +165,22 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
 
   route('GET', '/api/projects/([^/]+)', async (ctx, [id]) => {
     const ctxp = await load(ctx, id);
-    const [members, head, uncommitted, comments] = await Promise.all([
+    const file = await currentFile(ctx, ctxp);
+    const fileList = await files.listFiles(ctxp.project.id);
+    const snap = snapOf(file, ctxp.row);
+    const [members, head, comments] = await Promise.all([
       data.members(ctxp.project.id),
-      data.latestCommit(ctxp.project.id),
-      Promise.resolve(null),
-      data.listComments(ctxp.project.id),
+      data.latestCommit(ctxp.project.id, file && file.id),
+      data.listComments(ctxp.project.id, file && file.id),
     ]);
     const pending = ctxp.user && !ctxp.member && ctxp.project.visibility === 'public'
       ? await data.pendingRequest(ctxp.project.id, ctxp.user.id)
       : null;
-    const diff = data.uncommittedDiff(ctxp.row, head);
+    const diff = data.uncommittedDiff(snap, head);
     return {
       project: ctxp.project,
+      files: fileList,
+      file,
       members,
       canEdit: ctxp.canEdit,
       canManage: ctxp.canManage,
@@ -153,7 +188,7 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
       uncommitted: { additions: diff.additions, deletions: diff.deletions, changes: diff.changes },
       comments,
       joinRequested: !!(pending && pending.status === 'pending'),
-      meetingShare: ctxp.meetingShare ? { mode: ctxp.meetingShare.mode, code: ctxp.meetingShare.code } : null,
+      meetingShare: ctxp.meetingShare ? shapeShare(ctxp.meetingShare, file ? await files.getFile(ctxp.project.id, ctxp.meetingShare.file_id) : null) : null,
     };
   });
 
@@ -161,10 +196,15 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     const ctxp = await load(ctx, id, { auth: true });
     const b = (await ctx.body().catch(() => ({}))) || {};
     const patch = {};
-    if (b.html != null || b.text != null) {
+    if (b.html != null || b.text != null || b.json != null) {
       requireEdit(ctxp);
-      if (b.html != null) patch.html = b.html;
-      if (b.text != null) patch.text = b.text;
+      const file = await currentFile(ctx, ctxp, b);
+      if (file) {
+        await files.updateFile(ctxp.project.id, file.id, { html: b.html, text: b.text, json: b.json });
+      } else {
+        if (b.html != null) patch.html = b.html;
+        if (b.text != null) patch.text = b.text;
+      }
     }
     if (b.title != null || b.description != null || b.visibility != null) {
       requireManage(ctxp);
@@ -179,7 +219,7 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
   route('POST', '/api/projects/([^/]+)/excerpt', async (ctx, [id]) => {
     const ctxp = await load(ctx, id, { auth: true });
     requireManage(ctxp);
-    const text = String(ctxp.row.latest_snapshot_text || '').trim();
+    const text = String(await files.allText(ctxp.project.id) || ctxp.row.latest_snapshot_text || '').trim();
     if (!text && !data.meaningfulHtml(ctxp.row.latest_snapshot_html)) {
       throw httpError(400, 'Write some content first, then generate an excerpt');
     }
@@ -217,15 +257,23 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     const ctxp = await load(ctx, id, { auth: true });
     requireEdit(ctxp);
     const b = (await ctx.body().catch(() => ({}))) || {};
-    if (!data.meaningfulHtml(b.html) && !String(b.text || '').trim() && data.meaningfulHtml(ctxp.row.latest_snapshot_html)) {
-      const head = await data.latestCommit(ctxp.project.id);
-      const diff = data.uncommittedDiff(ctxp.row, head);
-      return { ok: true, updatedAt: ctxp.row.updated_at, uncommitted: { additions: diff.additions, deletions: diff.deletions, changes: diff.changes }, kept: true };
+    const file = await currentFile(ctx, ctxp, b);
+    const snap = snapOf(file, ctxp.row);
+    const hasJson = !!(b.json != null && String(b.json).trim() && require('./sheet-csv').sheetToText(b.json).trim());
+    if (!data.meaningfulHtml(b.html) && !String(b.text || '').trim() && !hasJson && data.meaningfulHtml(snap.latest_snapshot_html || snap.latest_snapshot_text)) {
+      const head = await data.latestCommit(ctxp.project.id, file && file.id);
+      const diff = data.uncommittedDiff(snap, head);
+      return { ok: true, updatedAt: snap.updated_at, uncommitted: { additions: diff.additions, deletions: diff.deletions, changes: diff.changes }, kept: true, fileId: file && file.id };
     }
-    const project = await data.update(ctxp.project.id, { html: b.html, text: b.text });
-    const head = await data.latestCommit(ctxp.project.id);
-    const diff = data.uncommittedDiff({ ...ctxp.row, latest_snapshot_html: b.html, latest_snapshot_text: b.text }, head);
-    return { ok: true, updatedAt: project && project.updated_at, uncommitted: { additions: diff.additions, deletions: diff.deletions, changes: diff.changes } };
+    if (file) {
+      await files.updateFile(ctxp.project.id, file.id, { html: b.html, text: b.text, json: b.json });
+    } else {
+      await data.update(ctxp.project.id, { html: b.html, text: b.text });
+    }
+    const next = file ? await files.getFile(ctxp.project.id, file.id, { includeSnapshot: true }) : null;
+    const head = await data.latestCommit(ctxp.project.id, file && file.id);
+    const diff = data.uncommittedDiff({ latest_snapshot_html: b.html, latest_snapshot_text: b.text }, head);
+    return { ok: true, updatedAt: (next && next.updatedAt) || undefined, uncommitted: { additions: diff.additions, deletions: diff.deletions, changes: diff.changes }, fileId: file && file.id };
   });
 
   route('GET', '/api/projects/([^/]+)/collab-token', async (ctx, [id]) => {
@@ -235,15 +283,30 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     const avatarUrl = (ctxp.user && (ctxp.user.avatarUrl || ctxp.user.avatar_url))
       || (ctxp.member && (ctxp.member.avatarUrl || ctxp.member.avatar_url))
       || null;
+    const file = await currentFile(ctx, ctxp);
+    // Sheets in a meeting share are view/follow only.
+    let canEdit = ctxp.canEdit;
+    if (file && file.kind === 'sheet' && ctxp.meetingShare) canEdit = false;
     const token = collab.signToken({
       projectId: ctxp.project.id,
+      fileId: file && file.id,
       userId: ctxp.user && ctxp.user.id,
-      canEdit: ctxp.canEdit,
+      canEdit,
       name,
       color,
       avatarUrl,
     });
-    return { token, document: `project:${ctxp.project.id}`, canEdit: ctxp.canEdit, color, name, avatarUrl, expiresIn: 7200 };
+    return {
+      token,
+      document: file ? `file:${file.id}` : `project:${ctxp.project.id}`,
+      canEdit,
+      color,
+      name,
+      avatarUrl,
+      expiresIn: 7200,
+      fileId: file && file.id,
+      kind: file && file.kind,
+    };
   });
 
   route('GET', '/api/projects/([^/]+)/members', async (ctx, [id]) => {
@@ -304,7 +367,8 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     const ctxp = await load(ctx, id, { auth: true });
     if (!ctxp.canEdit) throw httpError(403, 'Only contributors can schedule a presentation');
     const b = (await ctx.body().catch(() => ({}))) || {};
-    return projectMeetings.schedulePresentation(ctxp.project, ctxp.user, b);
+    const file = await files.pickPresentationFile(ctxp.project.id, b.fileId || b.file);
+    return projectMeetings.schedulePresentation(ctxp.project, ctxp.user, { ...b, fileId: file && file.id });
   });
 
   route('POST', '/api/projects/([^/]+)/meetings', async (ctx, [id]) => {
@@ -358,11 +422,12 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
 
   route('GET', '/api/projects/([^/]+)/commits', async (ctx, [id]) => {
     const ctxp = await load(ctx, id);
+    const file = await currentFile(ctx, ctxp);
     const qstr = ctx.url.searchParams.get('q') || '';
     const limit = Number(ctx.url.searchParams.get('limit')) || 200;
-    const commits = await data.listCommits(ctxp.project.id, { limit, q: qstr });
-    const head = await data.latestCommit(ctxp.project.id);
-    const uncommitted = data.uncommittedDiff(ctxp.row, head);
+    const commits = await data.listCommits(ctxp.project.id, { limit, q: qstr, fileId: file && file.id });
+    const head = await data.latestCommit(ctxp.project.id, file && file.id);
+    const uncommitted = data.uncommittedDiff(snapOf(file, ctxp.row), head);
     return { commits, uncommitted: { additions: uncommitted.additions, deletions: uncommitted.deletions, changes: uncommitted.changes } };
   });
 
@@ -370,24 +435,29 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     const ctxp = await load(ctx, id, { auth: true });
     requireEdit(ctxp);
     const b = (await ctx.body().catch(() => ({}))) || {};
-    const snapshot = await data.loadDocument(ctxp.project.id);
+    const file = await currentFile(ctx, ctxp, b);
+    const snapshot = await data.loadDocument(ctxp.project.id, file && file.id);
+    const snap = snapOf(file, ctxp.row);
     const commit = await data.createCommit({
       projectId: ctxp.project.id,
       authorId: ctxp.user.id,
+      fileId: file && file.id,
       message: b.message,
       description: b.description,
-      html: b.html != null ? b.html : ctxp.row.latest_snapshot_html,
-      text: b.text != null ? b.text : ctxp.row.latest_snapshot_text,
+      html: b.html != null ? b.html : snap.latest_snapshot_html,
+      text: b.text != null ? b.text : snap.latest_snapshot_text,
+      json: b.json,
       snapshot,
     });
-    return { commit };
+    return { commit, fileId: file && file.id };
   });
 
   route('GET', '/api/projects/([^/]+)/uncommitted', async (ctx, [id]) => {
     const ctxp = await load(ctx, id);
-    const head = await data.latestCommit(ctxp.project.id);
-    const d = data.uncommittedDiff(ctxp.row, head);
-    return { additions: d.additions, deletions: d.deletions, changes: d.changes, truncated: d.truncated, lines: d.lines, against: head ? data.shapeCommit(head) : null };
+    const file = await currentFile(ctx, ctxp);
+    const head = await data.latestCommit(ctxp.project.id, file && file.id);
+    const d = data.uncommittedDiff(snapOf(file, ctxp.row), head);
+    return { additions: d.additions, deletions: d.deletions, changes: d.changes, truncated: d.truncated, lines: d.lines, against: head ? data.shapeCommit(head) : null, fileId: file && file.id };
   });
 
   route('GET', '/api/projects/([^/]+)/compare', async (ctx, [id]) => {
@@ -395,8 +465,9 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     const fromRef = ctx.url.searchParams.get('from') || ctx.url.searchParams.get('a');
     const toRef = ctx.url.searchParams.get('to') || ctx.url.searchParams.get('b');
     if (!fromRef || !toRef) throw httpError(400, 'Choose two versions to compare');
-    const a = await data.resolveCompareRef(ctxp.project.id, fromRef);
-    const b = await data.resolveCompareRef(ctxp.project.id, toRef);
+    const file = await currentFile(ctx, ctxp);
+    const a = await data.resolveCompareRef(ctxp.project.id, fromRef, file && file.id);
+    const b = await data.resolveCompareRef(ctxp.project.id, toRef, file && file.id);
     if (!a || !b) throw httpError(404, 'Commit not found');
     return data.compareCommits(a, b);
   });
@@ -418,17 +489,19 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     const row = await data.getCommit(ctxp.project.id, hash);
     if (!row) throw httpError(404, 'Commit not found');
     const b = (await ctx.body().catch(() => ({}))) || {};
-    if (row.snapshot) await data.saveDocument(ctxp.project.id, row.snapshot);
+    const fileId = row.file_id || (await currentFile(ctx, ctxp, b) || {}).id;
+    if (row.snapshot) await data.saveDocument(ctxp.project.id, row.snapshot, fileId);
     const commit = await data.createCommit({
       projectId: ctxp.project.id,
       authorId: ctxp.user.id,
+      fileId,
       message: b.message || `Restore to ${String(row.hash).slice(0, 7)}`,
       description: b.description || `Restored the project to “${row.message}” (${String(row.hash).slice(0, 7)}).`,
       html: row.html,
       text: row.plain_text,
       snapshot: row.snapshot,
     });
-    await collab.closeDocument(ctxp.project.id);
+    await collab.closeDocument(ctxp.project.id, fileId);
     return { commit, html: row.html, text: row.plain_text };
   });
 
@@ -437,25 +510,27 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     requireEdit(ctxp);
     const row = await data.getCommit(ctxp.project.id, hash);
     if (!row) throw httpError(404, 'Commit not found');
+    const fileId = row.file_id || (await currentFile(ctx, ctxp) || {}).id;
     const parent = row.parent_id ? await data.getCommit(ctxp.project.id, row.parent_id) : null;
-    const head = await data.latestCommit(ctxp.project.id);
+    const head = await data.latestCommit(ctxp.project.id, fileId);
     const source = parent || { html: '', plain_text: '', snapshot: null };
     const b = (await ctx.body().catch(() => ({}))) || {};
     if (head && Number(head.id) !== Number(row.id) && (ctxp.row.latest_snapshot_text || '') !== (row.plain_text || '')) {
       // Only a clean revert of the current version; otherwise restore the parent of this commit.
     }
-    if (source.snapshot) await data.saveDocument(ctxp.project.id, source.snapshot);
-    else if (!parent) await data.saveDocument(ctxp.project.id, null);
+    if (source.snapshot) await data.saveDocument(ctxp.project.id, source.snapshot, fileId);
+    else if (!parent) await data.saveDocument(ctxp.project.id, null, fileId);
     const commit = await data.createCommit({
       projectId: ctxp.project.id,
       authorId: ctxp.user.id,
+      fileId,
       message: b.message || `Revert ${String(row.hash).slice(0, 7)}`,
       description: b.description || `Reverted “${row.message}” (${String(row.hash).slice(0, 7)}).`,
       html: source.html || '',
       text: source.plain_text || '',
       snapshot: source.snapshot || null,
     });
-    await collab.closeDocument(ctxp.project.id);
+    await collab.closeDocument(ctxp.project.id, fileId);
     return { commit, html: source.html || '', text: source.plain_text || '' };
   });
 
@@ -506,14 +581,16 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
 
   route('GET', '/api/projects/([^/]+)/comments', async (ctx, [id]) => {
     const ctxp = await load(ctx, id);
-    return { comments: await data.listComments(ctxp.project.id) };
+    const file = await currentFile(ctx, ctxp);
+    return { comments: await data.listComments(ctxp.project.id, file && file.id), fileId: file && file.id };
   });
 
   route('POST', '/api/projects/([^/]+)/comments', async (ctx, [id]) => {
     const ctxp = await load(ctx, id, { auth: true });
     if (!ctxp.member && !ctxp.canEdit) throw httpError(403, 'Join this project to comment');
     const b = (await ctx.body().catch(() => ({}))) || {};
-    const comment = await data.addComment(ctxp.project.id, ctxp.user.id, b);
+    const file = await currentFile(ctx, ctxp, b);
+    const comment = await data.addComment(ctxp.project.id, ctxp.user.id, { ...b, fileId: file && file.id });
     return { comment };
   });
 
@@ -531,11 +608,56 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     return { ok: true };
   });
 
+
+  route('POST', '/api/projects/([^/]+)/files/(\\d+)/import', async (ctx, [id, fid]) => {
+    const ctxp = await load(ctx, id, { auth: true });
+    requireEdit(ctxp);
+    const file = await files.getFile(ctxp.project.id, Number(fid), { includeSnapshot: true });
+    if (!file) throw httpError(404, 'File not found');
+    const b = (await ctx.body().catch(() => ({}))) || {};
+    const format = String(b.format || 'csv').toLowerCase();
+    let json, truncated = false;
+    if (format === 'xlsx' || format === 'xls') {
+      const raw = Buffer.from(String(b.base64 || b.data || ''), 'base64');
+      if (!raw.length) throw httpError(400, 'Choose an Excel file to import');
+      const parsed = await require('./sheet-xlsx').fromXlsx(raw);
+      json = parsed;
+      truncated = !!parsed.truncated;
+    } else {
+      const parsed = require('./sheet-csv').parseCsv(b.text || b.csv || '');
+      json = parsed;
+      truncated = !!parsed.truncated;
+    }
+    const text = require('./sheet-csv').sheetToText(json);
+    const next = await files.updateFile(ctxp.project.id, file.id, { json: JSON.stringify({ rows: json.rows, cols: json.cols, data: json.data }), text, html: '' });
+    return { file: next, truncated };
+  });
+
   route('GET', '/api/projects/([^/]+)/export', async (ctx, [id]) => {
     const ctxp = await load(ctx, id);
     const format = ctx.url.searchParams.get('format') || 'pdf';
     try {
-      const out = await exportProject({ ...ctxp.project, html: ctxp.row.latest_snapshot_html, text: ctxp.row.latest_snapshot_text }, format);
+      const wantZip = String(format).toLowerCase() === 'zip';
+      const file = wantZip ? null : await currentFile(ctx, ctxp);
+      const snap = snapOf(file, ctxp.row);
+      let packFiles = [];
+      if (wantZip) {
+        const list = await files.listFiles(ctxp.project.id);
+        for (const f of list) {
+          const full = await files.getFile(ctxp.project.id, f.id, { includeSnapshot: true });
+          if (full) packFiles.push(full);
+        }
+      }
+      const out = await exportProject({
+        ...ctxp.project,
+        title: (file && file.title) || ctxp.project.title,
+        html: snap.latest_snapshot_html,
+        text: snap.latest_snapshot_text,
+        json: file && file.json,
+        kind: (file && file.kind) || 'doc',
+        theme: file && file.theme,
+        files: packFiles,
+      }, format);
       const inline = ctx.url.searchParams.get('download') === '0';
       return fileResponse(out.raw, out.type, out.filename, inline);
     } catch (e) {
@@ -559,10 +681,64 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     return { u, meeting };
   }
 
+
+  route('GET', '/api/projects/([^/]+)/files', async (ctx, [id]) => {
+    const ctxp = await load(ctx, id);
+    const trash = ctx.url.searchParams.get('trash') === '1' || ctx.url.searchParams.get('trash') === 'true';
+    return { files: await files.listFiles(ctxp.project.id, { trash }) };
+  });
+
+  route('POST', '/api/projects/([^/]+)/files', async (ctx, [id]) => {
+    const ctxp = await load(ctx, id, { auth: true });
+    requireEdit(ctxp);
+    const b = (await ctx.body().catch(() => ({}))) || {};
+    if (b.kind && !files.KINDS.has(b.kind)) throw httpError(400, 'Choose a document, spreadsheet, or presentation');
+    const file = await files.createFile(ctxp.project.id, b);
+    return { file };
+  });
+
+  route('POST', '/api/projects/([^/]+)/files/reorder', async (ctx, [id]) => {
+    const ctxp = await load(ctx, id, { auth: true });
+    requireEdit(ctxp);
+    const b = (await ctx.body().catch(() => ({}))) || {};
+    return { files: await files.reorderFiles(ctxp.project.id, b.ids || b.files) };
+  });
+
+  route('GET', '/api/projects/([^/]+)/files/(\\d+)', async (ctx, [id, fid]) => {
+    const ctxp = await load(ctx, id);
+    const file = await files.getFile(ctxp.project.id, Number(fid), { includeSnapshot: true, includeDeleted: true });
+    if (!file) throw httpError(404, 'File not found');
+    return { file };
+  });
+
+  route('PATCH', '/api/projects/([^/]+)/files/(\\d+)', async (ctx, [id, fid]) => {
+    const ctxp = await load(ctx, id, { auth: true });
+    requireEdit(ctxp);
+    const b = (await ctx.body().catch(() => ({}))) || {};
+    const file = await files.updateFile(ctxp.project.id, Number(fid), b);
+    return { file };
+  });
+
+  route('DELETE', '/api/projects/([^/]+)/files/(\\d+)', async (ctx, [id, fid]) => {
+    const ctxp = await load(ctx, id, { auth: true });
+    requireEdit(ctxp);
+    await files.softDeleteFile(ctxp.project.id, Number(fid));
+    await collab.closeDocument(ctxp.project.id, Number(fid));
+    return { ok: true };
+  });
+
+  route('POST', '/api/projects/([^/]+)/files/(\\d+)/restore', async (ctx, [id, fid]) => {
+    const ctxp = await load(ctx, id, { auth: true });
+    requireEdit(ctxp);
+    const file = await files.restoreFile(ctxp.project.id, Number(fid));
+    return { file };
+  });
+
   route('GET', '/api/meeting/([A-Za-z0-9-]+)/project-share', async (ctx, [code]) => {
     const share = await data.activeShare(code);
     if (!share) return { share: null };
-    return { share: { projectId: Number(share.project_id), slug: share.slug, title: share.title, mode: share.mode, code: share.code } };
+    const file = share.file_id ? await files.getFile(share.project_id, share.file_id) : await files.pickPresentationFile(share.project_id);
+    return { share: shapeShare(share, file, { projectId: share.project_id }) };
   });
 
   route('POST', '/api/meeting/([A-Za-z0-9-]+)/project-share', async (ctx, [code]) => {
@@ -572,12 +748,25 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     if (!projectRow) throw httpError(404, 'Project not found');
     const member = await data.membership(projectRow.id, u.id);
     if (!data.canRead(projectRow, member, {})) throw httpError(403, 'You cannot share a project you cannot open');
+    const file = await files.pickPresentationFile(projectRow.id, b.fileId || b.file);
     const mode = b.mode === 'editable' ? 'editable' : 'readonly';
-    const row = await data.shareInMeeting({ code, historyId: meeting.historyId || null, projectId: projectRow.id, mode, sharedBy: u.id });
-    const share = { id: Number(row.id), projectId: Number(projectRow.id), slug: projectRow.slug, title: projectRow.title, mode, sharedBy: u.id };
+    const row = await data.shareInMeeting({ code, historyId: meeting.historyId || null, projectId: projectRow.id, mode, sharedBy: u.id, fileId: file && file.id, presentIndex: b.presentIndex });
+    const share = shapeShare({ ...row, slug: projectRow.slug, title: projectRow.title }, file, { project: projectRow, sharedBy: u.id });
     meeting.projectShare = share;
     try { require('../../rooms/store').broadcast(code, { type: 'project-share', share }); } catch (_) {}
     return { share };
+  });
+
+  route('POST', '/api/meeting/([A-Za-z0-9-]+)/project-share/present', async (ctx, [code]) => {
+    const { meeting } = await requireMeetingMod(ctx, code);
+    const b = (await ctx.body().catch(() => ({}))) || {};
+    const row = await data.updateSharePresent(code, b.index ?? b.presentIndex);
+    if (!row) throw httpError(404, 'No project is being shared');
+    const file = row.file_id ? await files.getFile(row.project_id, row.file_id) : null;
+    const share = shapeShare(row, file, { presentIndex: b.index ?? b.presentIndex });
+    meeting.projectShare = { ...(meeting.projectShare || {}), ...share, presentIndex: share.presentIndex };
+    try { require('../../rooms/store').broadcast(code, { type: 'project-share-present', presentIndex: share.presentIndex, share: meeting.projectShare }); } catch (_) {}
+    return { share: meeting.projectShare };
   });
 
   route('DELETE', '/api/meeting/([A-Za-z0-9-]+)/project-share', async (ctx, [code]) => {

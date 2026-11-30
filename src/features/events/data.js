@@ -48,6 +48,7 @@ function eventOut(r) {
     rsvped: r.rsvped != null ? !!r.rsvped : undefined,
     historyId: r.meeting_history_id || null,
     projectId: r.project_id ? Number(r.project_id) : null,
+    projectFileId: r.project_file_id ? Number(r.project_file_id) : null,
     createdAt: r.created_at,
   };
 }

@@ -72,7 +72,7 @@ describe('out12 account menu', () => {
   });
 
   it('bumps the cache versions', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v106-2026-11-30'/);
-    assert.match(read('public/index.html'), /app\.css\?v=92/);
+    assert.match(read('public/sw.js'), /VERSION = 'v107-2026-11-30'/);
+    assert.match(read('public/index.html'), /app\.css\?v=93/);
   });
 });

@@ -147,6 +147,7 @@ const ROUTES = [
   [/^\/materials\/(\d+)\/?$/, () => import('./pages/material.js'), 'id'],
   [/^\/projects\/?$/, () => import('./pages/projects.js')],
   [/^\/p\/invite\/([A-Za-z0-9_-]+)\/?$/, () => import('./pages/project-invite.js'), 'token'],
+  [/^\/p\/([\w-]+)\/f\/(\d+)\/?$/, () => import('./pages/project.js'), ['slug', 'fileId']],
   [/^\/p\/([\w-]+)\/?$/, () => import('./pages/project.js'), 'slug'],
   [/^\/dashboard\/?$/, () => import('./pages/dashboard.js')],
   [/^\/a\/([a-f0-9]{32,})\/?$/, () => import('./pages/attendance.js'), 'token'],
@@ -255,7 +256,8 @@ async function route() {
   for (const [re, load, extra] of ROUTES) {
     const m = path.match(re); if (!m) continue;
     const params = Object.fromEntries(new URLSearchParams(location.search));
-    if (typeof extra === 'string') params[extra] = decodeURIComponent(m[1]); else if (extra) Object.assign(params, extra);
+    if (Array.isArray(extra)) extra.forEach((k, i) => { if (m[i + 1] != null) params[k] = decodeURIComponent(m[i + 1]); });
+    else if (typeof extra === 'string') params[extra] = decodeURIComponent(m[1]); else if (extra) Object.assign(params, extra);
     if (currentPage && typeof currentPage.update === 'function' && currentPage.holds && currentPage.holds(path, params)) {
       state.route = { path, params, mod: state.route && state.route.mod };
       highlightNav(path);

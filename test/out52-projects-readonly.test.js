@@ -14,15 +14,15 @@ const HTML = `<h1>Lagos Design Circle Conference</h1><p>A one-day gathering in L
 describe('read-only project snapshot, nav badge, and create plus', () => {
   it('does not attach Yjs for viewers and cache-busts the editor bundle', () => {
     const entry = read('scripts/project-editor-src/entry.js');
-    assert.match(entry, /bindCollab = !!\(token && documentName && canEdit\)/);
+    assert.match(entry, /bindCollab = !!\(token && documentName && \(canEdit \|\| follow\)\)/);
     assert.ok(!entry.includes('applyLive'), 'viewers must not apply an empty live document over the snapshot');
     assert.match(entry, /content: bindCollab \? undefined : \(html \|\| ''\)/);
     const page = read('public/js/pages/project.js');
     assert.match(page, /vendor\/project-editor\/index\.js\?v=/);
     assert.match(page, /if \(canEdit\) \{/);
     assert.match(page, /doc\.innerHTML = snapshot\.html/);
-    assert.match(read('public/sw.js'), /VERSION = 'v106-2026-11-30'/);
-    assert.match(read('public/index.html'), /app\.js\?v=92/);
+    assert.match(read('public/sw.js'), /VERSION = 'v107-2026-11-30'/);
+    assert.match(read('public/index.html'), /app\.js\?v=93/);
   });
 
   it('treats empty markup as meaningless and restores a snapshot from the latest commit', () => {
