@@ -1,7 +1,7 @@
 /* tooltip (single floating node, coloured by function group) */
 #tip {
   position: fixed;
-  z-index: 1000;
+  z-index: 2030;
   pointer-events: none;
   padding: 0.38rem 0.62rem;
   border-radius: 10px;

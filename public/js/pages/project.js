@@ -5,12 +5,11 @@ import { navigate, requireLogin, setPageTitle, state, loginUrl } from '../app.js
 import { createCommitCombobox, specialCompareOptions } from './project-compare.js';
 
 const FONTS = [
-  ['Calibri, "Segoe UI", Inter, sans-serif', 'Calibri'],
+  ['Inter, var(--font), sans-serif', 'Inter'],
   ['Arial, Helvetica, sans-serif', 'Arial'],
   ['Georgia, "Times New Roman", serif', 'Georgia'],
   ['"Times New Roman", Times, serif', 'Times New Roman'],
   ['"Courier New", Courier, monospace', 'Courier New'],
-  ['Garamond, "EB Garamond", serif', 'Garamond'],
   ['Verdana, Geneva, sans-serif', 'Verdana'],
 ];
 const SIZES = ['10px', '11px', '12px', '14px', '16px', '18px', '20px', '24px', '28px', '36px'];
@@ -99,9 +98,27 @@ function ribBtn(name, tip, fn) {
   return h('button', { class: 'icon-btn', type: 'button', 'data-tip': tip, 'aria-label': tip, onclick: fn, html: icon(name, { size: 16 }) });
 }
 
+function headerAction(name, tip, fn, extra = '') {
+  return h('button', { class: 'icon-btn proj-action' + (extra ? ' ' + extra : ''), type: 'button', 'data-tip': tip, 'aria-label': tip, onclick: fn, html: icon(name, { size: 16 }) });
+}
+
+function uniquePeople(people) {
+  const out = [];
+  const seen = new Set();
+  for (const p of people || []) {
+    const id = p && (p.userId || p.id || p.user_id);
+    const key = id != null && id !== '' ? 'id:' + id : 'n:' + ((p && p.name) || '') + ':' + ((p && (p.avatarUrl || p.avatar || p.avatar_url)) || '');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(p);
+  }
+  return out;
+}
+
+
 function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak }) {
   if (!canEdit) return h('div', { class: 'proj-ribbon' }, h('span', { class: 'rib-lab' }, 'View only'));
-  const style = h('select', { 'aria-label': 'Style', onchange: () => {
+  const style = h('select', { class: 'proj-select', 'aria-label': 'Style', onchange: () => {
     const ed = getEditor(); if (!ed) return;
     const v = style.value;
     if (v === 'p') ed.chain().focus().setParagraph().run();
@@ -112,10 +129,10 @@ function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak 
     h('option', { value: '2' }, 'Heading 2'),
     h('option', { value: '3' }, 'Heading 3'),
   );
-  const font = h('select', { 'aria-label': 'Font', onchange: () => getEditor()?.chain().focus().setFontFamily(font.value).run() },
+  const font = h('select', { class: 'proj-select', 'aria-label': 'Font', onchange: () => getEditor()?.chain().focus().setFontFamily(font.value).run() },
     ...FONTS.map(([v, l]) => h('option', { value: v }, l)),
   );
-  const size = h('select', { 'aria-label': 'Size', onchange: () => getEditor()?.chain().focus().setFontSize(size.value).run() },
+  const size = h('select', { class: 'proj-select', 'aria-label': 'Size', onchange: () => getEditor()?.chain().focus().setFontSize(size.value).run() },
     ...SIZES.map((v) => h('option', { value: v }, v.replace('px', ''))),
   );
   const color = h('input', { type: 'color', value: '#1a1a1a', title: 'Text colour', 'aria-label': 'Text colour', oninput: () => getEditor()?.chain().focus().setColor(color.value).run() });
@@ -180,6 +197,61 @@ function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak 
     else if (ed.isActive('heading', { level: 3 })) style.value = '3';
     else style.value = 'p';
   };
+  return bar;
+}
+
+
+function buildSheetRibbon(getApi, { canEdit }) {
+  if (!canEdit) return h('div', { class: 'proj-ribbon' }, h('span', { class: 'rib-lab' }, 'View only'));
+  const api = () => getApi && getApi();
+  const font = h('select', { class: 'proj-select', 'aria-label': 'Font', onchange: () => api() && api().applyStyle && api().applyStyle({ 'font-family': font.value }) },
+    ...FONTS.map(([v, l]) => h('option', { value: v }, l)),
+  );
+  const size = h('select', { class: 'proj-select', 'aria-label': 'Size', onchange: () => api() && api().applyStyle && api().applyStyle({ 'font-size': size.value }) },
+    ...SIZES.map((v) => h('option', { value: v }, v.replace('px', ''))),
+  );
+  const color = h('input', { type: 'color', value: '#1a1a1a', title: 'Text colour', 'aria-label': 'Text colour', oninput: () => api() && api().applyStyle && api().applyStyle({ color: color.value }) });
+  const fill = h('input', { type: 'color', value: '#ffffff', title: 'Fill colour', 'aria-label': 'Fill colour', oninput: () => api() && api().applyStyle && api().applyStyle({ 'background-color': fill.value }) });
+  const format = h('select', { class: 'proj-select', 'aria-label': 'Number format', onchange: () => {
+    const a = api(); if (!a || !a.sheet) return;
+    const cells = a.selectedCells && a.selectedCells();
+    const cols = [...new Set((cells || []).map((c) => c.x))];
+    const mask = format.value;
+    for (const x of cols) {
+      if (a.sheet.options && a.sheet.options.columns && a.sheet.options.columns[x]) {
+        a.sheet.options.columns[x].mask = mask || undefined;
+      }
+    }
+    try { if (a.sheet.updateTable) a.sheet.updateTable(); } catch (_) {}
+  } },
+    h('option', { value: '' }, 'General'),
+    h('option', { value: '0' }, 'Number'),
+    h('option', { value: '0.00' }, '2 decimals'),
+    h('option', { value: '#,##0.00' }, 'Thousands'),
+    h('option', { value: '0%' }, 'Percent'),
+    h('option', { value: '$#,##0.00' }, 'Currency'),
+  );
+  const bar = h('div', { class: 'proj-ribbon' },
+    ribBtn('undo', 'Undo', () => api() && api().undo && api().undo()),
+    ribBtn('redo', 'Redo', () => api() && api().redo && api().redo()),
+    h('span', { class: 'sep' }),
+    font, size,
+    h('span', { class: 'sep' }),
+    ribBtn('bold', 'Bold', () => api() && api().toggleStyle && api().toggleStyle('font-weight', 'bold', 'normal')),
+    ribBtn('italic', 'Italic', () => api() && api().toggleStyle && api().toggleStyle('font-style', 'italic', 'normal')),
+    ribBtn('underline', 'Underline', () => api() && api().toggleStyle && api().toggleStyle('text-decoration', 'underline', 'none')),
+    ribBtn('strike', 'Strikethrough', () => api() && api().toggleStyle && api().toggleStyle('text-decoration', 'line-through', 'none')),
+    color, fill,
+    h('span', { class: 'sep' }),
+    ribBtn('alignLeft', 'Align left', () => api() && api().applyStyle && api().applyStyle({ 'text-align': 'left' })),
+    ribBtn('alignCenter', 'Align centre', () => api() && api().applyStyle && api().applyStyle({ 'text-align': 'center' })),
+    ribBtn('alignRight', 'Align right', () => api() && api().applyStyle && api().applyStyle({ 'text-align': 'right' })),
+    h('span', { class: 'sep' }),
+    ribBtn('grid', 'Borders', () => api() && api().setBorder && api().setBorder('1px solid #111827')),
+    format,
+    ribBtn('type', 'Wrap text', () => api() && api().setWrap && api().setWrap(true)),
+    ribBtn('table', 'Merge cells', () => api() && api().mergeSelected && api().mergeSelected()),
+  );
   return bar;
 }
 
@@ -371,6 +443,82 @@ export async function mount(view, params) {
   const col = h('div', { class: 'proj-col' });
   const side = h('aside', { class: 'proj-side', hidden: true });
 
+
+  async function changeVisibility() {
+    const next = project.visibility === 'public' ? 'private' : 'public';
+    const text = next === 'public'
+      ? 'Make this project public? Anyone with the link will be able to view it. Contributors keep their current roles.'
+      : 'Make this project private? It will only be visible to you and the people you have invited.';
+    if (!(await confirmDlg(text, { ok: next === 'public' ? 'Make public' : 'Make private' }))) return;
+    try {
+      const r = await q('', { method: 'PATCH', body: { visibility: next } });
+      project.visibility = r.project.visibility;
+      toast(next === 'public' ? 'This project is now public' : 'This project is now private', { icon: 'check' });
+      paintAll();
+    } catch (e) { toastErr(e); }
+  }
+
+  function startImport() {
+    const input = h('input', { type: 'file', accept: '.md,.markdown,.txt,.html,.htm,.csv,.xlsx,.xls,.pptx,.json,text/plain,text/markdown,text/html,text/csv,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.presentationml.presentation' });
+    input.onchange = async () => {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      const ext = (file.name.split('.').pop() || '').toLowerCase();
+      const kind = ['csv', 'xlsx', 'xls'].includes(ext) ? 'sheet' : (['pptx', 'ppt'].includes(ext) || ext === 'json' ? 'slides' : 'doc');
+      if (ext === 'json') {
+        // JSON may be a slide deck; confirm via content if needed on the server
+      }
+      const same = currentFile && currentFile.kind === kind;
+      const s = sheet({ title: 'Import “' + file.name + '”', icon: 'upload', group: 'content' });
+      const bodyTxt = kind === 'sheet'
+        ? 'Spreadsheets import from Excel or CSV (up to 1,000 rows and 50 columns).'
+        : kind === 'slides'
+          ? 'Presentations import text and layout from PowerPoint or a slides JSON file.'
+          : 'Documents import from Markdown, plain text or HTML.';
+      s.body.append(
+        h('p', { class: 'muted' }, bodyTxt),
+        h('div', { class: 'col gap-s', style: { marginTop: '1rem', display: 'flex', flexDirection: 'column', gap: '.5rem' } },
+          h('button', { class: 'btn primary', type: 'button', onclick: () => { s.close(); runImport(file, { replace: false, kind }); } }, 'Create a new file'),
+          same ? h('button', { class: 'btn', type: 'button', onclick: async () => {
+            s.close();
+            if (!(await confirmDlg('Replace “' + (currentFile.title || 'this file') + '” with the imported content? This cannot be undone from here.', { ok: 'Replace' }))) return;
+            runImport(file, { replace: true, kind });
+          } }, 'Replace current file') : null,
+          h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Cancel'),
+        ),
+      );
+    };
+    input.click();
+  }
+
+  async function runImport(file, { replace }) {
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+    const body = { filename: file.name, format: ext };
+    const binary = ['xlsx', 'xls', 'pptx', 'ppt'].includes(ext);
+    try {
+      if (binary) {
+        const buf = new Uint8Array(await file.arrayBuffer());
+        let bin = '';
+        for (const b of buf) bin += String.fromCharCode(b);
+        body.base64 = btoa(bin);
+      } else {
+        body.text = await file.text();
+        if (ext === 'html' || ext === 'htm') body.html = body.text;
+      }
+      if (replace && currentFile) body.replaceFileId = currentFile.id;
+      const r = await api(`/api/projects/${project.id}/files/import`, { method: 'POST', body });
+      if (r.file) {
+        if (r.created) fileList = (fileList || []).concat([r.file]);
+        else {
+          const i = fileList.findIndex((x) => Number(x.id) === Number(r.file.id));
+          if (i >= 0) fileList[i] = { ...fileList[i], ...r.file };
+        }
+        await openFile(r.file.id);
+      }
+      toast(r.truncated ? 'Imported up to 1,000 rows and 50 columns' : (r.created ? 'Imported as a new file' : 'File replaced'), { icon: r.truncated ? 'alert' : 'check' });
+    } catch (e) { toastErr(e); }
+  }
+
   function exportMenu(anchor) {
     const items = currentFile && currentFile.kind === 'sheet'
       ? [
@@ -396,15 +544,7 @@ export async function mount(view, params) {
     class: 'icon-btn proj-more', type: 'button', 'data-tip': 'More', 'aria-label': 'More',
     html: icon('more', { size: 18, cls: 'proj-more-h' }) + icon('moreVertical', { size: 18, cls: 'proj-more-v' }),
     onclick: () => menu(moreBtn, [
-      canManage ? { label: project.visibility === 'public' ? 'Make private' : 'Make public', icon: 'shield', run: async () => {
-        try {
-          const vis = project.visibility === 'public' ? 'private' : 'public';
-          const r = await q('', { method: 'PATCH', body: { visibility: vis } });
-          project.visibility = r.project.visibility;
-          toast(vis === 'public' ? 'This project is now public' : 'This project is now private', { icon: 'check' });
-          paintAll();
-        } catch (e) { toastErr(e); }
-      } } : null,
+      canManage ? { label: project.visibility === 'public' ? 'Make private' : 'Make public', icon: 'shield', run: () => changeVisibility() } : null,
       canManage ? { label: 'Delete project', icon: 'trash', group: 'admin', run: async () => {
         if (!(await confirmDlg('Delete this project and its history? This cannot be undone.', { ok: 'Delete', danger: true }))) return;
         try { await q('', { method: 'DELETE' }); toast('Project deleted', { icon: 'trash' }); navigate('/projects'); } catch (e) { toastErr(e); }
@@ -413,17 +553,18 @@ export async function mount(view, params) {
     ]),
   });
 
-  const histBtn = h('button', { class: 'btn ghost sm proj-action', type: 'button', html: icon('history', { size: 15 }) + 'History', onclick: () => toggleSide('history') });
-  const shareBtn = h('button', { class: 'btn ghost sm proj-action', type: 'button', html: icon('users', { size: 15 }) + 'Contributors', onclick: () => toggleSide('share') });
-  const mediaBtn = h('button', { class: 'btn ghost sm proj-action', type: 'button', html: icon('image', { size: 15 }) + 'Media', onclick: () => toggleSide('media') });
-  const commentsBtn = h('button', { class: 'btn ghost sm proj-action', type: 'button', html: icon('chat', { size: 15 }) + 'Comments', onclick: () => toggleSide('comments') });
-  const exportBtn = h('button', { class: 'btn ghost sm proj-action', type: 'button', html: icon('download', { size: 15 }) + 'Export', onclick: () => exportMenu(exportBtn) });
-  const excerptBtn = canManage ? h('button', { class: 'btn ghost sm proj-action', type: 'button' }) : null;
+  const histBtn = headerAction('history', 'History', () => toggleSide('history'));
+  const shareBtn = headerAction('users', 'Contributors', () => toggleSide('share'));
+  const mediaBtn = headerAction('image', 'Media', () => toggleSide('media'));
+  const commentsBtn = headerAction('chat', 'Comments', () => toggleSide('comments'));
+  const exportBtn = headerAction('download', 'Export', () => exportMenu(exportBtn));
+  const importBtn = canEdit ? headerAction('upload', 'Import', () => startImport()) : null;
+  const excerptBtn = canManage ? headerAction('sparkles', 'Generate excerpt', () => {}) : null;
   function paintExcerptBtn() {
     if (!excerptBtn) return;
     const has = !!(project.excerpt && String(project.excerpt).trim());
-    excerptBtn.innerHTML = icon('sparkles', { size: 15 }) + (has ? 'Regenerate excerpt' : 'Generate excerpt');
-    excerptBtn.setAttribute('data-tip', has ? 'Regenerate AI excerpt' : 'Generate AI excerpt');
+    excerptBtn.innerHTML = icon('sparkles', { size: 16 });
+    excerptBtn.setAttribute('data-tip', has ? 'Regenerate excerpt' : 'Generate excerpt');
     excerptBtn.setAttribute('aria-label', has ? 'Regenerate excerpt' : 'Generate excerpt');
   }
   paintExcerptBtn();
@@ -452,7 +593,8 @@ export async function mount(view, params) {
   async function setProjectFullscreen(on) {
     document.body.classList.toggle('proj-focus', !!on);
     try {
-      if (on && !document.fullscreenElement && view.requestFullscreen) await view.requestFullscreen();
+      const fsTarget = document.documentElement;
+      if (on && !document.fullscreenElement && fsTarget.requestFullscreen) await fsTarget.requestFullscreen();
       else if (!on && document.fullscreenElement) await document.exitFullscreen();
     } catch (_) {}
     paintFullBtn();
@@ -468,7 +610,12 @@ export async function mount(view, params) {
   const onFsKey = (e) => { if (e.key === 'Escape' && document.body.classList.contains('proj-focus') && !document.fullscreenElement) setProjectFullscreen(false); };
   document.addEventListener('keydown', onFsKey);
 
-  const visBadge = h('span', { class: `proj-vis${project.visibility === 'public' ? ' public' : ''}` }, project.visibility === 'public' ? 'Public' : 'Private');
+  const visBadge = h(canManage ? 'button' : 'span', {
+    class: `proj-vis${project.visibility === 'public' ? ' public' : ''}`,
+    type: canManage ? 'button' : undefined,
+    'data-tip': canManage ? (project.visibility === 'public' ? 'Make private' : 'Make public') : undefined,
+    onclick: canManage ? (e) => { e.preventDefault(); changeVisibility(); } : undefined,
+  }, project.visibility === 'public' ? 'Public' : 'Private');
   const backBtn = h('a', { href: '/projects', 'data-link': '', class: 'icon-btn proj-back', 'data-tip': 'All projects', 'aria-label': 'All projects', html: icon('chevronLeft', { size: 18 }) });
   const chromeLine1 = h('div', { class: 'proj-chrome-line1' },
     backBtn,
@@ -478,7 +625,7 @@ export async function mount(view, params) {
   const chromeLine2 = h('div', { class: 'proj-chrome-line2' },
     chromeStatus,
     uncommittedSlot,
-    histBtn, mediaBtn, excerptBtn, commentsBtn, shareBtn, exportBtn, fullBtn, moreBtn,
+    histBtn, mediaBtn, excerptBtn, commentsBtn, shareBtn, importBtn, exportBtn, fullBtn, moreBtn,
   );
   const chrome = h('div', { class: 'proj-chrome' }, chromeLine1, chromeLine2);
 
@@ -626,7 +773,7 @@ export async function mount(view, params) {
     const isSlides = currentFile && currentFile.kind === 'slides';
     slideBar.hidden = !isSlides;
     if (!isSlides) return;
-    const theme = h('select', { 'aria-label': 'Theme', onchange: async () => {
+    const theme = h('select', { class: 'proj-select', 'aria-label': 'Theme', onchange: async () => {
       try {
         await q(`/files/${currentFile.id}`, { method: 'PATCH', body: { theme: theme.value } });
         currentFile.theme = theme.value;
@@ -635,14 +782,18 @@ export async function mount(view, params) {
     } },
       ...[['light', 'Light'], ['dark', 'Dark'], ['accent', 'Accent'], ['muted', 'Muted']].map(([v, l]) => h('option', { value: v, selected: (currentFile.theme || 'light') === v }, l)),
     );
-    const layout = h('select', { 'aria-label': 'Layout', onchange: () => edApi && edApi.setSlideLayout && edApi.setSlideLayout(layout.value) },
+    const layout = h('select', { class: 'proj-select', 'aria-label': 'Layout', onchange: () => edApi && edApi.setSlideLayout && edApi.setSlideLayout(layout.value) },
       ...[['title', 'Title'], ['title-body', 'Title and body'], ['two-col', 'Two columns'], ['blank', 'Blank'], ['image-text', 'Image and text']].map(([v, l]) => h('option', { value: v }, l)),
     );
+    if (canEdit) {
+      layout.className = 'proj-select';
+      theme.className = 'proj-select';
+    }
     slideBar.replaceChildren(
-      canEdit ? h('button', { class: 'btn sm', type: 'button', onclick: () => edApi && edApi.insertSlide && edApi.insertSlide('title-body') }, 'Add slide') : null,
+      canEdit ? ribBtn('plus', 'Add slide', () => edApi && edApi.insertSlide && edApi.insertSlide('title-body')) : null,
       canEdit ? layout : null,
       canEdit ? theme : null,
-      h('button', { class: 'btn sm primary', type: 'button', onclick: () => setPresenting(!presenting) }, presenting ? 'Exit present' : 'Present'),
+      h('button', { class: 'icon-btn' + (presenting ? '' : ' primary'), type: 'button', 'data-tip': presenting ? 'Exit present' : 'Present', 'aria-label': presenting ? 'Exit present' : 'Present', onclick: () => setPresenting(!presenting), html: icon(presenting ? 'x' : 'play', { size: 16 }) }),
     );
   }
 
@@ -1016,7 +1167,7 @@ export async function mount(view, params) {
   }
   function fileSelect() {
     const prefer = fileList.find((f) => f.kind === 'slides') || currentFile || fileList[0];
-    return h('select', { class: 'input', 'aria-label': 'File' },
+    return h('select', { class: 'proj-select', 'aria-label': 'File' },
       ...fileList.map((f) => h('option', { value: f.id, selected: prefer && Number(prefer.id) === Number(f.id) }, `${f.title} (${f.kind})`)),
     );
   }
@@ -1112,7 +1263,7 @@ export async function mount(view, params) {
         avatar(m.name, m.avatarUrl || m.avatar_url, 'sm'),
         h('div', { class: 'grow' }, h('div', null, m.name), h('div', { class: 'tiny muted' }, '@' + m.username)),
         m.role === 'owner' ? h('span', { class: 'tiny muted' }, 'Owner') : (
-          canManage ? h('select', { class: 'input', style: { width: 'auto' }, onchange: async (e) => {
+          canManage ? h('select', { class: 'proj-select proj-select-role', onchange: async (e) => {
             try { await q(`/members/${m.userId}`, { method: 'PATCH', body: { role: e.target.value } }); toast('Role updated', { icon: 'check', ms: 1200 }); } catch (err) { toastErr(err); }
           } }, h('option', { value: 'editor', selected: m.role === 'editor' }, 'Editor'), h('option', { value: 'viewer', selected: m.role === 'viewer' }, 'Viewer'))
             : h('span', { class: 'tiny muted' }, m.role)
@@ -1212,9 +1363,16 @@ export async function mount(view, params) {
         if ((pending.invites || []).length) {
           parts.push(h('b', { style: { marginTop: '.4rem' } }, 'Pending invites'));
           for (const inv of pending.invites) {
+            const token = inv.token;
+            const canCopy = !!(token && (inv.email || !inv.invitedUserId || inv.invitee));
             parts.push(h('div', { class: 'proj-member' },
               h('div', { class: 'grow' }, h('div', null, inv.invitee || inv.email || 'Invite link'), h('div', { class: 'tiny muted' }, (inv.role || 'editor') + (inv.expiresAt ? ' · expires ' + timeAgo(inv.expiresAt) : ''))),
-              h('span', { class: 'chip tiny' }, 'Pending'),
+              h('span', { class: 'icon-btn sm', 'data-tip': 'Pending', 'aria-label': 'Pending invite', html: icon('clock', { size: 14 }) }),
+              token ? h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Copy link', 'aria-label': 'Copy invite link', onclick: () => copy((inv.url && /^https?:/.test(inv.url) ? inv.url : (location.origin + '/p/invite/' + token)), 'Invite link copied'), html: icon('link', { size: 14 }) }) : null,
+              h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Revoke', 'aria-label': 'Revoke invite', onclick: async () => {
+                if (!(await confirmDlg('Revoke this invite? The link will stop working.', { ok: 'Revoke', danger: true }))) return;
+                try { await q(`/invites/${inv.id}/revoke`, { method: 'POST' }); toast('Invite revoked', { icon: 'check', ms: 1200 }); paintShare(); } catch (e) { toastErr(e); }
+              }, html: icon('x', { size: 14 }) }),
             ));
           }
         }
@@ -1237,6 +1395,26 @@ export async function mount(view, params) {
       parts.push(h('button', { class: 'btn sm primary', type: 'button', onclick: async () => {
         try { await q('/join', { method: 'POST', body: {} }); toast('Request sent', { icon: 'check' }); } catch (e) { toastErr(e); }
       } }, 'Request to edit'));
+    }
+    if (canEdit && !canManage) {
+      try {
+        const pending = await q('/invites?status=pending');
+        if ((pending.invites || []).length) {
+          parts.push(h('b', { style: { marginTop: '.4rem' } }, 'Pending invites'));
+          for (const inv of pending.invites) {
+            const token = inv.token;
+            parts.push(h('div', { class: 'proj-member' },
+              h('div', { class: 'grow' }, h('div', null, inv.invitee || inv.email || 'Invite link'), h('div', { class: 'tiny muted' }, (inv.role || 'editor') + (inv.expiresAt ? ' · expires ' + timeAgo(inv.expiresAt) : ''))),
+              h('span', { class: 'icon-btn sm', 'data-tip': 'Pending', 'aria-label': 'Pending invite', html: icon('clock', { size: 14 }) }),
+              token ? h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Copy link', 'aria-label': 'Copy invite link', onclick: () => copy((inv.url && /^https?:/.test(inv.url) ? inv.url : (location.origin + '/p/invite/' + token)), 'Invite link copied'), html: icon('link', { size: 14 }) }) : null,
+              h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Revoke', 'aria-label': 'Revoke invite', onclick: async () => {
+                if (!(await confirmDlg('Revoke this invite? The link will stop working.', { ok: 'Revoke', danger: true }))) return;
+                try { await q(`/invites/${inv.id}/revoke`, { method: 'POST' }); toast('Invite revoked', { icon: 'check', ms: 1200 }); paintShare(); } catch (e) { toastErr(e); }
+              }, html: icon('x', { size: 14 }) }),
+            ));
+          }
+        }
+      } catch (_) {}
     }
     body.replaceChildren(...parts);
   }
@@ -1282,7 +1460,14 @@ export async function mount(view, params) {
 
   function paintAll() {
     const vis = chrome.querySelector('.proj-vis');
-    if (vis) { vis.className = `proj-vis${project.visibility === 'public' ? ' public' : ''}`; vis.textContent = project.visibility === 'public' ? 'Public' : 'Private'; }
+    if (vis) {
+      vis.className = `proj-vis${project.visibility === 'public' ? ' public' : ''}`;
+      vis.textContent = project.visibility === 'public' ? 'Public' : 'Private';
+      if (canManage) {
+        vis.setAttribute('data-tip', project.visibility === 'public' ? 'Make private' : 'Make public');
+        vis.setAttribute('aria-label', project.visibility === 'public' ? 'Make private' : 'Make public');
+      }
+    }
     paintChrome();
     foot.querySelector('.words').textContent = words ? `${words} word${words === 1 ? '' : 's'} · ${chars} characters` : '';
   }
@@ -1368,12 +1553,13 @@ export async function mount(view, params) {
       let allowSave = false;
       edApi = await createProjectSheet(pageEl, {
         token, documentName, canEdit, follow: !!embed,
-        user: { name: user.displayName || user.display_name || user.username || 'You', color, avatarUrl },
+        user: { name: user.displayName || user.display_name || user.username || 'You', color, avatarUrl, id: user.id || user.userId || null },
         json: snapshot.json || '',
         onStatus: (st) => { if (st === 'connected') saveState = 'Live'; else if (st === 'connecting') saveState = 'Connecting…'; paintChrome(); },
         onAwareness: (people) => {
-          presence.replaceChildren(...people.slice(0, 8).map((p) => avatar(p.name, p.avatarUrl || p.avatar || p.avatar_url || null, 'sm')));
-          presence.title = people.map((p) => p.name).join(', ');
+          const list = uniquePeople(people);
+          presence.replaceChildren(...list.slice(0, 8).map((p) => avatar(p.name, p.avatarUrl || p.avatar || p.avatar_url || null, 'sm')));
+          presence.title = list.map((p) => p.name).join(', ');
         },
         onUpdate: ({ text, json, words: w, chars: c }) => {
           words = w; chars = c;
@@ -1382,16 +1568,8 @@ export async function mount(view, params) {
         },
       });
       allowSave = true;
-      const nextRibbon = h('div', { class: 'proj-ribbon' },
-        canEdit ? h('button', { class: 'btn sm', type: 'button', onclick: importSheetCsv }, 'Import CSV') : h('span', { class: 'rib-lab' }, 'View only'),
-        canEdit ? h('button', { class: 'btn sm', type: 'button', onclick: importSheetXlsx }, 'Import Excel') : null,
-        h('button', { class: 'btn sm', type: 'button', onclick: () => {
-          const csv = edApi && edApi.exportCsv ? edApi.exportCsv() : '';
-          const blob = new Blob([csv], { type: 'text/csv' });
-          const a = h('a', { href: URL.createObjectURL(blob), download: `${(currentFile && currentFile.title) || 'sheet'}.csv` });
-          document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
-        } }, 'Export CSV'),
-      );
+      const nextRibbon = buildSheetRibbon(() => edApi, { canEdit });
+
       ribbon.replaceWith(nextRibbon);
       ribbon = nextRibbon;
       paintSlideBar();
@@ -1412,13 +1590,14 @@ export async function mount(view, params) {
       token, documentName, canEdit,
       kind,
       follow: !!embed,
-      user: { name: user.displayName || user.display_name || user.username || 'You', color, avatarUrl },
+      user: { name: user.displayName || user.display_name || user.username || 'You', color, avatarUrl, id: user.id || user.userId || null },
       html: snapshot.html,
       placeholder: kind === 'slides' ? 'Add a title…' : 'Start writing, or paste from Word or Google Docs…',
       onStatus: (st) => { if (st === 'connected') saveState = 'Live'; else if (st === 'connecting') saveState = 'Connecting…'; paintChrome(); },
       onAwareness: (people) => {
-        presence.replaceChildren(...people.slice(0, 8).map((p) => avatar(p.name, p.avatarUrl || p.avatar || p.avatar_url || null, 'sm')));
-        presence.title = people.map((p) => p.name).join(', ');
+        const list = uniquePeople(people);
+        presence.replaceChildren(...list.slice(0, 8).map((p) => avatar(p.name, p.avatarUrl || p.avatar || p.avatar_url || null, 'sm')));
+        presence.title = list.map((p) => p.name).join(', ');
       },
       onUpdate: ({ html, text, words: w, chars: c }) => {
         words = w; chars = c;

@@ -195,6 +195,14 @@ async function report(user, tokenOrId, { reason, comment } = {}) {
   return { ok: true, id: Number(r.id), status: 'declined' };
 }
 
+
+async function revoke(project, inviteId) {
+  const inv = await data.inviteById(inviteId);
+  if (!inv || Number(inv.project_id) !== Number(project.id)) throw fail(404, 'This invite is not valid');
+  const shaped = await data.revokeInvite(inv.id);
+  return { ok: true, invite: publicInvite(shaped) };
+}
+
 async function listMine(user) {
   return { invites: await data.listInvitesForUser(user) };
 }
@@ -235,6 +243,6 @@ async function reviewReport(adminId, id, b = {}) {
 }
 
 module.exports = {
-  issue, accept, decline, report, listMine, listForProject, listReports, reviewReport,
+  issue, accept, decline, revoke, report, listMine, listForProject, listReports, reviewReport,
   loadForUser, resolveInvitee, looksLikeEmail, EMAIL_INVITE_MS,
 };

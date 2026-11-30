@@ -345,7 +345,7 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
 
   route('GET', '/api/projects/([^/]+)/invites', async (ctx, [id]) => {
     const ctxp = await load(ctx, id, { auth: true });
-    requireManage(ctxp);
+    requireEdit(ctxp);
     return invites.listForProject(ctxp.project.id, ctx.url.searchParams.get('status') || 'pending');
   });
 
@@ -361,6 +361,18 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     });
     const url = siteUrl(`/p/invite/${inv.token}`);
     return { token: inv.token, url, role: inv.role, pending: true };
+  });
+
+  route('POST', '/api/projects/([^/]+)/invites/(\\d+)/revoke', async (ctx, [id, iid]) => {
+    const ctxp = await load(ctx, id, { auth: true });
+    requireEdit(ctxp);
+    return invites.revoke(ctxp.project, Number(iid));
+  });
+
+  route('DELETE', '/api/projects/([^/]+)/invites/(\\d+)', async (ctx, [id, iid]) => {
+    const ctxp = await load(ctx, id, { auth: true });
+    requireEdit(ctxp);
+    return invites.revoke(ctxp.project, Number(iid));
   });
 
   route('POST', '/api/projects/([^/]+)/presentations', async (ctx, [id]) => {
@@ -609,28 +621,57 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
   });
 
 
+  async function applyImport(ctxp, b, { replaceFile } = {}) {
+    const importer = require('./import-file');
+    const parsed = await importer.parseImport({
+      format: b.format || (b.filename && importer.extOf(b.filename)),
+      filename: b.filename,
+      base64: b.base64 || b.data,
+      text: b.text || b.csv || b.md || '',
+      html: b.html,
+    });
+    const title = importer.titleFromName(b.filename, parsed.kind === 'sheet' ? 'Spreadsheet' : parsed.kind === 'slides' ? 'Presentation' : 'Document');
+    if (replaceFile) {
+      if (replaceFile.kind !== parsed.kind) {
+        throw httpError(400, 'This file is a ' + replaceFile.kind + ', and that import is a ' + parsed.kind);
+      }
+      const next = await files.updateFile(ctxp.project.id, replaceFile.id, {
+        html: parsed.html || '',
+        text: parsed.text || '',
+        json: parsed.json || '',
+        title: b.rename ? title : undefined,
+      });
+      return { file: next, truncated: !!parsed.truncated, created: false };
+    }
+    const created = await files.createFile(ctxp.project.id, {
+      kind: parsed.kind,
+      title,
+      html: parsed.html || '',
+      text: parsed.text || '',
+      json: parsed.json || '',
+    });
+    return { file: created, truncated: !!parsed.truncated, created: true };
+  }
+
+  route('POST', '/api/projects/([^/]+)/files/import', async (ctx, [id]) => {
+    const ctxp = await load(ctx, id, { auth: true });
+    requireEdit(ctxp);
+    const b = (await ctx.body().catch(() => ({}))) || {};
+    let replaceFile = null;
+    if (b.replaceFileId || b.fileId) {
+      replaceFile = await files.getFile(ctxp.project.id, Number(b.replaceFileId || b.fileId), { includeSnapshot: true });
+      if (!replaceFile) throw httpError(404, 'File not found');
+    }
+    return applyImport(ctxp, b, { replaceFile });
+  });
+
   route('POST', '/api/projects/([^/]+)/files/(\\d+)/import', async (ctx, [id, fid]) => {
     const ctxp = await load(ctx, id, { auth: true });
     requireEdit(ctxp);
     const file = await files.getFile(ctxp.project.id, Number(fid), { includeSnapshot: true });
     if (!file) throw httpError(404, 'File not found');
     const b = (await ctx.body().catch(() => ({}))) || {};
-    const format = String(b.format || 'csv').toLowerCase();
-    let json, truncated = false;
-    if (format === 'xlsx' || format === 'xls') {
-      const raw = Buffer.from(String(b.base64 || b.data || ''), 'base64');
-      if (!raw.length) throw httpError(400, 'Choose an Excel file to import');
-      const parsed = await require('./sheet-xlsx').fromXlsx(raw);
-      json = parsed;
-      truncated = !!parsed.truncated;
-    } else {
-      const parsed = require('./sheet-csv').parseCsv(b.text || b.csv || '');
-      json = parsed;
-      truncated = !!parsed.truncated;
-    }
-    const text = require('./sheet-csv').sheetToText(json);
-    const next = await files.updateFile(ctxp.project.id, file.id, { json: JSON.stringify({ rows: json.rows, cols: json.cols, data: json.data }), text, html: '' });
-    return { file: next, truncated };
+    return applyImport(ctxp, b, { replaceFile: file });
   });
 
   route('GET', '/api/projects/([^/]+)/export', async (ctx, [id]) => {

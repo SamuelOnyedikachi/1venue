@@ -52,9 +52,9 @@ describe('out16 instant overlay and paid-usage helpers', () => {
   });
 
   it('bumps the cache versions', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v107-2026-11-30'/);
-    assert.match(read('public/index.html'), /app\.css\?v=93/);
-    assert.match(read('public/index.html'), /app\.js\?v=93/);
+    assert.match(read('public/sw.js'), /VERSION = 'v108-2026-11-30'/);
+    assert.match(read('public/index.html'), /app\.css\?v=94/);
+    assert.match(read('public/index.html'), /app\.js\?v=94/);
   });
 });
 

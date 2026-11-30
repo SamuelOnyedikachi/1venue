@@ -63,8 +63,8 @@ describe('project PDF export, read-only snapshot, and title bar', () => {
     assert.match(css, /\.proj-title-row/);
     assert.match(css, /text-overflow:\s*ellipsis/);
     assert.match(css, /\.proj-title-row \.proj-vis[^}]*flex:\s*0 0 auto/);
-    assert.match(read('public/sw.js'), /VERSION = 'v107-2026-11-30'/);
-    assert.match(read('public/index.html'), /app\.css\?v=93/);
+    assert.match(read('public/sw.js'), /VERSION = 'v108-2026-11-30'/);
+    assert.match(read('public/index.html'), /app\.css\?v=94/);
   });
 });
 

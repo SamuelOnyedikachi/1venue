@@ -86,9 +86,39 @@ export async function api(path, { method = 'GET', body, headers = {}, raw = fals
   return data;
 }
 
+
+/** Root for menus, sheets, toasts and tips so they stay visible in fullscreen. */
+export function overlayHost() {
+  return (typeof document !== 'undefined' && document.fullscreenElement) || document.body;
+}
+
+function mountOverlay(...nodes) {
+  const host = overlayHost();
+  for (const n of nodes) { if (n) host.append(n); }
+  return host;
+}
+
+function relocateOverlays() {
+  const host = overlayHost();
+  if (!host) return;
+  const toast = document.getElementById('toasts');
+  const tip = document.getElementById('tip');
+  const scrims = [...document.querySelectorAll('.scrim, .menu-backdrop')];
+  const layers = [...document.querySelectorAll('.sheet, .menu, .lightbox, .notify-card, .mini-float')];
+  if (toast) host.append(toast);
+  for (const n of scrims) host.append(n);
+  for (const n of layers) host.append(n);
+  if (tip) host.append(tip);
+}
+
+if (typeof document !== 'undefined' && !window.__overlayFsBound) {
+  window.__overlayFsBound = true;
+  document.addEventListener('fullscreenchange', relocateOverlays);
+}
+
 export function toast(msg, { icon: ic = 'info', group = '', ms = 3200, action = null } = {}) {
   let host = $('#toasts');
-  if (!host) { host = h('div', { id: 'toasts', role: 'status', 'aria-live': 'polite' }); document.body.append(host); }
+  if (!host) { host = h('div', { id: 'toasts', role: 'status', 'aria-live': 'polite' }); mountOverlay(host); }
   const t = h('div', { class: 'toast', 'data-group': group }, I(ic, 18), h('span', { class: 'grow' }, msg));
   if (action) t.append(h('button', { class: 'btn sm toast-act', type: 'button', onclick: () => { t.remove(); action.run(); } }, action.label));
   host.append(t);
@@ -196,7 +226,7 @@ export function sheet({ title = '', icon: ic, group = '', body, wide = false, on
   };
   scrim.onclick = close; closeBtn.onclick = close;
   swipeToClose(el, close, { grip });
-  document.body.append(scrim, el);
+  mountOverlay(scrim, el);
   const api_ = { el, body: bodyEl, close, setTitle: (t) => { head.querySelector('h3').lastChild.textContent = t; } };
   sheetStack.push(api_);
   setTimeout(() => { const f = el.querySelector('input,textarea,select'); if (f && matchMedia('(hover:hover)').matches) f.focus(); }, 60);
@@ -252,8 +282,9 @@ export function menu(anchor, items, { header = null, sheet: asSheet, cls = '' } 
   const remove = m.remove.bind(m);
   m.remove = () => { unlockPage(); remove(); back && back.remove(); win.removeEventListener('resize', place); win.removeEventListener('keydown', onKey); win.removeEventListener('scroll', onScroll, true); doc.removeEventListener('pointerdown', off); };
   if (grip) swipeToClose(m, () => m.remove(), { grip });
-  if (back) (doc.body || doc.documentElement).append(back);
-  (doc.body || doc.documentElement).append(m);
+  const menuHost = (doc.fullscreenElement) || doc.body || doc.documentElement;
+  if (back) menuHost.append(back);
+  menuHost.append(m);
   lockPage();
   place();
   win.addEventListener('resize', place); win.addEventListener('keydown', onKey); win.addEventListener('scroll', onScroll, true);
@@ -286,7 +317,7 @@ export function promptDlg(title, { value = '', placeholder = '', ok = 'Save', mu
 
 /* Tooltips: one floating node, coloured by the nearest data-group (function group). */
 export function initTooltips() {
-  const tip = h('div', { id: 'tip', role: 'tooltip' }); document.body.append(tip);
+  const tip = h('div', { id: 'tip', role: 'tooltip' }); mountOverlay(tip);
   let cur = null, timer = null;
   const hide = () => { tip.classList.remove('show'); cur = null; };
   const show = (el) => {

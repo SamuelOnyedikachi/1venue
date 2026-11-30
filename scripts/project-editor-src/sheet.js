@@ -65,18 +65,26 @@ function peopleFromStates(states) {
   for (const st of states || []) {
     const u = st && (st.user || st);
     const name = (u && (u.name || u.displayName)) || 'Someone';
-    const key = (u && u.id) || name;
+    const id = u && (u.userId || u.id || u.user_id);
+    const key = id != null ? 'id:' + id : 'n:' + name;
     if (seen.has(key)) continue;
     seen.add(key);
-    list.push({ name, color: (u && u.color) || '#2563eb', avatarUrl: (u && (u.avatarUrl || u.avatar)) || null });
+    list.push({ id, userId: id, name, color: (u && u.color) || '#2563eb', avatarUrl: (u && (u.avatarUrl || u.avatar)) || null });
   }
   return list;
 }
 
 function writeY(ycells, ymeta, json) {
   const sheet = sheetToJson(json);
+  const extra = typeof json === 'string' ? (() => { try { return JSON.parse(json); } catch { return {}; } })() : (json || {});
   ymeta.set('rows', sheet.rows);
   ymeta.set('cols', sheet.cols);
+  const styles = extra.styles || sheet.styles || null;
+  const merge = extra.merge || sheet.merge || null;
+  if (styles) ymeta.set('styles', typeof styles === 'string' ? styles : JSON.stringify(styles));
+  else if (ymeta.get('styles')) ymeta.delete('styles');
+  if (merge) ymeta.set('merge', typeof merge === 'string' ? merge : JSON.stringify(merge));
+  else if (ymeta.get('merge')) ymeta.delete('merge');
   const keep = new Set();
   for (let r = 0; r < sheet.rows; r++) {
     for (let c = 0; c < sheet.cols; c++) {
@@ -104,7 +112,10 @@ function readY(ycells, ymeta) {
     for (let c = 0; c < cols; c++) row.push(ycells.get(r + ',' + c) || '');
     data.push(row);
   }
-  return { rows, cols, data };
+  let styles = null, merge = null;
+  try { styles = JSON.parse(ymeta.get('styles') || 'null'); } catch (_) {}
+  try { merge = JSON.parse(ymeta.get('merge') || 'null'); } catch (_) {}
+  return { rows, cols, data, styles: styles || undefined, merge: merge || undefined };
 }
 
 export async function createProjectSheet(element, opts = {}) {
@@ -150,6 +161,8 @@ export async function createProjectSheet(element, opts = {}) {
   const worksheet = factory(host, {
     data: initial.data.length ? capGrid(initial.data, { maxRows: initial.rows, maxCols: initial.cols }) : [Array(initial.cols).fill('')],
     minDimensions: [initial.cols, initial.rows],
+    style: initial.styles || {},
+    mergeCells: initial.merge || {},
     defaultColWidth: 96,
     tableOverflow: true,
     tableWidth: '100%',
@@ -178,7 +191,14 @@ export async function createProjectSheet(element, opts = {}) {
   function currentJson() {
     const data = inst.getData ? inst.getData() : [];
     const grid = capGrid(data);
-    return { rows: grid.length, cols: grid[0] ? grid[0].length : 0, data: grid };
+    let styles = {};
+    let merge = {};
+    try { styles = (inst.getStyle && inst.getStyle()) || {}; } catch (_) {}
+    try { merge = (inst.getMerge && inst.getMerge()) || inst.options.mergeCells || {}; } catch (_) { merge = inst.options.mergeCells || {}; }
+    const out = { rows: grid.length, cols: grid[0] ? grid[0].length : 0, data: grid };
+    if (styles && Object.keys(styles).length) out.styles = styles;
+    if (merge && Object.keys(merge).length) out.merge = merge;
+    return out;
   }
 
   function emit() {
@@ -240,9 +260,79 @@ export async function createProjectSheet(element, opts = {}) {
   if (onReady) onReady(inst);
   emit();
 
+
+  function colName(x, y) {
+    const fn = (window.jexcel || window.jspreadsheet || {}).getColumnNameFromId;
+    if (fn) return fn([x, y]);
+    let n = Number(x), s = '';
+    while (n >= 0) { s = String.fromCharCode(65 + (n % 26)) + s; n = Math.floor(n / 26) - 1; }
+    return s + (Number(y) + 1);
+  }
+
+  function selectedCells() {
+    const cells = [];
+    const highlighted = inst.getHighlighted ? inst.getHighlighted() : inst.highlighted;
+    if (highlighted && highlighted.length) {
+      for (const td of highlighted) {
+        const x = Number(td.getAttribute && td.getAttribute('data-x'));
+        const y = Number(td.getAttribute && td.getAttribute('data-y'));
+        if (Number.isFinite(x) && Number.isFinite(y)) cells.push({ x, y, name: colName(x, y), el: td });
+      }
+    }
+    return cells;
+  }
+
+  function applyStyle(props) {
+    if (!canEdit) return;
+    const cells = selectedCells();
+    if (!cells.length) return;
+    for (const c of cells) {
+      for (const [k, v] of Object.entries(props)) {
+        try { inst.setStyle(c.name, k, v); } catch (_) {}
+      }
+    }
+    emit();
+    if (ycells && ymeta) ydoc.transact(() => writeY(ycells, ymeta, currentJson()));
+  }
+
+  function toggleStyle(prop, onVal, offVal) {
+    const cells = selectedCells();
+    if (!cells.length) return;
+    let cur = '';
+    try { cur = inst.getStyle ? inst.getStyle(cells[0].name, prop) : ''; } catch (_) {}
+    const on = String(cur || '').includes(onVal);
+    applyStyle({ [prop]: on ? (offVal || '') : onVal });
+  }
+
+  function mergeSelected() {
+    if (!canEdit) return;
+    const cells = selectedCells();
+    if (cells.length < 2) return;
+    const xs = cells.map((c) => c.x), ys = cells.map((c) => c.y);
+    const x0 = Math.min(...xs), y0 = Math.min(...ys);
+    const colspan = Math.max(...xs) - x0 + 1;
+    const rowspan = Math.max(...ys) - y0 + 1;
+    const start = colName(x0, y0);
+    try {
+      if (inst.getMerge && inst.getMerge(start)) inst.removeMerge(start);
+      else inst.setMerge(start, colspan, rowspan);
+    } catch (_) {}
+    emit();
+    if (ycells && ymeta) ydoc.transact(() => writeY(ycells, ymeta, currentJson()));
+  }
+
+  function setBorder(style) {
+    applyStyle({ border: style || '1px solid #111827' });
+  }
+
+  function setWrap(on) {
+    applyStyle({ 'white-space': on ? 'pre-wrap' : 'nowrap' });
+  }
+
   return {
     kind: 'sheet',
     editor: null,
+    sheet: inst,
     provider,
     destroy,
     setEditable,
@@ -254,6 +344,14 @@ export async function createProjectSheet(element, opts = {}) {
     importCsv,
     exportCsv,
     getJson: currentJson,
+    undo: () => { try { inst.undo(); } catch (_) {} },
+    redo: () => { try { inst.redo(); } catch (_) {} },
+    applyStyle,
+    toggleStyle,
+    mergeSelected,
+    setBorder,
+    setWrap,
+    selectedCells,
   };
 }
 

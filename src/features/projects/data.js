@@ -407,6 +407,7 @@ async function removeMember(projectId, userId) {
 function inviteStatus(inv) {
   if (!inv) return 'invalid';
   if (inv.accepted_at) return 'accepted';
+  if (inv.revoked_at) return 'revoked';
   if (inv.declined_at) return 'declined';
   if (inv.expires_at && new Date(inv.expires_at) <= new Date()) return 'expired';
   return 'pending';
@@ -463,6 +464,7 @@ function shapeInvite(inv, extra = {}) {
     expiresAt: inv.expires_at || null,
     acceptedAt: inv.accepted_at || null,
     declinedAt: inv.declined_at || null,
+    revokedAt: inv.revoked_at || null,
     title: inv.title,
     slug: inv.slug,
     visibility: inv.visibility,
@@ -482,6 +484,7 @@ async function acceptInvite(tokenOrInvite, user) {
   if (!inv) throw inviteFail(404, 'This invite is not valid');
   const status = inviteStatus(inv);
   if (status === 'accepted') throw inviteFail(409, 'This invite has already been used');
+  if (status === 'revoked') throw inviteFail(410, 'This invite is no longer valid');
   if (status === 'declined') throw inviteFail(409, 'This invite was declined');
   if (status === 'expired') throw inviteFail(410, 'This invite has expired');
   if (!canRespondToInvite(inv, actor)) {
@@ -494,16 +497,27 @@ async function acceptInvite(tokenOrInvite, user) {
   return getBySlugOrId(inv.project_id).then((p) => shapeProject(p, { role: inv.role }));
 }
 
+
+async function revokeInvite(id) {
+  const inv = await inviteById(id);
+  if (!inv) throw inviteFail(404, 'This invite is not valid');
+  const status = inviteStatus(inv);
+  if (status === 'accepted') throw inviteFail(409, 'This invite has already been used');
+  if (status !== 'pending') throw inviteFail(409, 'This invite is no longer pending');
+  await q('UPDATE project_invites SET revoked_at=NOW() WHERE id=$1', [inv.id]);
+  return { ...inv, revoked_at: new Date().toISOString() };
+}
+
 async function findPendingInvite(projectId, { userId, email } = {}) {
   if (userId) {
     return one(
-      `${INVITE_SELECT} WHERE i.project_id=$1 AND i.invited_user_id=$2 AND i.accepted_at IS NULL AND i.declined_at IS NULL ORDER BY i.id DESC`,
+      `${INVITE_SELECT} WHERE i.project_id=$1 AND i.invited_user_id=$2 AND i.accepted_at IS NULL AND i.declined_at IS NULL AND i.revoked_at IS NULL ORDER BY i.id DESC`,
       [projectId, userId]
     );
   }
   if (email) {
     return one(
-      `${INVITE_SELECT} WHERE i.project_id=$1 AND LOWER(i.email)=LOWER($2) AND i.accepted_at IS NULL AND i.declined_at IS NULL ORDER BY i.id DESC`,
+      `${INVITE_SELECT} WHERE i.project_id=$1 AND LOWER(i.email)=LOWER($2) AND i.accepted_at IS NULL AND i.declined_at IS NULL AND i.revoked_at IS NULL ORDER BY i.id DESC`,
       [projectId, String(email).trim().toLowerCase()]
     );
   }
@@ -905,7 +919,7 @@ module.exports = {
   membership, getBySlugOrId, canRead, canEdit, canManage,
   listForUser, listProjects, listPublicForUser, countOwned, create, update, remove,
   members, addMember, setRole, removeMember,
-  createInvite, inviteByToken, inviteById, acceptInvite, inviteStatus, canRespondToInvite, shapeInvite,
+  createInvite, inviteByToken, inviteById, acceptInvite, revokeInvite, inviteStatus, canRespondToInvite, shapeInvite,
   findPendingInvite, listInvitesForProject, listInvitesForUser, inviteFail,
   requestJoin, listRequests, resolveRequest, pendingRequest,
   saveDocument, loadDocument,

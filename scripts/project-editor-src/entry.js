@@ -21,7 +21,7 @@ import CharacterCount from '@tiptap/extension-character-count';
 import Collaboration from '@tiptap/extension-collaboration';
 import CollaborationCursor from '@tiptap/extension-collaboration-cursor';
 import { HocuspocusProvider } from '@hocuspocus/provider';
-import { FontSize, PageBreak, CommentMark, Slide } from './extensions.js';
+import { FontSize, PageBreak, CommentMark, Slide, PagePagination } from './extensions.js';
 import { createProjectSheet } from './sheet.js';
 
 function cleanPasted(html) {
@@ -52,15 +52,21 @@ function waitSynced(provider, ms = 8000) {
 
 function peopleFromStates(states) {
   const people = [];
+  const seen = new Set();
   for (const s of states || []) {
     const u = s.user || (s.state && s.state.user);
-    if (u && u.name) {
-      people.push({
-        name: u.name,
-        color: u.color || '#2563eb',
-        avatarUrl: u.avatarUrl || u.avatar || null,
-      });
-    }
+    if (!u || !u.name) continue;
+    const id = u.id || u.userId || u.user_id || null;
+    const key = id != null ? 'id:' + id : 'n:' + u.name + ':' + (u.avatarUrl || u.avatar || '');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    people.push({
+      id,
+      userId: id,
+      name: u.name,
+      color: u.color || '#2563eb',
+      avatarUrl: u.avatarUrl || u.avatar || null,
+    });
   }
   return people;
 }
@@ -133,6 +139,7 @@ export async function createProjectEditor(element, opts = {}) {
     CommentMark,
   );
   if (isSlides) extensions.push(Slide);
+  else extensions.push(PagePagination);
   if (bindCollab && provider) {
     extensions.push(Collaboration.configure({ document: provider.document }));
     extensions.push(CollaborationCursor.configure({
@@ -141,6 +148,7 @@ export async function createProjectEditor(element, opts = {}) {
         name: user.name || 'You',
         color: user.color || '#2563eb',
         avatarUrl: user.avatarUrl || user.avatar || null,
+        id: user.id || user.userId || null,
       },
     }));
   }
@@ -197,12 +205,24 @@ export async function createProjectEditor(element, opts = {}) {
     return element ? [...element.querySelectorAll('.proj-slide, section[data-type="slide"]')] : [];
   }
   function slideCount() { return slideEls().length; }
-  function insertSlide(layout) { editor.chain().focus().insertSlide(layout || 'title-body').run(); }
+  function insertSlide(layout) {
+    editor.chain().focus().insertSlide(layout || 'title-body').run();
+    requestAnimationFrame(() => {
+      const { $from } = editor.state.selection;
+      let depth = $from.depth;
+      while (depth > 0 && $from.node(depth).type.name !== 'slide') depth -= 1;
+      if (!depth) return;
+      try {
+        const el = editor.view.nodeDOM($from.before(depth));
+        if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } catch (_) {}
+    });
+  }
   function setSlideLayout(layout) { editor.chain().focus().setSlideLayout(layout).run(); }
 
   return { editor, provider, destroy, setEditable, setContent, focus, insertImage, insertComment, counts, slideEls, slideCount, insertSlide, setSlideLayout, kind: isSlides ? 'slides' : 'doc' };
 }
 
-export { FontSize, PageBreak, CommentMark, Slide };
+export { FontSize, PageBreak, CommentMark, Slide, PagePagination };
 
 export { createProjectSheet };

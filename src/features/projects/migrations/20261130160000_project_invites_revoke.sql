@@ -1,0 +1,1 @@
+ALTER TABLE project_invites ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ;
