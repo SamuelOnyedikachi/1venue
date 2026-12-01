@@ -12,12 +12,15 @@ function visibilityOf(v, fallback = 'unlisted') {
   return v === 'public' || v === 'unlisted' || v === 'private' ? v : fallback;
 }
 
+function otherMembers(members, actorId) {
+  return (members || []).filter((m) => Number(m.userId || m.user_id) !== Number(actorId));
+}
+
 async function notifyMembers(project, actor, { text, card, links }) {
-  const members = await require('./data').members(project.id);
+  const members = otherMembers(await require('./data').members(project.id), actor.id);
   const notify = require('../messages/notify');
   const name = actor.displayName || actor.display_name || actor.username || 'Someone';
   for (const m of members) {
-    if (Number(m.userId || m.user_id) === Number(actor.id)) continue;
     try {
       await notify.send(m.userId || m.user_id, { text: text.replace('{name}', name), card, links, style: 'compact' });
     } catch (_) {}
@@ -77,4 +80,20 @@ async function scheduleMeeting(project, actor, body = {}) {
   return { meeting: { id: Number(row.id), code: row.code, title, startsAt: start.toISOString(), durationMin: duration, projectId: Number(project.id) }, url };
 }
 
-module.exports = { schedulePresentation, scheduleMeeting, notifyMembers, visibilityOf };
+
+async function notifyMeetingLive(projectId, actor, { code, name, inviteToken, kind = 'meeting' } = {}) {
+  const pdata = require('./data');
+  const project = await pdata.getBySlugOrId(projectId);
+  if (!project) return null;
+  const path = inviteToken ? `/${code}?key=${inviteToken}` : `/${code}`;
+  const url = siteUrl(path);
+  const noun = kind === 'presentation' ? 'presentation' : 'meeting';
+  await notifyMembers(project, actor, {
+    text: `{name} started a ${noun} for “${project.title}”.`,
+    card: { type: 'meeting', title: name || project.title, code, link: url, live: true },
+    links: [{ href: url, label: 'Join now' }],
+  });
+  return { url, projectId: Number(project.id) };
+}
+
+module.exports = { schedulePresentation, scheduleMeeting, notifyMembers, notifyMeetingLive, otherMembers, visibilityOf };

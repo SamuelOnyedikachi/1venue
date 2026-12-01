@@ -17,6 +17,7 @@ import { handle, chime } from './wsHandlers.js';
 import { maybeShowBanner } from '../pwa.js';
 import { setRoomBridge, roomMicChanged } from '../voice.js';
 import { fmtCode, wantsCreate } from './intent.js';
+import { resolveMeetingConflict } from '../meet-conflict.js';
 import { surahCommands, loadSurahs, looksLikeQuran } from '../quran-cmd.js';
 import { pageApi, bindMediaSession, release as releaseSession, syncChrome, startAutoPip, trackLiveMeeting } from './session.js';
 import { openGiftSheet } from '../gift.js';
@@ -346,20 +347,19 @@ class Room {
     runProbe();
   }
   /* ------------------------------------------------------------------ join */
-  async join({ name, spk = true, creating }) {
+  async join({ name, spk = true, creating, leaveOther } = {}) {
     const saved = this.code ? roomsStore()[this.code] : null;
     const pid = saved?.participantId || undefined;
     let r;
     if (creating) {
       const it = this.intent;
       try {
-        r = await api('/api/create', { method: 'POST', body: { name: it.name || 'Meeting', participantName: name, eventId: it.eventId, venue: it.venue || undefined, code: it.venue ? (it.code || this.code || undefined) : undefined, stage: !!it.stage, speakerSeats: it.speakerSeats, waitingRoom: !!it.waitingRoom, meetingAccessMode: it.meetingAccessMode, meetingDurationMin: it.meetingDurationMin, meetingEntryPriceCredits: it.meetingEntryPriceCredits, device: deviceKind() } });
+        r = await api('/api/create', { method: 'POST', body: { name: it.name || 'Meeting', participantName: name, eventId: it.eventId, venue: it.venue || undefined, code: it.venue ? (it.code || this.code || undefined) : undefined, stage: !!it.stage, speakerSeats: it.speakerSeats, waitingRoom: !!it.waitingRoom, meetingAccessMode: it.meetingAccessMode, meetingDurationMin: it.meetingDurationMin, meetingEntryPriceCredits: it.meetingEntryPriceCredits, device: deviceKind(), projectId: it.projectId, leaveOther: !!leaveOther || !!it.leaveOther } });
       } catch (e) {
         if (e.status === 401) { requireLogin(); return; }
-        if (e.status === 409 && e.data?.activeMeeting?.historyId) {
-          const { historyId } = e.data.activeMeeting;
-          toast(e.message, { icon: 'alert', group: 'admin', ms: 10000, action: { label: 'Open session', run: () => navigate('/session/' + historyId) } });
-          return;
+        if (e.status === 409 && e.data?.activeMeeting) {
+          const out = await resolveMeetingConflict(e, { retry: () => this.join({ name, spk, creating: true, leaveOther: true }) });
+          return out;
         }
         if (e.status === 409 && (e.data?.code || it.code)) { this.code = e.data?.code || it.code; sessionStorage.removeItem('venue.intent'); return this.join({ name, spk, creating: false }); }
         throw e;
@@ -371,9 +371,13 @@ class Room {
       history.replaceState({}, '', '/' + fmtCode(r.code));
     } else {
       try {
-        r = await api('/api/join', { method: 'POST', body: { code: this.code, participantName: name, key: this.params.key, participantId: pid, wsCredential: saved?.wsCredential, device: deviceKind() } });
+        r = await api('/api/join', { method: 'POST', body: { code: this.code, participantName: name, key: this.params.key, participantId: pid, wsCredential: saved?.wsCredential, device: deviceKind(), leaveOther: !!leaveOther } });
       } catch (e) {
         if (e.status === 401 && e.data?.signInRequired) { requireLogin(); return; }
+        if (e.status === 409 && e.data?.activeMeeting) {
+          const out = await resolveMeetingConflict(e, { retry: () => this.join({ name, spk, creating: false, leaveOther: true }) });
+          return out;
+        }
         if (e.status === 404 && this.event && this.event.isHost) {
           if (await confirmDlg('This event isn’t live yet. Start it now?', { ok: 'Go live' })) { this.intent = { create: true, eventId: this.event.id, name: this.event.title, stage: this.event.category !== 'meeting', speakerSeats: this.event.speakerSeats, code: this.event.code, meetingAccessMode: this.event.meetingAccessMode, meetingDurationMin: this.event.meetingDurationMin, meetingEntryPriceCredits: this.event.meetingEntryPriceCredits }; return this.join({ name, spk, creating: true }); }
         }

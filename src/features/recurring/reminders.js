@@ -134,6 +134,7 @@ async function tick(now = new Date()) {
       }
       if (waOn && e.features.whatsapp && m.phone) await deliver({ type: 'meeting', id: m.id, lead, channel: 'whatsapp', recipient: m.phone, userId: m.host_user_id }, msg, counts);
     }
+    await require('../projects/reminders').tick(now, counts);
     if (counts.sent || counts.failed) console.log(`[reminders] sent ${counts.sent}, failed ${counts.failed}, already sent ${counts.skipped}`);
     return counts;
   } finally { running = false; }
@@ -147,4 +148,4 @@ function startWorker() {
   timer.unref();
   return timer;
 }
-module.exports = { dueLead, leadsFrom, tick, claim, startWorker };
+module.exports = { dueLead, leadsFrom, tick, claim, deliver, startWorker };

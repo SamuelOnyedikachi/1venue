@@ -5,6 +5,8 @@
 const db = require('../../db');
 const { getMeeting, allMeetings, getClient } = require('./store');
 const { endMeeting } = require('./lifecycle');
+const joinPolicy = require('./join-policy');
+const { clients } = require('./store');
 
 const END_IN_MS = 120000;
 
@@ -329,10 +331,65 @@ async function hydrate(now = Date.now()) {
   await tick(now);
 }
 
+
+/** End in-memory meetings for this user that have no live socket (closed tab / crash). */
+async function endStaleMeetingsForUser(userId) {
+  if (userId == null) return { ended: [] };
+  await reconcileEndedHostMeetings(userId);
+  const { ghosts } = joinPolicy.findMeetingsForUser(allMeetings(), userId, clients);
+  const ended = [];
+  for (const hit of ghosts) {
+    try {
+      await endMeeting(hit.code, 'stale-presence');
+      ended.push(hit.code);
+    } catch (_) {}
+  }
+  // Billing rows whose meeting is no longer live in this process (or never was).
+  try {
+    const rows = (await db.q(
+      `SELECT h.id, h.code, h.ended_at FROM meeting_history h
+         JOIN (
+           SELECT history_id FROM credit_billing_sessions WHERE user_id=$1 AND state='active'
+           UNION
+           SELECT history_id FROM paid_meeting_sessions WHERE host_user_id=$1 AND state='active'
+         ) billing ON billing.history_id=h.id`,
+      [userId]
+    )).rows;
+    for (const history of rows) {
+      const meeting = getMeeting(history.code);
+      if (meeting && joinPolicy.meetingIsLive(meeting, clients)) continue;
+      if (meeting) {
+        try { await endMeeting(history.code, 'stale-presence'); ended.push(history.code); } catch (_) {}
+      } else {
+        await closeOrphan(history, 'stale-presence');
+        ended.push(history.code);
+      }
+    }
+  } catch (_) {}
+  return { ended };
+}
+
+async function endLiveMeetingsForUser(userId, { exceptCode } = {}) {
+  if (userId == null) return { ended: [] };
+  const { live } = joinPolicy.findMeetingsForUser(allMeetings(), userId, clients);
+  const ended = [];
+  for (const hit of live) {
+    if (exceptCode && String(hit.code).toLowerCase() === String(exceptCode).toLowerCase()) continue;
+    try {
+      await endMeeting(hit.code, 'host-switched');
+      ended.push(hit.code);
+    } catch (_) {}
+  }
+  await endStaleMeetingsForUser(userId);
+  return { ended };
+}
+
 module.exports = {
   END_IN_MS,
   endByHost,
   reconcileEndedHostMeetings,
+  endStaleMeetingsForUser,
+  endLiveMeetingsForUser,
   scheduleEndIn,
   keepAlive,
   cancelEnd,

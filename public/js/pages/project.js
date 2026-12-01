@@ -3,6 +3,7 @@ import { icon } from '../icons.js';
 import { h, api, toast, toastErr, timeAgo, avatar, sheet, menu, confirmDlg, copy, uploadFile, esc, isMobile, overlayHost } from '../ui.js';
 import { TEMPLATES_BY_KIND, templateById } from './project-templates.js';
 import { navigate, requireLogin, setPageTitle, state, loginUrl } from '../app.js';
+import { saveRoomSeat, resolveMeetingConflict } from '../meet-conflict.js';
 import { createCommitCombobox, specialCompareOptions } from './project-compare.js';
 
 const FONTS = [
@@ -444,6 +445,15 @@ function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak,
   const insertTools = h('div', { class: 'rib-cluster' }, link, image, table, sheetEmbed, hr, pageBreak);
   const reviewTools = h('div', { class: 'rib-cluster' }, comment, clearFmt);
 
+  const presentBtn = slide ? h('button', {
+    type: 'button',
+    class: 'btn primary sm proj-present-btn',
+    'data-tip': 'Present',
+    'aria-label': 'Present',
+    html: icon('presentation', { size: 16 }) + '<span>Present</span>',
+    onclick: () => slide.onPresent && slide.onPresent(),
+  }) : null;
+
   const slideTools = slide ? h('div', { class: 'rib-cluster rib-slide-tools' },
     ribBtn('plus', 'Add slide', () => slide.onAdd && slide.onAdd()),
     (() => {
@@ -468,16 +478,8 @@ function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak,
       sel.value = (slide.theme || 'light');
       return sel;
     })(),
+    presentBtn,
   ) : null;
-
-  const presentBtn = slide ? h('button', {
-    type: 'button',
-    class: 'btn primary sm proj-present-btn rib-mobile',
-    'data-tip': 'Present',
-    'aria-label': 'Present',
-    html: icon('presentation', { size: 16 }) + '<span>Present</span>',
-    onclick: () => slide.onPresent && slide.onPresent(),
-  }) : null;
 
   const mobileGroups = h('div', { class: 'rib-mobile' },
     templatesBtn, textBtn, formatBtn, paraBtn, insertBtn, reviewBtn,
@@ -499,7 +501,6 @@ function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak,
   );
 
   const bar = h('div', { class: 'proj-ribbon' }, undo, redo, mobileGroups, desk);
-  if (presentBtn) bar.append(presentBtn);
   const sub = h('div', { class: 'proj-rib-sub', hidden: true, role: 'toolbar', 'aria-label': 'Tools' });
   const wrap = h('div', { class: 'proj-ribbon-wrap' }, bar, sub);
 
@@ -1172,8 +1173,10 @@ export async function mount(view, params) {
   const slideBar = h('div', { class: 'proj-slide-bar', hidden: true });
   sticky.append(slideBar);
   const presentHud = h('div', { class: 'proj-present-hud', hidden: true });
+  const presentFrame = h('div', { class: 'proj-present-frame' });
+  const presentStage = h('div', { class: 'proj-present-stage', hidden: true, tabindex: '0', role: 'dialog', 'aria-label': 'Presentation' }, presentFrame, presentHud);
+  document.body.append(presentStage);
   desk.style.position = 'relative';
-  desk.append(presentHud);
 
   function docPageSkeleton() {
     return h('div', { class: 'proj-page-skeleton', 'aria-hidden': 'true' },
@@ -1570,15 +1573,53 @@ export async function mount(view, params) {
     }
   }
 
+  function getSlideEls() {
+    let els = [];
+    try { if (edApi && edApi.slideEls) els = edApi.slideEls() || []; } catch (_) {}
+    if (!els.length && pageEl) els = [...pageEl.querySelectorAll('.proj-slide, section[data-type="slide"]')];
+    return els;
+  }
+
+  function fitPresentSlide() {
+    const slide = presentFrame.firstElementChild;
+    if (!slide || !presentStage) return;
+    const pad = 16;
+    const sw = Math.max(1, presentStage.clientWidth - pad * 2);
+    const sh = Math.max(1, presentStage.clientHeight - pad * 2);
+    const natW = 1600;
+    const natH = 900;
+    const scale = Math.min(sw / natW, sh / natH);
+    slide.style.width = natW + 'px';
+    slide.style.height = natH + 'px';
+    slide.style.maxWidth = 'none';
+    slide.style.maxHeight = 'none';
+    slide.style.transform = 'scale(' + scale + ')';
+    slide.style.transformOrigin = 'center center';
+  }
+
   function applyPresent(index) {
-    const els = (edApi && edApi.slideEls && edApi.slideEls()) || [...pageEl.querySelectorAll('.proj-slide, section[data-type="slide"]')];
-    if (!els.length) return;
+    const els = getSlideEls();
+    if (!els.length) {
+      presentFrame.replaceChildren(h('p', { class: 'proj-present-empty' }, 'This presentation has no slides yet.'));
+      presentHud.replaceChildren(
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Exit present', html: icon('x', { size: 16 }), onclick: () => setPresenting(false) }),
+      );
+      return;
+    }
     presentIndex = Math.max(0, Math.min(els.length - 1, Number(index) || 0));
     els.forEach((el, i) => el.classList.toggle('is-current', i === presentIndex));
+    const src = els[presentIndex];
+    const clone = src.cloneNode(true);
+    clone.classList.add('is-current', 'proj-present-slide');
+    clone.removeAttribute('contenteditable');
+    presentFrame.replaceChildren(clone);
+    presentStage.dataset.slideTheme = (app && app.dataset && app.dataset.slideTheme) || (currentFile && currentFile.theme) || 'light';
+    requestAnimationFrame(fitPresentSlide);
     presentHud.replaceChildren(
-      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Previous slide', html: icon('chevronLeft', { size: 16 }), onclick: () => applyPresent(presentIndex - 1) }),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Previous slide', html: icon('chevronLeft', { size: 16 }), onclick: (e) => { e.stopPropagation(); applyPresent(presentIndex - 1); } }),
       h('span', null, `${presentIndex + 1} / ${els.length}`),
-      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Next slide', html: icon('chevronRight', { size: 16 }), onclick: () => applyPresent(presentIndex + 1) }),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Next slide', html: icon('chevronRight', { size: 16 }), onclick: (e) => { e.stopPropagation(); applyPresent(presentIndex + 1); } }),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Exit present', 'data-tip': 'Exit', html: icon('x', { size: 16 }), onclick: (e) => { e.stopPropagation(); setPresenting(false); } }),
     );
     if (embed) {
       try { window.parent.postMessage({ type: 'project-present', index: presentIndex }, '*'); } catch (_) {}
@@ -1589,15 +1630,48 @@ export async function mount(view, params) {
     presenting = !!on;
     document.body.classList.toggle('proj-presenting', presenting);
     app.classList.toggle('is-presenting', presenting);
+    presentStage.hidden = !presenting;
     presentHud.hidden = !presenting || !!embed;
     if (presenting) {
       applyPresent(presentIndex);
-      setProjectFullscreen(true).catch(() => {});
+      try { presentStage.focus({ preventScroll: true }); } catch (_) {}
+      const fsTarget = presentStage;
+      if (!document.fullscreenElement && fsTarget.requestFullscreen) {
+        fsTarget.requestFullscreen().catch(() => {});
+      }
     } else {
       [...pageEl.querySelectorAll('.is-current')].forEach((el) => el.classList.remove('is-current'));
+      presentFrame.replaceChildren();
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      document.body.classList.remove('proj-focus');
     }
     paintSlideBar();
+    paintChrome();
   }
+
+  let presentSwipe = null;
+  presentStage.addEventListener('pointerdown', (e) => {
+    if (!presenting || (e.target && e.target.closest && e.target.closest('.proj-present-hud'))) return;
+    presentSwipe = { x: e.clientX, y: e.clientY, t: Date.now() };
+  });
+  presentStage.addEventListener('pointerup', (e) => {
+    if (!presenting || !presentSwipe) return;
+    const dx = e.clientX - presentSwipe.x;
+    const dy = e.clientY - presentSwipe.y;
+    const dt = Date.now() - presentSwipe.t;
+    presentSwipe = null;
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) {
+      applyPresent(presentIndex + (dx < 0 ? 1 : -1));
+      return;
+    }
+    if (dt < 400 && Math.abs(dx) < 12 && Math.abs(dy) < 12) {
+      const mid = presentStage.getBoundingClientRect();
+      const x = e.clientX - mid.left;
+      if (x < mid.width * 0.33) applyPresent(presentIndex - 1);
+      else if (x > mid.width * 0.66) applyPresent(presentIndex + 1);
+    }
+  });
+  window.addEventListener('resize', () => { if (presenting) fitPresentSlide(); });
 
   function paintSlideBar() {
     const isSlides = currentFile && currentFile.kind === 'slides';
@@ -2041,14 +2115,32 @@ export async function mount(view, params) {
     });
   }
   async function goLiveRoom(body) {
-    const r = await api('/api/create', { method: 'POST', body });
-    if (r.code) navigate(`/${r.code}`);
+    const attempt = async (extra = {}) => {
+      const r = await api('/api/create', { method: 'POST', body: { ...body, ...extra } });
+      if (r.participantId) saveRoomSeat(r.code, { participantId: r.participantId, wsCredential: r.wsCredential, name: body.participantName });
+      if (r.code) navigate(`/${r.code}`);
+      return r;
+    };
+    try {
+      return await attempt();
+    } catch (e) {
+      if (e.status === 409 && e.data && e.data.activeMeeting) {
+        const out = await resolveMeetingConflict(e, { retry: (opts) => attempt({ leaveOther: true, ...(opts || {}) }) });
+        if (out) return out;
+        return null;
+      }
+      throw e;
+    }
   }
   async function startProjectMeeting() {
     if (needLogin()) return;
     try {
       const planned = await q('/meetings', { method: 'POST', body: { startNow: true } });
-      await goLiveRoom({ name: planned.name || (project.title + ' meeting'), participantName: (state.user && (state.user.displayName || state.user.username)) || 'Host' });
+      await goLiveRoom({
+        name: planned.name || (project.title + ' meeting'),
+        participantName: (state.user && (state.user.displayName || state.user.username)) || 'Host',
+        projectId: project.id,
+      });
     } catch (e) { toastErr(e); }
   }
   async function scheduleProjectMeeting() {
@@ -2594,6 +2686,7 @@ export async function mount(view, params) {
       document.body.classList.remove('proj-focus');
       document.body.classList.remove('proj-presenting');
       document.body.classList.remove('proj-open');
+      try { if (presentStage && presentStage.remove) presentStage.remove(); } catch (_) {}
       document.removeEventListener('fullscreenchange', onFsChange);
       document.removeEventListener('keydown', onFsKey);
       document.removeEventListener('keydown', onPresentKey);

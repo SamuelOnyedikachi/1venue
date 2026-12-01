@@ -10,21 +10,30 @@ const { isVerified } = require('../lib/auth');
 const { verifyWsCredential } = require('../lib/wsCredential');
 const crypto = require('crypto');
 const { clientIp } = require('../lib/http');
+const joinPolicy = require('../rooms/join-policy');
 
 const JOIN_CONFLICT = 'This account is already in this meeting or venue on another device.';
 const JOIN_CONNECT_GRACE_MS = 60_000;
 
 function accountOccupiesRoom(participant) {
-  if (!participant || !['ACTIVE', 'WAITING', 'APPROVED'].includes(participant.status)) return false;
-  const socket = clients.get(participant.id);
-  return socket?.readyState === 1 || Date.now() < (participant.joinReservedUntil || 0);
+  return joinPolicy.participantIsPresent(participant, clients);
 }
 
 function duplicateAccount(meeting, userId, participant) {
-  return [...meeting.participants.values()].some((p) => p !== participant && (
-    String(p.pendingAccountId) === String(userId)
-    || (p.userId != null && String(p.userId) === String(userId) && accountOccupiesRoom(p))
-  ));
+  return joinPolicy.findParticipantsForUser(meeting, userId).some((p) => p !== participant && joinPolicy.isSocketLive(clients, p.id));
+}
+
+async function maybeLeaveOthers(userId, body, exceptCode) {
+  const endControl = require('../rooms/end-control');
+  await endControl.endStaleMeetingsForUser(userId);
+  const conflict = joinPolicy.openingConflict(meetings, userId, { clients, exceptCode });
+  if (conflict.ghosts && conflict.ghosts.length) await endControl.endStaleMeetingsForUser(userId);
+  if (conflict.ok) return null;
+  if (body && body.leaveOther) {
+    await endControl.endLiveMeetingsForUser(userId, { exceptCode });
+    return null;
+  }
+  return conflict.error;
 }
 
 async function withAccountReservation(participant, userId, action) {
@@ -215,7 +224,10 @@ module.exports = async function handle(req, res, parsed) {
         return sendJSON(res, 400, { error: 'Please enter your display name' });
       }
 
-      if (authUser) await require('../rooms/end-control').reconcileEndedHostMeetings(authUser.id);
+      if (authUser) {
+        const blocked = await maybeLeaveOthers(authUser.id, body);
+        if (blocked) return sendJSON(res, 409, joinPolicy.conflictBody(blocked));
+      }
       if (requestedAccess !== 'paid_entry') {
         // Venues are metered the same as other host-funded meetings (host pays for everyone).
         openedBilling = await require('../features/wallet/billing').start({ user: authUser, code, name, hostName });
@@ -359,6 +371,17 @@ module.exports = async function handle(req, res, parsed) {
           } catch (e) { console.warn('[project share on start]', e.message); }
         }
       }
+      const notifyProjectId = body.projectId || (event && (event.projectId || event.project_id)) || null;
+      if (notifyProjectId && authUser) {
+        try {
+          await require('../features/projects/meetings').notifyMeetingLive(notifyProjectId, authUser, {
+            code,
+            name,
+            inviteToken,
+            kind: event ? 'presentation' : 'meeting',
+          });
+        } catch (e) { console.warn('[project meeting notify]', e.message); }
+      }
       if (venue) await vdata.markVenueOpen(code, historyId).catch((e) => console.warn('[venue open]', e.message));
       try {
         await db.upsertMembership({
@@ -481,10 +504,18 @@ module.exports = async function handle(req, res, parsed) {
         (!savedParticipant.joinSessionId || savedParticipant.joinSessionId === req._sid) &&
         verifyWsCredential(body.wsCredential, { participantId, code, joinKey: savedParticipant.joinKey }).ok;
       const existing = savedParticipant && (resumesSeat || (!authUser && !savedParticipant.userId)) ? savedParticipant : null;
-      const existingByUser = authUser ? findParticipantByUserId(meeting, authUser.id) : null;
-      const rejoinCandidate = existing || existingByUser;
-      if (authUser && duplicateAccount(meeting, authUser.id, resumesSeat ? existing : null)) {
-        return sendJSON(res, 409, { error: JOIN_CONFLICT });
+      const resolved = authUser ? joinPolicy.resolveJoin(meeting, authUser.id, { clients, exceptId: existing && existing.id }) : { rejoin: null, takeOver: [] };
+      const rejoinCandidate = existing || resolved.rejoin || null;
+      if (authUser) {
+        const blocked = await maybeLeaveOthers(authUser.id, body, code);
+        if (blocked) return sendJSON(res, 409, joinPolicy.conflictBody(blocked));
+        for (const other of resolved.takeOver || []) {
+          const sock = clients.get(other.id);
+          if (sock) {
+            try { sock.send(JSON.stringify({ type: 'replaced', reason: 'rejoined-elsewhere' })); sock.close(); } catch (_) {}
+            try { clients.delete(other.id); } catch (_) {}
+          }
+        }
       }
 
       if (meeting.settings && meeting.settings.locked) {
@@ -550,8 +581,9 @@ module.exports = async function handle(req, res, parsed) {
       if (needsWaiting) status = 'WAITING';
 
       // Recheck after ticket and venue lookups, then reserve the seat before any further awaits.
-      if (authUser && duplicateAccount(meeting, authUser.id, resumesSeat ? existing : null)) {
-        return sendJSON(res, 409, { error: JOIN_CONFLICT });
+      if (authUser && duplicateAccount(meeting, authUser.id, rejoinCandidate || (resumesSeat ? existing : null))) {
+        const blocked = await maybeLeaveOthers(authUser.id, body, code);
+        if (blocked) return sendJSON(res, 409, joinPolicy.conflictBody(blocked));
       }
       const pid = rejoinCandidate?.id || (meeting.participants.has(participantId) ? 'user-' + crypto.randomUUID() : participantId);
       const participant = createParticipant({

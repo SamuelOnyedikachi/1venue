@@ -147,9 +147,19 @@ async function updateEvent(id, userId, b) {
   const keys = Object.keys(v);
   if (!keys.length) return getEventById(id, userId);
   const sets = keys.map((k, i) => `${k}=$${i + 3}`).join(', ');
+  const before = await one('SELECT starts_at, status, project_id FROM events WHERE id=$1 AND host_user_id=$2', [id, userId]);
   const r = await q(`UPDATE events SET ${sets}, updated_at=NOW() WHERE id=$1 AND host_user_id=$2`, [id, userId, ...keys.map((k) => v[k])]);
   if (!r.rowCount) return null;
-  return getEventById(id, userId);
+  const after = await getEventById(id, userId);
+  try {
+    const startChanged = v.starts_at != null && String(new Date(before.starts_at || 0).getTime()) !== String(new Date(v.starts_at).getTime());
+    const cancelled = v.status === 'cancelled' || (after && after.status === 'cancelled');
+    if ((before && before.project_id) && (startChanged || cancelled || v.status)) {
+      await require('../projects/reminders').resetSends('project-event', id);
+      await require('../projects/reminders').resetSends('event', id);
+    }
+  } catch (_) {}
+  return after;
 }
 async function deleteEvent(id, userId) {
   return (await q('DELETE FROM events WHERE id=$1 AND host_user_id=$2', [id, userId])).rowCount > 0;

@@ -1098,3 +1098,80 @@ tr.proj-page-thead-repeat td {
   .rib-cluster { display: contents; }
   .proj-title-status { display: none !important; }
 }
+
+
+/* v104 — presentation stage: scale-to-fit overlay, independent of editor layout */
+.proj-present-stage[hidden] { display: none !important; }
+.proj-present-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0b0d12;
+  padding: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0) env(safe-area-inset-bottom, 0) env(safe-area-inset-left, 0);
+  touch-action: pan-y;
+}
+.proj-present-frame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+.proj-present-stage .proj-slide,
+.proj-present-stage .proj-present-slide {
+  display: block !important;
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+  flex: 0 0 auto;
+  background: #fff;
+  color: #111;
+  box-sizing: border-box;
+}
+.proj-present-stage[data-slide-theme="dark"] .proj-slide,
+.proj-present-stage[data-slide-theme="dark"] .proj-present-slide { background: #0f172a; color: #f8fafc; }
+.proj-present-stage[data-slide-theme="accent"] .proj-slide,
+.proj-present-stage[data-slide-theme="accent"] .proj-present-slide { background: #1e3a8a; color: #eff6ff; }
+.proj-present-stage[data-slide-theme="muted"] .proj-slide,
+.proj-present-stage[data-slide-theme="muted"] .proj-present-slide { background: #f1f5f9; color: #0f172a; }
+.proj-present-empty { color: #e2e8f0; font: 500 1rem Inter, sans-serif; }
+.proj-present-stage .proj-present-hud {
+  position: absolute;
+  bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: .4rem;
+  align-items: center;
+  background: rgba(15,23,42,.75);
+  color: #fff;
+  padding: .3rem .5rem;
+  border-radius: 999px;
+  z-index: 2;
+}
+.proj-present-stage .proj-present-hud[hidden] { display: none !important; }
+.proj-present-stage .proj-present-hud .icon-btn { color: #fff; }
+body.proj-presenting { overflow: hidden; }
+body.proj-presenting .topbar,
+body.proj-presenting .bottomnav,
+body.proj-presenting #cmd,
+body.proj-presenting .command-bar { display: none !important; }
+
+@media (max-width: 820px) {
+  .proj-rib-sub .proj-present-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    flex: 0 0 auto;
+    height: 32px;
+    margin-left: 4px;
+    padding: 0 10px;
+    font-size: .78rem;
+    white-space: nowrap;
+  }
+}

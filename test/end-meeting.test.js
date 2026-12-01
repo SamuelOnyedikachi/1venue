@@ -288,14 +288,18 @@ test('rejoin / join of an existing code does not create a new meeting', { skip }
     assert.equal(detail.body.isHost, true);
     assert.equal(String(detail.body.code).toLowerCase().replace(/[^a-z0-9]/g, ''), String(code).toLowerCase().replace(/[^a-z0-9]/g, ''));
 
-    // The host is already connected as this account. A second participant session for
-    // the same account is intentionally rejected by the one-account-per-room guard.
+    // The host already has a seat in this room (create reserved it). Joining the same
+    // code must rejoin that seat, not 409 as "already on another device".
     const joined = await host.post('/api/join', { code, participantName: 'Host Person' });
-    assert.equal(joined.status, 409, JSON.stringify(joined.body));
-    assert.match(joined.body.error, /already in this meeting or venue on another device/i);
+    assert.equal(joined.status, 200, JSON.stringify(joined.body));
+    assert.equal(joined.body.role, 'host');
+    assert.ok(joined.body.participantId);
 
     const createAgain = await host.post('/api/create', { name: 'Should not replace', participantName: 'Host Person' });
     assert.equal(createAgain.status, 409, JSON.stringify(createAgain.body));
+    assert.ok(createAgain.body.activeMeeting);
+    assert.ok(createAgain.body.actions.includes('rejoin'));
+    assert.ok(createAgain.body.actions.includes('leaveAndJoin'));
 
     const after = await sql(env, 'SELECT id, code FROM meeting_history');
     assert.equal(after.length, 1, 'join must not insert a second meeting_history row');
