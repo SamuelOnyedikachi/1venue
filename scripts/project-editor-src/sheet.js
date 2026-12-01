@@ -1,4 +1,4 @@
-import { MAX_ROWS, MAX_COLS, MIN_ROWS, capGrid, parseCsv, toCsv, sheetToJson, sheetToText } from './sheet-csv.js';
+import { MAX_ROWS, MAX_COLS, MIN_ROWS, capGrid, parseCsv, toCsv, sheetToJson, sheetToText, compactSheetText } from './sheet-csv.js';
 import { createCollabProvider } from './collab-client.js';
 import { REF_COLORS, a1, rangeA1, parseRefs, insertRef, mirrorHtml } from './sheet-fx.js';
 import { asWorkbook, packWorkbook, uniqueSheetName, newSheetId, writeWorkbookToY, readWorkbookFromY, normalizeSheet, parseA1Range, colName as a1Name, workbookHasContent } from './sheet-book.js';
@@ -196,6 +196,8 @@ export async function createProjectSheet(element, opts = {}) {
   element.append(wrap);
 
   let applying = false;
+  let boot = true;
+  let lastRange = null;
   const startCols = Math.max(1, Number(initial.cols) || 8);
   const startRows = Math.max(initial.rows, MIN_ROWS);
   const initColumns = Array.from({ length: startCols }, (_, i) => {
@@ -207,6 +209,7 @@ export async function createProjectSheet(element, opts = {}) {
     const n = parseInt(v, 10);
     if (n > 0) initRows[k] = { height: n + 'px' };
   }
+  let inst = null;
   const worksheet = factory(host, {
     data: initial.data.length ? capGrid(initial.data, { maxRows: initial.rows, maxCols: initial.cols }) : [Array(initial.cols).fill('')],
     minDimensions: [initial.cols, startRows],
@@ -228,22 +231,25 @@ export async function createProjectSheet(element, opts = {}) {
     editable: !!canEdit,
     contextMenu: function (el, x, y, ev) { return buildContextMenu(x, y, ev); },
     onafterchanges: function () {
-      if (applying || !canEdit) return;
+      if (applying || boot || !canEdit) return;
       emit();
       if (ydoc) {
         const next = currentJson();
         ydoc.transact(() => writeWorkbookToY(ydoc, next));
       }
     },
-    oninsertrow: function () { if (canEdit) clampAndEmit(); },
-    oninsertcolumn: function () { if (canEdit) clampAndEmit(); },
-    onresizecolumn: function () { if (canEdit) persistMeta(); },
-    onresizerow: function () { if (canEdit) persistMeta(); },
+    oninsertrow: function () { if (!boot && canEdit) clampAndEmit(); },
+    oninsertcolumn: function () { if (!boot && canEdit) clampAndEmit(); },
+    onresizecolumn: function () { if (!boot && canEdit) persistMeta(); },
+    onresizerow: function () { if (!boot && canEdit) persistMeta(); },
     oneditionstart: function () { armEditor(); syncFx(); },
     oneditionend: function () { clearRefHighlights(); pendingPick = null; fxBarFocused = false; syncFx(); },
-    onselection: function () { syncFx(); },
+    onselection: function () {
+      if (inst && inst.selectedCell) lastRange = inst.selectedCell.slice();
+      syncFx();
+    },
   });
-  const inst = Array.isArray(worksheet) ? worksheet[0] : worksheet;
+  inst = Array.isArray(worksheet) ? worksheet[0] : worksheet;
   try { host.querySelectorAll('.jexcel_about').forEach((n) => n.remove()); } catch (_) {}
   if (inst && typeof inst.executeFormula === 'function') {
     const origFx = inst.executeFormula.bind(inst);
@@ -872,11 +878,24 @@ export async function createProjectSheet(element, opts = {}) {
     return book;
   }
 
-  function emit() {
+  function countValues(bookOrSheet) {
+    let n = 0;
+    const sheets = (bookOrSheet && bookOrSheet.sheets) || [bookOrSheet];
+    for (const s of sheets) {
+      for (const row of (s && s.data) || []) {
+        for (const c of row || []) if (String(c == null ? '' : c).trim()) n += 1;
+      }
+    }
+    return n;
+  }
+
+  function emit(opts) {
     const next = currentJson();
-    const text = toCsv(next.data);
+    const text = compactSheetText(toCsv(next.data));
     const raw = JSON.stringify(next);
-    if (onUpdate) onUpdate({ html: '', text, json: raw, words: text.split(/\s+/).filter(Boolean).length, chars: text.length });
+    const words = countValues(next);
+    const silent = boot || (opts && opts.silent);
+    if (onUpdate) onUpdate({ html: '', text, json: raw, words, chars: text.length, dirty: !silent });
   }
 
   function clampAndEmit() {
@@ -975,8 +994,17 @@ export async function createProjectSheet(element, opts = {}) {
 
   function exportCsv() { return toCsv(currentJson().data); }
 
+  try {
+    inst.history = [];
+    inst.historyIndex = -1;
+  } catch (_) {}
+  try {
+    const headCol = host.querySelector('colgroup col');
+    if (headCol) headCol.setAttribute('width', '40');
+  } catch (_) {}
   if (onReady) onReady(inst);
-  emit();
+  emit({ silent: true });
+  boot = false;
 
 
   function colName(x, y) {
@@ -985,6 +1013,22 @@ export async function createProjectSheet(element, opts = {}) {
     let n = Number(x), s = '';
     while (n >= 0) { s = String.fromCharCode(65 + (n % 26)) + s; n = Math.floor(n / 26) - 1; }
     return s + (Number(y) + 1);
+  }
+
+  function cellsFromRange(sel) {
+    const cells = [];
+    if (!sel || !sel.length) return cells;
+    const x1 = Math.min(sel[0], sel[2] != null ? sel[2] : sel[0]);
+    const x2 = Math.max(sel[0], sel[2] != null ? sel[2] : sel[0]);
+    const y1 = Math.min(sel[1], sel[3] != null ? sel[3] : sel[1]);
+    const y2 = Math.max(sel[1], sel[3] != null ? sel[3] : sel[1]);
+    for (let y = y1; y <= y2; y++) {
+      for (let x = x1; x <= x2; x++) {
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        cells.push({ x, y, name: colName(x, y), el: inst.records && inst.records[y] && inst.records[y][x] });
+      }
+    }
+    return cells;
   }
 
   function selectedCells() {
@@ -996,8 +1040,10 @@ export async function createProjectSheet(element, opts = {}) {
         const y = Number(td.getAttribute && td.getAttribute('data-y'));
         if (Number.isFinite(x) && Number.isFinite(y)) cells.push({ x, y, name: colName(x, y), el: td });
       }
+      if (cells.length) return cells;
     }
-    return cells;
+    const sel = (inst.selectedCell && inst.selectedCell.length) ? inst.selectedCell : lastRange;
+    return cellsFromRange(sel);
   }
 
   function applyStyle(props) {
@@ -1373,4 +1419,4 @@ export async function createProjectSheet(element, opts = {}) {
   };
 }
 
-export { parseCsv, toCsv, sheetToJson, sheetToText, MAX_ROWS, MAX_COLS };
+export { parseCsv, toCsv, sheetToJson, sheetToText, compactSheetText, MAX_ROWS, MAX_COLS };

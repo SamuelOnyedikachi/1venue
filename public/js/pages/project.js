@@ -416,6 +416,14 @@ function buildSheetRibbon(getApi, { canEdit }) {
     const a = api();
     wrapBtn.classList.toggle('on', !!(a && a.isWrapped && a.isWrapped()));
   };
+  const holdSheetSel = (e) => {
+    e.stopPropagation();
+    if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    e.preventDefault();
+  };
+  bar.addEventListener('mousedown', holdSheetSel);
+  bar.addEventListener('pointerdown', holdSheetSel);
+
   return bar;
 }
 
@@ -966,7 +974,7 @@ export async function mount(view, params) {
       'aria-expanded': open ? 'true' : 'false',
       'aria-label': wide ? (open ? 'Collapse sidebar' : 'Expand sidebar') : (open ? 'Collapse file list' : 'Expand file list'),
       'data-tip': wide ? (open ? 'Collapse sidebar' : 'Expand sidebar') : (open ? 'Collapse files' : 'Expand files'),
-      html: icon(wide ? (open ? 'sidebarCollapse' : 'sidebarExpand') : 'chevronDown', { size: 16 }),
+      html: icon(wide ? 'sidebar' : 'chevronDown', { size: 16, stroke: 1.75 }),
       onclick: (e) => {
         e.stopPropagation();
         if (filesLayoutWide()) {
@@ -998,6 +1006,8 @@ export async function mount(view, params) {
       canEdit ? h('button', { class: 'icon-btn', type: 'button', 'data-tip': 'New file', 'aria-label': 'New file', html: icon('plus', { size: 16 }), onclick: (e) => {
         e.stopPropagation();
         menu(e.currentTarget, [
+          { label: 'From template', icon: 'layers', run: () => openTemplatesDialog() },
+          '-',
           { label: 'Document', icon: 'fileText', run: () => createKind('doc') },
           { label: 'Spreadsheet', icon: 'table', run: () => createKind('sheet') },
           { label: 'Presentation', icon: 'presentation', run: () => createKind('slides') },
@@ -1060,29 +1070,62 @@ export async function mount(view, params) {
     } catch (e) { toastErr(e); }
   }
 
-  function openNewFileDialog(kind) {
-    const s = sheet({ title: 'New ' + (KIND_LABEL[kind] || 'file').toLowerCase(), icon: KIND_ICON[kind] || 'plus', group: 'content' });
-    const grid = h('div', { class: 'proj-template-grid' });
-    const blank = h('button', {
-      class: 'proj-template-card',
-      type: 'button',
-      onclick: async () => { s.close(); await createKind(kind, { title: KIND_LABEL[kind] }); },
-    },
-      h('div', { class: 'proj-template-preview' }, 'Blank'),
-      h('div', { class: 'proj-template-body' }, h('b', null, 'Blank'), h('span', null, 'Start from an empty ' + (KIND_LABEL[kind] || 'file').toLowerCase() + '.')),
-    );
-    grid.append(blank);
-    for (const tpl of (TEMPLATES_BY_KIND[kind] || [])) {
-      grid.append(h('button', {
-        class: 'proj-template-card kind-' + kind,
-        type: 'button',
-        onclick: async () => { s.close(); await createKind(kind, templateById(tpl.id) || tpl); },
-      },
-        h('div', { class: 'proj-template-preview' }, tpl.preview || tpl.title),
-        h('div', { class: 'proj-template-body' }, h('b', null, tpl.title), h('span', null, tpl.blurb || '')),
-      ));
+  function templateThumb(tpl, kind) {
+    const k = kind || (tpl && tpl.kind) || '';
+    const preview = h('div', { class: 'proj-template-preview' + (k ? ' kind-' + k : '') });
+    if (tpl && tpl.id) {
+      preview.append(h('img', {
+        class: 'proj-template-thumb',
+        src: '/img/templates/' + tpl.id + '.webp',
+        alt: '',
+        width: '480',
+        height: '300',
+        loading: 'lazy',
+        decoding: 'async',
+      }));
+    } else {
+      preview.append(h('span', { class: 'proj-template-preview-label' }, 'Blank'));
     }
+    return preview;
+  }
+
+  function appendTemplateCard(grid, s, kind, tpl) {
+    const isBlank = !tpl;
+    grid.append(h('button', {
+      class: 'proj-template-card' + (kind ? ' kind-' + kind : ''),
+      type: 'button',
+      onclick: async () => {
+        s.close();
+        await createKind(kind, isBlank ? { title: KIND_LABEL[kind] } : (templateById(tpl.id) || tpl));
+      },
+    },
+      templateThumb(tpl, kind),
+      h('div', { class: 'proj-template-body' },
+        h('b', null, isBlank ? 'Blank' : tpl.title),
+        h('span', null, isBlank ? ('Start from an empty ' + (KIND_LABEL[kind] || 'file').toLowerCase() + '.') : (tpl.blurb || '')),
+      ),
+    ));
+  }
+
+  function openNewFileDialog(kind) {
+    const s = sheet({ title: 'New ' + (KIND_LABEL[kind] || 'file').toLowerCase(), icon: KIND_ICON[kind] || 'plus', group: 'content', wide: true });
+    const grid = h('div', { class: 'proj-template-grid' });
+    appendTemplateCard(grid, s, kind, null);
+    for (const tpl of (TEMPLATES_BY_KIND[kind] || [])) appendTemplateCard(grid, s, kind, tpl);
     s.body.append(grid);
+  }
+
+  function openTemplatesDialog() {
+    const s = sheet({ title: 'From template', icon: 'layers', group: 'content', wide: true });
+    for (const kind of ['doc', 'sheet', 'slides']) {
+      const block = h('div', { class: 'proj-template-group' },
+        h('h3', { class: 'proj-template-group-title' }, KIND_LABEL[kind] || kind),
+      );
+      const grid = h('div', { class: 'proj-template-grid' });
+      for (const tpl of (TEMPLATES_BY_KIND[kind] || [])) appendTemplateCard(grid, s, kind, tpl);
+      block.append(grid);
+      s.body.append(block);
+    }
   }
 
   async function openInsertSheetEmbed() {
@@ -2059,9 +2102,9 @@ export async function mount(view, params) {
           presence.replaceChildren(...list.slice(0, 8).map((p) => avatar(p.name, p.avatarUrl || p.avatar || p.avatar_url || null, 'sm')));
           presence.title = list.map((p) => p.name).join(', ');
         },
-        onUpdate: ({ text, json, words: w, chars: c }) => {
+        onUpdate: ({ text, json, words: w, chars: c, dirty }) => {
           words = w; chars = c;
-          if (canEdit && allowSave) pushSnapshot('', text, json);
+          if (canEdit && allowSave && dirty !== false) pushSnapshot('', text, json);
           foot.querySelector('.words').textContent = `${w} cell${w === 1 ? '' : 's with values'} · ${c} characters`;
         },
       });

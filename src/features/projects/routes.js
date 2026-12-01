@@ -176,7 +176,7 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     const pending = ctxp.user && !ctxp.member && ctxp.project.visibility === 'public'
       ? await data.pendingRequest(ctxp.project.id, ctxp.user.id)
       : null;
-    const diff = data.uncommittedDiff(snap, head);
+    const diff = data.uncommittedDiff(snap, head, { kind: file && file.kind });
     return {
       project: ctxp.project,
       files: fileList,
@@ -259,10 +259,22 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     const b = (await ctx.body().catch(() => ({}))) || {};
     const file = await currentFile(ctx, ctxp, b);
     const snap = snapOf(file, ctxp.row);
-    const hasJson = !!(b.json != null && String(b.json).trim() && require('./sheet-csv').sheetToText(b.json).trim());
-    if (!data.meaningfulHtml(b.html) && !String(b.text || '').trim() && !hasJson && data.meaningfulHtml(snap.latest_snapshot_html || snap.latest_snapshot_text)) {
+    const csv = require('./sheet-csv');
+    const bookMod = require('./sheet-book');
+    const kind = file && file.kind;
+    if (kind === 'sheet') {
+      if (b.json != null && String(b.json).trim()) b.text = csv.sheetToText(b.json);
+      else b.text = csv.compactSheetText(b.text || '');
+    }
+    const hasJson = !!(kind === 'sheet' && b.json != null && String(b.json).trim() && bookMod.workbookHasContent(b.json));
+    const incomingEmpty = !data.meaningfulHtml(b.html) && !String(b.text || '').trim() && !hasJson;
+    let existingMeaningful = data.meaningfulHtml(snap.latest_snapshot_html || snap.latest_snapshot_text);
+    if (kind === 'sheet') {
+      existingMeaningful = bookMod.workbookHasContent(snap.latest_snapshot_json || '') || !!csv.compactSheetText(snap.latest_snapshot_text || '').trim();
+    }
+    if (incomingEmpty && existingMeaningful) {
       const head = await data.latestCommit(ctxp.project.id, file && file.id);
-      const diff = data.uncommittedDiff(snap, head);
+      const diff = data.uncommittedDiff(snap, head, { kind });
       return { ok: true, updatedAt: snap.updated_at, uncommitted: { additions: diff.additions, deletions: diff.deletions, changes: diff.changes }, kept: true, fileId: file && file.id };
     }
     if (file) {
@@ -272,7 +284,7 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     }
     const next = file ? await files.getFile(ctxp.project.id, file.id, { includeSnapshot: true }) : null;
     const head = await data.latestCommit(ctxp.project.id, file && file.id);
-    const diff = data.uncommittedDiff({ latest_snapshot_html: b.html, latest_snapshot_text: b.text }, head);
+    const diff = data.uncommittedDiff({ latest_snapshot_html: b.html, latest_snapshot_text: b.text, latest_snapshot_json: b.json, kind }, head, { kind });
     return { ok: true, updatedAt: (next && next.updatedAt) || undefined, uncommitted: { additions: diff.additions, deletions: diff.deletions, changes: diff.changes }, fileId: file && file.id };
   });
 
@@ -439,7 +451,7 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     const limit = Number(ctx.url.searchParams.get('limit')) || 200;
     const commits = await data.listCommits(ctxp.project.id, { limit, q: qstr, fileId: file && file.id });
     const head = await data.latestCommit(ctxp.project.id, file && file.id);
-    const uncommitted = data.uncommittedDiff(snapOf(file, ctxp.row), head);
+    const uncommitted = data.uncommittedDiff(snapOf(file, ctxp.row), head, { kind: file && file.kind });
     return { commits, uncommitted: { additions: uncommitted.additions, deletions: uncommitted.deletions, changes: uncommitted.changes } };
   });
 
@@ -468,7 +480,7 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     const ctxp = await load(ctx, id);
     const file = await currentFile(ctx, ctxp);
     const head = await data.latestCommit(ctxp.project.id, file && file.id);
-    const d = data.uncommittedDiff(snapOf(file, ctxp.row), head);
+    const d = data.uncommittedDiff(snapOf(file, ctxp.row), head, { kind: file && file.kind });
     return { additions: d.additions, deletions: d.deletions, changes: d.changes, truncated: d.truncated, lines: d.lines, against: head ? data.shapeCommit(head) : null, fileId: file && file.id };
   });
 

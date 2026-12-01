@@ -789,9 +789,15 @@ function compareCommits(a, b) {
   };
 }
 
-function uncommittedDiff(project, head) {
-  const before = normalizeText(head ? head.plain_text || '' : '');
-  const after = normalizeText(project.latest_snapshot_text || '');
+function uncommittedDiff(project, head, opts) {
+  let before = normalizeText(head ? head.plain_text || '' : '');
+  let after = normalizeText(project.latest_snapshot_text || '');
+  const kind = (opts && opts.kind) || project.kind || ((project.latest_snapshot_json || project.json) ? 'sheet' : '');
+  if (kind === 'sheet') {
+    const { compactSheetText } = require('./sheet-csv');
+    before = compactSheetText(before);
+    after = compactSheetText(after);
+  }
   if (before === after) return { additions: 0, deletions: 0, changes: 0, lines: [], truncated: false };
   const d = diffLines(before, after);
   return { additions: d.additions, deletions: d.deletions, changes: d.additions + d.deletions, lines: d.lines, truncated: d.truncated };

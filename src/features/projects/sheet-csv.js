@@ -70,9 +70,15 @@ function sheetToJson(input) {
   return { rows, cols, data: grid.slice(0, rows).map((r) => r.slice(0, cols)) };
 }
 
-function sheetToText(json) {
-  const s = sheetToJson(json);
-  return toCsv(s.data);
+function compactSheetText(text) {
+  const lines = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+  const hasValue = (line) => String(line || '').replace(/"/g, '').split(',').some((c) => c.trim() !== '');
+  while (lines.length && !hasValue(lines[lines.length - 1])) lines.pop();
+  return lines.join('\n');
 }
 
-module.exports = { MAX_ROWS, MIN_ROWS, MAX_COLS, capGrid, parseCsv, toCsv, sheetToJson, sheetToText };
+function sheetToText(json) {
+  return compactSheetText(toCsv(sheetToJson(json).data));
+}
+
+module.exports = { MAX_ROWS, MIN_ROWS, MAX_COLS, capGrid, parseCsv, toCsv, sheetToJson, sheetToText, compactSheetText };
