@@ -1,5 +1,5 @@
-import { HocuspocusProvider } from '@hocuspocus/provider';
 import { MAX_ROWS, MAX_COLS, MIN_ROWS, capGrid, parseCsv, toCsv, sheetToJson, sheetToText } from './sheet-csv.js';
+import { createCollabProvider } from './collab-client.js';
 import { REF_COLORS, a1, rangeA1, parseRefs, insertRef, mirrorHtml } from './sheet-fx.js';
 
 function loadCss(href) {
@@ -142,23 +142,25 @@ function readY(ycells, ymeta) {
 export async function createProjectSheet(element, opts = {}) {
   const {
     token, documentName, canEdit = false, follow = false, user = { name: 'You', color: '#2563eb' },
-    json = '', onUpdate, onReady, onStatus, onAwareness,
+    json = '', onUpdate, onReady, onStatus, onAwareness, onStateless, onAuthenticationFailed,
   } = opts;
 
   await loadAssets();
   const factory = window.jspreadsheet || window.jexcel;
   if (!factory) throw new Error('The spreadsheet library failed to load');
 
-  const bindCollab = !!(token && documentName && (canEdit || follow));
+  const bindCollab = !!(documentName && token);
   const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/collab`;
   let provider = null;
   if (bindCollab) {
-    provider = new HocuspocusProvider({
+    provider = createCollabProvider({
       url,
       name: documentName,
       token,
-      onStatus: ({ status }) => { if (onStatus) onStatus(status); },
+      onStatus,
       onAwarenessChange: ({ states }) => { if (onAwareness) onAwareness(peopleFromStates(states)); },
+      onStateless,
+      onAuthenticationFailed,
     });
     await waitSynced(provider);
   }
@@ -1024,11 +1026,16 @@ export async function createProjectSheet(element, opts = {}) {
     setBorders({ mode: 'all', color, width });
   }
 
+  function sendStateless(payload) {
+    if (provider && typeof provider.sendStateless === 'function') provider.sendStateless(payload);
+  }
+
   return {
     kind: 'sheet',
     editor: null,
     sheet: inst,
     provider,
+    sendStateless,
     destroy,
     setEditable,
     setContent,

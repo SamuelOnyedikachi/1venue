@@ -20,8 +20,8 @@ import TaskItem from '@tiptap/extension-task-item';
 import CharacterCount from '@tiptap/extension-character-count';
 import Collaboration from '@tiptap/extension-collaboration';
 import CollaborationCursor from '@tiptap/extension-collaboration-cursor';
-import { HocuspocusProvider } from '@hocuspocus/provider';
 import { FontSize, PageBreak, CommentMark, Slide, SlideBoxAttrs, PagePagination } from './extensions.js';
+import { createCollabProvider } from './collab-client.js';
 import { createProjectSheet } from './sheet.js';
 
 function cleanPasted(html) {
@@ -83,25 +83,28 @@ export async function createProjectEditor(element, opts = {}) {
   const {
     token, documentName, canEdit = false, user = { name: 'You', color: '#2563eb' },
     html = '', placeholder = 'Start writing…', onUpdate, onReady, onStatus, onAwareness,
-    kind = 'doc', follow = false,
+    onStateless, onAuthenticationFailed, kind = 'doc', follow = false,
   } = opts;
   const isSlides = kind === 'slides';
 
   const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/collab`;
-  // Read-only views never attach Yjs. Editors wait for the provider to sync,
-  // then mount — they must never setContent into a collaborative document.
-  const bindCollab = !!(token && documentName && (canEdit || follow));
+  // Bind whenever we have a document name and a token (string or refresh fn).
+  // Viewers stay read-only via the token's canEdit claim; they still sync.
+  // Wait for the provider to sync, then mount — never setContent into a live doc.
+  const bindCollab = !!(documentName && token);
   let provider = null;
   if (bindCollab) {
     showPlaceholder(element, html);
-    provider = new HocuspocusProvider({
+    provider = createCollabProvider({
       url,
       name: documentName,
       token,
-      onStatus: ({ status }) => { if (onStatus) onStatus(status); },
+      onStatus,
       onAwarenessChange: ({ states }) => {
         if (onAwareness) onAwareness(peopleFromStates(states));
       },
+      onStateless,
+      onAuthenticationFailed,
     });
     await waitSynced(provider);
     if (element) element.replaceChildren();
@@ -220,7 +223,11 @@ export async function createProjectEditor(element, opts = {}) {
   }
   function setSlideLayout(layout) { editor.chain().focus().setSlideLayout(layout).run(); }
 
-  return { editor, provider, destroy, setEditable, setContent, focus, insertImage, insertComment, counts, slideEls, slideCount, insertSlide, setSlideLayout, kind: isSlides ? 'slides' : 'doc' };
+  function sendStateless(payload) {
+    if (provider && typeof provider.sendStateless === 'function') provider.sendStateless(payload);
+  }
+
+  return { editor, provider, destroy, setEditable, setContent, focus, insertImage, insertComment, sendStateless, counts, slideEls, slideCount, insertSlide, setSlideLayout, kind: isSlides ? 'slides' : 'doc' };
 }
 
 export { FontSize, PageBreak, CommentMark, Slide, SlideBoxAttrs, PagePagination };

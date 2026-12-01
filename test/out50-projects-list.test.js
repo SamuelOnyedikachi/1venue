@@ -74,9 +74,9 @@ describe('projects list page, nav, and seed samples', () => {
       assert.ok(!t.includes(TAGLINE), `tagline still in ${rel}`);
       assert.ok(!t.includes('A document you can write, share, and export'), `tagline variant still in ${rel}`);
     }
-    assert.match(read('public/sw.js'), /VERSION = 'v112-2026-11-30'/);
-    assert.match(read('public/index.html'), /app\.css\?v=98/);
-    assert.match(read('public/index.html'), /app\.js\?v=98/);
+    assert.match(read('public/sw.js'), /VERSION = 'v113-2026-12-01'/);
+    assert.match(read('public/index.html'), /app\.css\?v=99/);
+    assert.match(read('public/index.html'), /app\.js\?v=99/);
     assert.match(read('scripts/project-editor-src/entry.js'), /fillIfEmpty/);
     assert.match(read('scripts/project-editor-src/entry.js'), /setContent\(html, false\)/);
   });

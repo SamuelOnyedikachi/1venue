@@ -19,12 +19,14 @@ describe('out15 AI calls and cover library', () => {
     assert.match(messageFor(404), /model/i);
   });
 
-  it('remaps the retired Llama 3 70B default to Llama 4 Scout', () => {
-    const { resolveLlm, DEFAULT_LLM, llmInput } = require('../src/lib/replicate');
-    assert.equal(DEFAULT_LLM, 'meta/llama-4-scout-instruct');
+  it('remaps retired Llama defaults to the current Granite instruct model', () => {
+    const { resolveLlm, DEFAULT_LLM, llmInput, messageFor } = require('../src/lib/replicate');
+    assert.equal(DEFAULT_LLM, 'ibm-granite/granite-3.3-8b-instruct');
     assert.equal(resolveLlm('meta/meta-llama-3-70b-instruct'), DEFAULT_LLM);
-    assert.equal(resolveLlm('meta/llama-4-scout-instruct'), 'meta/llama-4-scout-instruct');
+    assert.equal(resolveLlm('meta/llama-4-scout-instruct'), DEFAULT_LLM);
+    assert.equal(resolveLlm('ibm-granite/granite-3.3-8b-instruct'), 'ibm-granite/granite-3.3-8b-instruct');
     assert.equal(resolveLlm('my/org-model'), 'my/org-model');
+    assert.match(messageFor(422), /no longer available/i);
     const input = llmInput({ prompt: 'Hi', system: 'Be brief', maxTokens: 400, temperature: 0.4 });
     assert.equal(input.prompt, 'Hi');
     assert.equal(input.system_prompt, 'Be brief');
@@ -107,9 +109,9 @@ describe('out15 AI calls and cover library', () => {
   });
 
   it('bumps the cache versions and default models', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v112-2026-11-30'/);
-    assert.match(read('public/index.html'), /app\.css\?v=98/);
-    assert.match(read('public/index.html'), /app\.js\?v=98/);
+    assert.match(read('public/sw.js'), /VERSION = 'v113-2026-12-01'/);
+    assert.match(read('public/index.html'), /app\.css\?v=99/);
+    assert.match(read('public/index.html'), /app\.js\?v=99/);
     assert.match(read('src/config.js'), /ideogram-ai\/ideogram-v3-turbo/);
     assert.match(read('src/config.js'), /AI_EMBED_MODEL/);
     assert.match(read('src/config.js'), /AI_COVER_REUSE_MIN/);

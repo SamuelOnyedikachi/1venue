@@ -892,8 +892,11 @@ async function addComment(projectId, userId, { markId, quote = '', body, fileId 
     `INSERT INTO project_comments (project_id, user_id, mark_id, quote, body, file_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
     [projectId, userId, String(markId || crypto.randomBytes(6).toString('hex')).slice(0, 40), String(quote || '').slice(0, 500), text, fileId ? Number(fileId) : null]
   );
-  const [c] = await listComments(projectId, fileId).then((all) => all.filter((x) => x.id === Number(row.id)));
-  return c;
+  const scoped = await listComments(projectId, fileId);
+  const found = scoped.find((x) => x.id === Number(row.id));
+  if (found) return found;
+  const all = await listComments(projectId);
+  return all.find((x) => x.id === Number(row.id)) || null;
 }
 
 async function resolveComment(projectId, commentId, resolved = true) {

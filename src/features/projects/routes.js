@@ -795,6 +795,13 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     return { file };
   });
 
+  route('POST', '/api/projects/([^/]+)/files/(\\d+)/duplicate', async (ctx, [id, fid]) => {
+    const ctxp = await load(ctx, id, { auth: true });
+    requireEdit(ctxp);
+    const file = await files.duplicateFile(ctxp.project.id, Number(fid));
+    return { file };
+  });
+
   route('GET', '/api/meeting/([A-Za-z0-9-]+)/project-share', async (ctx, [code]) => {
     const share = await data.activeShare(code);
     if (!share) return { share: null };

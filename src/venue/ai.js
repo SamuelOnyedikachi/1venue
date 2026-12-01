@@ -95,6 +95,12 @@ async function chat(useCase, messages, opts = {}) {
     } catch (e) {
       errors.push(e.message);
       data.logAiUsage({ useCase, provider: 'replicate', model: config.NOTIFY.aiModel, ok: false, latencyMs: Date.now() - t0, error: e.message });
+      if (e && (e.status === 422 || e.status === 404)) {
+        const err = new Error(e.message || 'This AI model is no longer available. Please try again later.');
+        err.status = 503;
+        err.expose = true;
+        throw err;
+      }
     }
   }
   const text = mock(useCase, messages, opts);

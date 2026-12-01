@@ -19,7 +19,7 @@ function messageFor(status) {
   if (status === 429) return 'Replicate is busy, try again in a moment';
   if (status === 401 || status === 403) return 'The AI service rejected the API token. Check REPLICATE_API_TOKEN.';
   if (status === 402) return 'The AI service needs billing credit on Replicate.';
-  if (status === 404 || status === 422) return 'The AI model could not be run. Check the model id and try again.';
+  if (status === 404 || status === 422) return 'This AI model is no longer available. Please try again later, or set a supported Replicate model.';
   if (status === 408 || status === 504) return 'That took too long, try again';
   return 'The AI service could not do that right now';
 }
@@ -176,12 +176,14 @@ async function download(url, maxBytes = 10 * 1048576) {
   return { buf, mime: (res.headers.get('content-type') || '').split(';')[0] || null };
 }
 
-const DEFAULT_LLM = 'meta/llama-4-scout-instruct';
+const DEFAULT_LLM = 'ibm-granite/granite-3.3-8b-instruct';
 const DEPRECATED_LLMS = new Set([
   'meta/meta-llama-3-70b-instruct',
   'meta/llama-3-70b-instruct',
   'meta/meta-llama-3-8b-instruct',
   'meta/llama-3-8b-instruct',
+  'meta/llama-4-scout-instruct',
+  'meta/llama-4-maverick-instruct',
 ]);
 
 function resolveLlm(model) {

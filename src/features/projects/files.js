@@ -256,10 +256,36 @@ async function pickPresentationFile(projectId, fileId) {
   return (await defaultFile(projectId, { prefer: 'slides' })) || null;
 }
 
+
+async function duplicateFile(projectId, fileId) {
+  const src = await getFile(projectId, fileId, { includeSnapshot: true });
+  if (!src) throw fail(404, 'File not found');
+  const others = await listFiles(projectId);
+  const taken = new Set(others.map((f) => String(f.title || '')));
+  const stem = String(src.title || TITLES[src.kind] || 'Untitled').trim() || 'Untitled';
+  let title = `${stem} (copy)`;
+  if (taken.has(title)) {
+    let n = 2;
+    while (taken.has(`${stem} (copy ${n})`)) n += 1;
+    title = `${stem} (copy ${n})`;
+  }
+  const created = await createFile(projectId, {
+    kind: src.kind,
+    title,
+    theme: src.theme,
+    html: src.html,
+    text: src.text,
+    json: src.json,
+  });
+  const doc = await loadFileDocument(fileId);
+  if (doc) await saveFileDocument(created.id, doc);
+  return created;
+}
+
 module.exports = {
   KINDS, THEMES, TITLES,
   shapeFile, listFiles, getFile, getFileById, getFileRow, defaultFile, resolveFile,
-  createFile, updateFile, softDeleteFile, restoreFile, reorderFiles,
+  createFile, updateFile, duplicateFile, softDeleteFile, restoreFile, reorderFiles,
   saveFileDocument, loadFileDocument, allText, rollupProject, ensureProjectFiles,
   pickPresentationFile, defaultContent,
 };
