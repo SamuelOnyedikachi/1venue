@@ -122,8 +122,8 @@ describe('out25 PiP search/composer/media, scripture search, captions, auto-reco
   });
 
   it('bumps the cache versions', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v113-2026-12-01'/);
-    assert.match(read('public/index.html'), /app\.css\?v=99/);
-    assert.match(read('public/index.html'), /app\.js\?v=99/);
+    assert.match(read('public/sw.js'), /VERSION = 'v115-2026-12-01'/);
+    assert.match(read('public/index.html'), /app\.css\?v=101/);
+    assert.match(read('public/index.html'), /app\.js\?v=101/);
   });
 });

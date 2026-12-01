@@ -48,7 +48,7 @@ describe('mobile99: comments, files menu, collab token, and Replicate default', 
     assert.match(page, /FILES_OPEN_KEY = 'proj-files-expanded'/);
     assert.match(page, /return !isMobile\(\)/);
     assert.match(page, /proj-files-toggle/);
-    assert.match(page, /icon\('chevronDown'/);
+    assert.match(page, /'chevronDown'/);
     assert.match(page, /class: 'icon-btn proj-files-trash'/);
     assert.match(page, /'data-tip': 'Trash'/);
     assert.match(page, /'aria-label': 'Trash'/);
@@ -70,9 +70,9 @@ describe('mobile99: comments, files menu, collab token, and Replicate default', 
   });
 
   it('ships cache v99 and the current Granite Replicate default', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v113-2026-12-01'/);
-    assert.match(read('public/index.html'), /app\.js\?v=99/);
-    assert.match(read('public/index.html'), /app\.css\?v=99/);
+    assert.match(read('public/sw.js'), /VERSION = 'v115-2026-12-01'/);
+    assert.match(read('public/index.html'), /app\.js\?v=101/);
+    assert.match(read('public/index.html'), /app\.css\?v=101/);
     const { DEFAULT_LLM, resolveLlm, messageFor } = require('../src/lib/replicate');
     assert.equal(DEFAULT_LLM, 'ibm-granite/granite-3.3-8b-instruct');
     assert.equal(resolveLlm('meta/llama-4-scout-instruct'), DEFAULT_LLM);

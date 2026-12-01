@@ -384,3 +384,120 @@ export const PagePagination = Extension.create({
     ];
   },
 });
+
+
+export const SheetEmbed = Node.create({
+  name: 'sheetEmbed',
+  group: 'block',
+  atom: true,
+  draggable: true,
+  addOptions() {
+    return { embed: null };
+  },
+  addAttributes() {
+    return {
+      fileId: {
+        default: null,
+        parseHTML: (el) => el.getAttribute('data-file-id'),
+        renderHTML: (attrs) => (attrs.fileId ? { 'data-file-id': String(attrs.fileId) } : {}),
+      },
+      sheetId: {
+        default: null,
+        parseHTML: (el) => el.getAttribute('data-sheet-id'),
+        renderHTML: (attrs) => (attrs.sheetId ? { 'data-sheet-id': String(attrs.sheetId) } : {}),
+      },
+      range: {
+        default: 'A1',
+        parseHTML: (el) => el.getAttribute('data-range') || 'A1',
+        renderHTML: (attrs) => (attrs.range ? { 'data-range': attrs.range } : {}),
+      },
+      mode: {
+        default: 'range',
+        parseHTML: (el) => el.getAttribute('data-mode') || 'range',
+        renderHTML: (attrs) => ({ 'data-mode': attrs.mode || 'range' }),
+      },
+      chartId: {
+        default: null,
+        parseHTML: (el) => el.getAttribute('data-chart-id'),
+        renderHTML: (attrs) => (attrs.chartId ? { 'data-chart-id': String(attrs.chartId) } : {}),
+      },
+    };
+  },
+  parseHTML() { return [{ tag: 'div[data-type="sheet-embed"]' }]; },
+  renderHTML({ HTMLAttributes }) {
+    return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'sheet-embed', class: 'proj-sheet-embed' })];
+  },
+  addCommands() {
+    return {
+      insertSheetEmbed: (attrs) => ({ commands }) => commands.insertContent({ type: this.name, attrs }),
+    };
+  },
+  addNodeView() {
+    return ({ node, editor, getPos }) => {
+      const el = document.createElement('div');
+      el.className = 'proj-sheet-embed';
+      el.setAttribute('data-type', 'sheet-embed');
+      el.setAttribute('contenteditable', 'false');
+      let chart = null;
+      let stop = null;
+      let alive = true;
+      const embed = (this.options && this.options.embed) || (editor && editor.options && editor.options.editorProps && editor.options.editorProps.sheetEmbed) || {};
+
+      const paint = (book, meta = {}) => {
+        if (!alive) return;
+        import('./sheet-embed-view.js').then((mod) => {
+          if (!alive) return;
+          if (chart && chart.destroy) try { chart.destroy(); } catch (_) {}
+          const out = mod.renderSheetEmbed(el, {
+            book,
+            attrs: node.attrs,
+            status: meta.status,
+            fileTitle: meta.fileTitle,
+            canOpen: meta.canOpen,
+            onOpen: () => embed.open && embed.open(node.attrs),
+          });
+          chart = out && out.chart;
+        }).catch(() => {});
+      };
+
+      paint(null, { status: 'loading' });
+      const start = async () => {
+        try {
+          if (embed.subscribe) {
+            stop = await embed.subscribe(node.attrs.fileId, (book, err) => {
+              if (err && (err.status === 404 || err.code === 'deleted')) paint(null, { status: 'deleted' });
+              else if (!book) paint(null, { status: 'deleted' });
+              else paint(book, { fileTitle: err && err.fileTitle, canOpen: true });
+            });
+          } else if (embed.snapshot) {
+            const file = await embed.snapshot(node.attrs.fileId);
+            if (!file) paint(null, { status: 'deleted' });
+            else {
+              const { asWorkbook } = await import('./sheet-book.js');
+              paint(asWorkbook(file.json || {}), { fileTitle: file.title, canOpen: true });
+            }
+          } else {
+            paint(null, { status: 'deleted' });
+          }
+        } catch (e) {
+          paint(null, { status: (e && e.status === 404) ? 'deleted' : 'deleted' });
+        }
+      };
+      start();
+
+      return {
+        dom: el,
+        update(updated) {
+          node = updated;
+          return true;
+        },
+        destroy() {
+          alive = false;
+          if (stop) try { const r = stop(); if (r && r.then) r.catch(() => {}); } catch (_) {}
+          if (chart && chart.destroy) try { chart.destroy(); } catch (_) {}
+        },
+        ignoreMutation: () => true,
+      };
+    };
+  },
+});

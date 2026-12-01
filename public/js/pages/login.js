@@ -67,10 +67,25 @@ const GOOGLE_ERRORS = {
 
 export function safeNext(raw) {
   if (!raw) return '/dashboard';
-  const s = String(raw);
-  if (s.startsWith('/') && !s.startsWith('//') && !s.startsWith('/\\')) return s;
-  try { const u = new URL(s, location.origin); if (u.origin === location.origin) return u.pathname + u.search; } catch { /* ignore */ }
-  return '/dashboard';
+  const origin = (typeof location !== 'undefined' && location.origin) || 'http://localhost';
+  const asUrl = (value) => {
+    try { return new URL(String(value), origin); } catch { return null; }
+  };
+  const isAuthPath = (path) => /^\/(login|signup|forgot-password)\/?$/.test(path || '');
+  const unwrap = (value, depth = 0) => {
+    if (value == null || value === '') return '';
+    let s = String(value);
+    const u = asUrl(s.startsWith('/') || s.includes('://') ? s : '/' + s);
+    if (u && isAuthPath(u.pathname)) {
+      const inner = u.searchParams.get('next');
+      if (inner && depth < 3) return unwrap(inner, depth + 1);
+      return '';
+    }
+    if (s.startsWith('/') && !s.startsWith('//') && !s.startsWith('/\\') && !isAuthPath(s.split('?')[0])) return s;
+    if (u && u.origin === origin && !isAuthPath(u.pathname)) return u.pathname + u.search + (u.hash || '');
+    return '';
+  };
+  return unwrap(raw) || '/dashboard';
 }
 
 /** "Continue with Google" button (only when the server has it configured).
@@ -205,6 +220,7 @@ async function finishSignIn(next, { signup = false, stay = false, onSignedIn } =
   if (!state.user) throw new Error('You are signed in, but this browser did not keep the session. Check that cookies are allowed for this site.');
   toast(signup ? `Welcome to 1venue, ${state.user.displayName}` : `You’re in, ${state.user.displayName}`, { icon: 'check' });
   if (stay) { onSignedIn && onSignedIn(state.user); return; }
+  next = safeNext(next);
   const here = location.pathname + location.search;
   if (/^\/(login|signup|forgot-password)\b/.test(location.pathname) || next !== here) navigate(next, { replace: true });
   else navigate(here, { replace: true }); // re-render the page now that we are signed in

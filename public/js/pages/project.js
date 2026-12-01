@@ -1,6 +1,7 @@
 // /p/:slug — a Word-style editor with live cursors, GitHub-style history, and a media library.
 import { icon } from '../icons.js';
 import { h, api, toast, toastErr, timeAgo, avatar, sheet, menu, confirmDlg, copy, uploadFile, esc, isMobile, overlayHost } from '../ui.js';
+import { TEMPLATES_BY_KIND, templateById } from './project-templates.js';
 import { navigate, requireLogin, setPageTitle, state, loginUrl } from '../app.js';
 import { createCommitCombobox, specialCompareOptions } from './project-compare.js';
 
@@ -207,7 +208,7 @@ function uniquePeople(people) {
 }
 
 
-function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak }) {
+function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak, onSheetEmbed }) {
   if (!canEdit) return h('div', { class: 'proj-ribbon' }, h('span', { class: 'rib-lab' }, 'View only'));
   const style = h('select', { class: 'proj-select', 'aria-label': 'Style', onchange: () => {
     const ed = getEditor(); if (!ed) return;
@@ -270,6 +271,7 @@ function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak 
     }),
     ribBtn('image', 'Image', () => onImage && onImage()),
     ribBtn('table', 'Table', () => onTable && onTable()),
+    ribBtn('grid', 'Insert from sheet', () => onSheetEmbed && onSheetEmbed()),
     ribBtn('minus', 'Horizontal line', () => getEditor()?.chain().focus().setHorizontalRule().run()),
     ribBtn('file', 'Page break', () => onBreak && onBreak()),
     ribBtn('chat', 'Comment', () => onComment && onComment()),
@@ -385,6 +387,24 @@ function buildSheetRibbon(getApi, { canEdit }) {
     format,
     wrapBtn,
     ribBtn('table', 'Merge cells', () => api() && api().mergeSelected && api().mergeSelected()),
+    ribBtn('removeFormatting', 'Clear', (e) => {
+      menu(e.currentTarget, [
+        { label: 'Clear contents', run: () => api() && api().clearCells && api().clearCells('contents') },
+        { label: 'Clear formats', run: () => api() && api().clearCells && api().clearCells('formats') },
+        { label: 'Clear all', run: () => api() && api().clearCells && api().clearCells('all') },
+      ]);
+    }),
+    ribBtn('chart', 'Insert chart', (e) => {
+      const a = api(); if (!a || !a.insertChart) return;
+      menu(e.currentTarget, [
+        { label: 'Column', run: () => a.insertChart({ type: 'column' }) },
+        { label: 'Bar', run: () => a.insertChart({ type: 'bar' }) },
+        { label: 'Line', run: () => a.insertChart({ type: 'line' }) },
+        { label: 'Area', run: () => a.insertChart({ type: 'area' }) },
+        { label: 'Pie', run: () => a.insertChart({ type: 'pie' }) },
+        { label: 'Doughnut', run: () => a.insertChart({ type: 'doughnut' }) },
+      ]);
+    }),
   );
   const fxName = h('span', { class: 'proj-fx-name', title: 'Active cell', 'aria-label': 'Active cell' }, 'A1');
   const fxMirror = h('div', { class: 'proj-fx-mirror', 'aria-hidden': 'true' });
@@ -416,7 +436,10 @@ export async function mount(view, params) {
 
   let data;
   try {
-    data = await api(`/api/projects/${encodeURIComponent(slug)}${meeting ? `?meeting=${encodeURIComponent(meeting)}` : ''}`);
+    const bootQs = [];
+    if (params.fileId) bootQs.push('file=' + encodeURIComponent(params.fileId));
+    if (meeting) bootQs.push('meeting=' + encodeURIComponent(meeting));
+    data = await api(`/api/projects/${encodeURIComponent(slug)}${bootQs.length ? '?' + bootQs.join('&') : ''}`);
   } catch (e) {
     if (e.status === 401) { location.href = loginUrl(location.pathname + location.search); return; }
     toastErr(e);
@@ -854,6 +877,10 @@ export async function mount(view, params) {
   function fileUrl(id) { return `/p/${project.slug}/f/${id}`; }
 
   const FILES_OPEN_KEY = 'proj-files-expanded';
+  const FILES_WIDE_KEY = 'proj-files-wide';
+  function filesLayoutWide() {
+    return typeof matchMedia === 'function' && matchMedia('(min-width: 641px)').matches;
+  }
   function filesListOpen() {
     try {
       const v = localStorage.getItem(FILES_OPEN_KEY);
@@ -864,6 +891,17 @@ export async function mount(view, params) {
   }
   function setFilesListOpen(on) {
     try { localStorage.setItem(FILES_OPEN_KEY, on ? '1' : '0'); } catch (_) {}
+  }
+  function filesWideOpen() {
+    try {
+      const v = localStorage.getItem(FILES_WIDE_KEY);
+      if (v === '0') return false;
+      if (v === '1') return true;
+    } catch (_) {}
+    return true;
+  }
+  function setFilesWideOpen(on) {
+    try { localStorage.setItem(FILES_WIDE_KEY, on ? '1' : '0'); } catch (_) {}
   }
 
   function openFileMenu(anchor, f) {
@@ -919,17 +957,29 @@ export async function mount(view, params) {
   }
 
   function paintFiles() {
-    const open = filesListOpen();
+    const wide = filesLayoutWide();
+    const open = wide ? filesWideOpen() : filesListOpen();
+    const rail = wide && !open;
     const toggle = h('button', {
       class: 'icon-btn proj-files-toggle',
       type: 'button',
       'aria-expanded': open ? 'true' : 'false',
-      'aria-label': open ? 'Collapse file list' : 'Expand file list',
-      'data-tip': open ? 'Collapse files' : 'Expand files',
-      html: icon('chevronDown', { size: 16 }),
+      'aria-label': wide ? (open ? 'Collapse sidebar' : 'Expand sidebar') : (open ? 'Collapse file list' : 'Expand file list'),
+      'data-tip': wide ? (open ? 'Collapse sidebar' : 'Expand sidebar') : (open ? 'Collapse files' : 'Expand files'),
+      html: icon(wide ? (open ? 'sidebarCollapse' : 'sidebarExpand') : 'chevronDown', { size: 16 }),
       onclick: (e) => {
         e.stopPropagation();
-        setFilesListOpen(!filesListOpen());
+        if (filesLayoutWide()) {
+          const next = !filesWideOpen();
+          setFilesWideOpen(next);
+          filesRail.classList.toggle('is-rail', !next);
+          filesRail.classList.toggle('is-collapsed', false);
+        } else {
+          const next = !filesListOpen();
+          setFilesListOpen(next);
+          filesRail.classList.toggle('is-collapsed', !next);
+          filesRail.classList.toggle('is-rail', false);
+        }
         paintFiles();
       },
     });
@@ -968,6 +1018,8 @@ export async function mount(view, params) {
         class: 'proj-file' + (currentFile && Number(currentFile.id) === Number(f.id) ? ' on' : ''),
         type: 'button',
         'data-id': String(f.id),
+        'data-tip': f.title || KIND_LABEL[f.kind] || 'Untitled',
+        title: f.title || KIND_LABEL[f.kind] || 'Untitled',
         onclick: () => openFile(f.id),
       }, h('span', { class: 'i', html: icon(KIND_ICON[f.kind] || 'file', { size: 14 }) }), h('span', { class: 'proj-file-name', title: f.title }, f.title || KIND_LABEL[f.kind] || 'Untitled'), more);
       if (canEdit) {
@@ -981,17 +1033,133 @@ export async function mount(view, params) {
     const footEl = h('div', { class: 'proj-files-foot' },
       h('button', { class: 'btn ghost sm proj-files-trash-foot', type: 'button', html: icon('trash', { size: 14 }) + ' Trash', onclick: showTrash }),
     );
-    filesRail.classList.toggle('is-collapsed', !open);
+    filesRail.classList.toggle('is-collapsed', !wide && !open);
+    filesRail.classList.toggle('is-rail', !!rail);
     filesRail.replaceChildren(head, list, footEl);
   }
+  if (!window._projFilesWideBound) {
+    window._projFilesWideBound = true;
+    window.addEventListener('resize', () => {
+      const rail = document.querySelector('.proj-files');
+      if (rail) paintFiles();
+    });
+  }
 
-  async function createKind(kind) {
+
+  async function createKind(kind, preset) {
+    if (!preset) return openNewFileDialog(kind);
     try {
-      const r = await q('/files', { method: 'POST', body: { kind } });
+      const body = { kind, title: preset.title };
+      if (preset.html) body.html = preset.html;
+      if (preset.text) body.text = preset.text;
+      if (preset.json) body.json = preset.json;
+      const r = await q('/files', { method: 'POST', body });
       fileList = (fileList || []).concat([r.file]);
       await openFile(r.file.id);
-      toast(`${KIND_LABEL[kind] || 'File'} created`, { icon: 'check', ms: 1200 });
+      toast(`${preset.title || KIND_LABEL[kind] || 'File'} created`, { icon: 'check', ms: 1200 });
     } catch (e) { toastErr(e); }
+  }
+
+  function openNewFileDialog(kind) {
+    const s = sheet({ title: 'New ' + (KIND_LABEL[kind] || 'file').toLowerCase(), icon: KIND_ICON[kind] || 'plus', group: 'content' });
+    const grid = h('div', { class: 'proj-template-grid' });
+    const blank = h('button', {
+      class: 'proj-template-card',
+      type: 'button',
+      onclick: async () => { s.close(); await createKind(kind, { title: KIND_LABEL[kind] }); },
+    },
+      h('div', { class: 'proj-template-preview' }, 'Blank'),
+      h('div', { class: 'proj-template-body' }, h('b', null, 'Blank'), h('span', null, 'Start from an empty ' + (KIND_LABEL[kind] || 'file').toLowerCase() + '.')),
+    );
+    grid.append(blank);
+    for (const tpl of (TEMPLATES_BY_KIND[kind] || [])) {
+      grid.append(h('button', {
+        class: 'proj-template-card kind-' + kind,
+        type: 'button',
+        onclick: async () => { s.close(); await createKind(kind, templateById(tpl.id) || tpl); },
+      },
+        h('div', { class: 'proj-template-preview' }, tpl.preview || tpl.title),
+        h('div', { class: 'proj-template-body' }, h('b', null, tpl.title), h('span', null, tpl.blurb || '')),
+      ));
+    }
+    s.body.append(grid);
+  }
+
+  async function openInsertSheetEmbed() {
+    const sheets = (fileList || []).filter((f) => f.kind === 'sheet');
+    const s = sheet({ title: 'Insert from sheet', icon: 'grid', group: 'content' });
+    if (!sheets.length) {
+      s.body.append(h('p', { class: 'muted' }, 'This project has no spreadsheets yet.'));
+      return;
+    }
+    const form = h('div', { class: 'proj-embed-picker' });
+    const fileSel = h('select', { class: 'proj-select', 'aria-label': 'Spreadsheet' },
+      ...sheets.map((f) => h('option', { value: String(f.id) }, f.title || 'Spreadsheet')),
+    );
+    const tabSel = h('select', { class: 'proj-select', 'aria-label': 'Tab' });
+    const modeSel = h('select', { class: 'proj-select', 'aria-label': 'What to insert' },
+      h('option', { value: 'range' }, 'A range'),
+      h('option', { value: 'sheet' }, 'Whole sheet (up to 50×20)'),
+      h('option', { value: 'chart' }, 'An existing chart'),
+    );
+    const rangeInp = h('input', { class: 'input', placeholder: 'A1:D8', value: 'A1:D8', 'aria-label': 'Range' });
+    const chartSel = h('select', { class: 'proj-select', 'aria-label': 'Chart' });
+    const note = h('p', { class: 'tiny muted' }, 'Whole sheets are capped at 50 rows and 20 columns.');
+    const rangeRow = h('label', null, 'Range', rangeInp);
+    const chartRow = h('label', null, 'Chart', chartSel);
+    chartRow.hidden = true;
+    note.hidden = true;
+
+    async function loadMeta() {
+      tabSel.replaceChildren(h('option', { value: '' }, 'Loading…'));
+      chartSel.replaceChildren();
+      try {
+        const r = await api(`/api/projects/${project.id}/files/${fileSel.value}`);
+        const file = r.file || r;
+        let book = { sheets: [] };
+        try { book = JSON.parse(file.json || '{}'); } catch (_) {}
+        const list = (book.sheets && book.sheets.length) ? book.sheets : [{ id: 's1', name: 'Sheet1', charts: book.charts || [] }];
+        tabSel.replaceChildren(...list.map((sh) => h('option', { value: sh.id }, sh.name || 'Sheet')));
+        const charts = [];
+        for (const sh of list) for (const c of (sh.charts || [])) charts.push({ ...c, sheetId: sh.id, sheetName: sh.name });
+        if (book.charts && !list.some((sh) => sh.charts && sh.charts.length)) {
+          for (const c of book.charts) charts.push({ ...c, sheetId: list[0].id, sheetName: list[0].name });
+        }
+        if (!charts.length) chartSel.replaceChildren(h('option', { value: '' }, 'No charts in this sheet'));
+        else chartSel.replaceChildren(...charts.map((c) => h('option', { value: c.id, 'data-sheet': c.sheetId }, (c.title || c.type || 'Chart') + ' · ' + (c.sheetName || ''))));
+        tabSel._charts = charts;
+      } catch (e) {
+        tabSel.replaceChildren(h('option', { value: '' }, 'Could not load'));
+        toastErr(e);
+      }
+    }
+    fileSel.onchange = loadMeta;
+    modeSel.onchange = () => {
+      rangeRow.hidden = modeSel.value !== 'range';
+      chartRow.hidden = modeSel.value !== 'chart';
+      note.hidden = modeSel.value !== 'sheet';
+    };
+    const go = h('button', { class: 'btn primary', type: 'button', onclick: () => {
+      const attrs = {
+        fileId: String(fileSel.value),
+        sheetId: tabSel.value || null,
+        mode: modeSel.value,
+        range: rangeInp.value.trim().toUpperCase() || 'A1',
+        chartId: modeSel.value === 'chart' ? (chartSel.value || null) : null,
+      };
+      if (edApi && edApi.editor && edApi.editor.commands.insertSheetEmbed) {
+        edApi.editor.chain().focus().insertSheetEmbed(attrs).run();
+        s.close();
+      }
+    } }, 'Insert');
+    form.append(
+      h('label', null, 'Spreadsheet', fileSel),
+      h('label', null, 'Tab', tabSel),
+      h('label', null, 'Insert', modeSel),
+      rangeRow, chartRow, note, go,
+    );
+    s.body.append(form);
+    loadMeta();
   }
 
   async function renameFile(f) {
@@ -1845,7 +2013,8 @@ export async function mount(view, params) {
       try {
         const r = await q(`/files/${currentFile.id}/import`, { method: 'POST', body: { format: 'xlsx', base64 } });
         snapshot = { html: '', text: (r.file && r.file.text) || '', json: (r.file && r.file.json) || '' };
-        if (edApi && edApi.importCsv) edApi.importCsv((r.file && r.file.text) || '');
+        if (edApi && edApi.importWorkbook && r.file && r.file.json) edApi.importWorkbook(r.file.json);
+        else if (edApi && edApi.importCsv) edApi.importCsv((r.file && r.file.text) || '');
         if (r.truncated) toast('Imported up to 1,000 rows and 50 columns', { icon: 'alert' });
         else toast('Excel file imported', { icon: 'check', ms: 1200 });
       } catch (e) { toastErr(e); }
@@ -1880,6 +2049,7 @@ export async function mount(view, params) {
       let allowSave = false;
       edApi = await createProjectSheet(pageEl, {
         token, documentName, canEdit, follow: !!embed,
+        overlayHost,
         user: { name: user.displayName || user.display_name || user.username || 'You', color, avatarUrl, id: user.id || user.userId || null },
         json: snapshot.json || '',
         onStateless: onCollabStateless,
@@ -1916,10 +2086,48 @@ export async function mount(view, params) {
       if (t.avatarUrl || t.avatar_url) avatarUrl = t.avatarUrl || t.avatar_url;
     } catch (_) {}
     let allowSave = false;
+
+    const sheetEmbedApi = {
+      list: () => (fileList || []).filter((f) => f.kind === 'sheet'),
+      open: async (attrs) => { if (attrs && attrs.fileId) await openFile(attrs.fileId); },
+      snapshot: async (fileId) => {
+        const r = await api(`/api/projects/${project.id}/files/${fileId}${meeting ? `?meeting=${encodeURIComponent(meeting)}` : ''}`);
+        const file = r.file || r;
+        if (!file || file.deletedAt || file.deleted_at) { const err = new Error('Source deleted'); err.status = 404; throw err; }
+        return file;
+      },
+      subscribe: async (fileId, onData) => {
+        try {
+          const tkn = await api(`/api/projects/${project.id}/collab-token?file=${encodeURIComponent(fileId)}${meeting ? `&meeting=${encodeURIComponent(meeting)}` : ''}`);
+          const ver = (document.querySelector('script[src*="/js/app.js"]')?.getAttribute('src') || '').split('v=')[1] || '';
+          const { subscribeWorkbook, asWorkbook } = await import(`/vendor/project-editor/index.js?v=${ver}`);
+          const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/collab`;
+          const tokenFn = async () => (await api(`/api/projects/${project.id}/collab-token?file=${encodeURIComponent(fileId)}${meeting ? `&meeting=${encodeURIComponent(meeting)}` : ''}`)).token;
+          return subscribeWorkbook({
+            url,
+            token: tokenFn,
+            documentName: tkn.document,
+            onData: (book) => onData(book, { fileTitle: tkn.name }),
+            onError: async (err) => {
+              try {
+                const file = await sheetEmbedApi.snapshot(fileId);
+                onData(asWorkbook(file.json || {}), { fileTitle: file.title });
+              } catch (e) {
+                onData(null, { status: (e && e.status) || (err && err.status) || 404 });
+              }
+            },
+          });
+        } catch (e) {
+          onData(null, { status: e && e.status });
+          return () => {};
+        }
+      },
+    };
     edApi = await createProjectEditor(pageEl, {
       token, documentName, canEdit,
       kind,
       follow: !!embed,
+      embed: sheetEmbedApi,
       user: { name: user.displayName || user.display_name || user.username || 'You', color, avatarUrl, id: user.id || user.userId || null },
       onStateless: onCollabStateless,
       html: snapshot.html,
@@ -1943,6 +2151,7 @@ export async function mount(view, params) {
       onTable: () => edApi?.editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
       onComment: addComment,
       onBreak: () => edApi?.editor.chain().focus().setPageBreak().run(),
+      onSheetEmbed: openInsertSheetEmbed,
     });
     ribbon.replaceWith(nextRibbon);
     ribbon = nextRibbon;

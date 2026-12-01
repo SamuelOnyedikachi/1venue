@@ -42,9 +42,9 @@ describe('out54: mobile project chrome, sheet trays, and Me footer icon', () => 
     assert.match(css, /\.proj-chrome-line2 \.proj-action/);
     assert.match(css, /\.proj-more-mobile/);
     assert.match(css, /\.proj-side\s*\{\s*display:\s*none\s*!important/);
-    assert.match(read('public/sw.js'), /VERSION = 'v113-2026-12-01'/);
-    assert.match(read('public/index.html'), /app\.js\?v=99/);
-    assert.match(read('public/index.html'), /app\.css\?v=99/);
+    assert.match(read('public/sw.js'), /VERSION = 'v115-2026-12-01'/);
+    assert.match(read('public/index.html'), /app\.js\?v=101/);
+    assert.match(read('public/index.html'), /app\.css\?v=101/);
   });
 
   it('opens History, Media, Comments and Share in the site sheet tray on mobile', () => {

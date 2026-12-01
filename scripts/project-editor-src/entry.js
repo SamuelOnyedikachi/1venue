@@ -20,7 +20,7 @@ import TaskItem from '@tiptap/extension-task-item';
 import CharacterCount from '@tiptap/extension-character-count';
 import Collaboration from '@tiptap/extension-collaboration';
 import CollaborationCursor from '@tiptap/extension-collaboration-cursor';
-import { FontSize, PageBreak, CommentMark, Slide, SlideBoxAttrs, PagePagination } from './extensions.js';
+import { FontSize, PageBreak, CommentMark, Slide, SlideBoxAttrs, PagePagination, SheetEmbed } from './extensions.js';
 import { createCollabProvider } from './collab-client.js';
 import { createProjectSheet } from './sheet.js';
 
@@ -83,7 +83,7 @@ export async function createProjectEditor(element, opts = {}) {
   const {
     token, documentName, canEdit = false, user = { name: 'You', color: '#2563eb' },
     html = '', placeholder = 'Start writing…', onUpdate, onReady, onStatus, onAwareness,
-    onStateless, onAuthenticationFailed, kind = 'doc', follow = false,
+    onStateless, onAuthenticationFailed, kind = 'doc', follow = false, embed = null,
   } = opts;
   const isSlides = kind === 'slides';
 
@@ -140,6 +140,7 @@ export async function createProjectEditor(element, opts = {}) {
     CharacterCount,
     PageBreak,
     CommentMark,
+    SheetEmbed.configure({ embed: embed || {} }),
   );
   if (isSlides) extensions.push(Slide, SlideBoxAttrs);
   else extensions.push(PagePagination);
@@ -230,6 +231,9 @@ export async function createProjectEditor(element, opts = {}) {
   return { editor, provider, destroy, setEditable, setContent, focus, insertImage, insertComment, sendStateless, counts, slideEls, slideCount, insertSlide, setSlideLayout, kind: isSlides ? 'slides' : 'doc' };
 }
 
-export { FontSize, PageBreak, CommentMark, Slide, SlideBoxAttrs, PagePagination };
+export { FontSize, PageBreak, CommentMark, Slide, SlideBoxAttrs, PagePagination, SheetEmbed };
 
 export { createProjectSheet };
+
+export { subscribeWorkbook } from './sheet-live.js';
+export { asWorkbook } from './sheet-book.js';

@@ -125,7 +125,17 @@ function getServer() {
         const filled = await data.ensureFileSnapshot(file);
         html = filled.latest_snapshot_html;
         text = filled.latest_snapshot_text;
-        if (file.kind === 'sheet') return;
+        if (file.kind === 'sheet') {
+          const bookMod = require('./sheet-book');
+          const current = bookMod.readWorkbookFromY(document);
+          const snap = bookMod.asWorkbook(filled.latest_snapshot_json || '');
+          if (!bookMod.workbookHasContent(current) && bookMod.workbookHasContent(snap)) {
+            document.transact(() => bookMod.writeWorkbookToY(document, snap));
+            const buf = Buffer.from(Y.encodeStateAsUpdate(document));
+            await files.saveFileDocument(fileId, buf);
+          }
+          return;
+        }
         if (!(data.meaningfulHtml(html) || data.meaningfulHtml(text))) {
           const seed = files.defaultContent(file.kind);
           html = seed.html;

@@ -3,6 +3,9 @@ const path = require('node:path');
 const { PDFDocument, rgb, StandardFonts } = require('pdf-lib');
 const sheetCsv = require('./sheet-csv');
 const sheetXlsx = require('./sheet-xlsx');
+const sheetBook = require('./sheet-book');
+const chartSvg = require('./chart-svg');
+const filesApi = require('./files');
 
 const FONT_DIR = path.join(__dirname, '../../../assets/fonts');
 
@@ -47,7 +50,7 @@ function parseTable(html) {
 function blocksFromHtml(html) {
   const src = strip(html);
   const blocks = [];
-  const re = /<table\b[\s\S]*?<\/table>|<img\b[^>]*>|<(ul|ol)\b([^>]*)>([\s\S]*?)<\/\1>|<((h[1-6])|p|blockquote|pre)\b[^>]*>([\s\S]*?)<\/\5>|<hr\b[^>]*\/?>|<div\b[^>]*data-type="page-break"[^>]*>[\s\S]*?<\/div>/gi;
+  const re = /<table\b[\s\S]*?<\/table>|<img\b[^>]*>|<(ul|ol)\b([^>]*)>([\s\S]*?)<\/\1>|<((h[1-6])|p|blockquote|pre)\b[^>]*>([\s\S]*?)<\/\5>|<hr\b[^>]*\/?>|<div\b[^>]*data-type="page-break"[^>]*>[\s\S]*?<\/div>|<div\b[^>]*data-type="sheet-embed"[^>]*>[\s\S]*?<\/div>/gi;
   let m, last = 0;
   const flushText = (raw) => {
     const text = innerText(raw);
@@ -66,6 +69,17 @@ function blocksFromHtml(html) {
       const srcUrl = attr(full, 'src');
       const alt = innerText(attr(full, 'alt') || '');
       if (srcUrl) blocks.push({ kind: 'img', src: srcUrl, alt });
+      continue;
+    }
+    if (/data-type="sheet-embed"/i.test(full)) {
+      blocks.push({
+        kind: 'sheet-embed',
+        fileId: attr(full, 'data-file-id'),
+        sheetId: attr(full, 'data-sheet-id'),
+        range: attr(full, 'data-range') || 'A1',
+        mode: attr(full, 'data-mode') || 'range',
+        chartId: attr(full, 'data-chart-id') || '',
+      });
       continue;
     }
     if (/^<(ul|ol)\b/i.test(full)) {
@@ -97,7 +111,7 @@ function blocksFromHtml(html) {
     if (text) blocks.push({ kind: tag, text });
   }
   flushText(src.slice(last));
-  return blocks.filter((b) => b.kind === 'hr' || b.kind === 'table' || b.kind === 'img' || b.text);
+  return blocks.filter((b) => b.kind === 'hr' || b.kind === 'table' || b.kind === 'img' || b.kind === 'sheet-embed' || b.text);
 }
 
 async function loadFont(doc, file, fallback) {
@@ -316,7 +330,8 @@ async function toPdf(project) {
     y -= h + 10;
   }
 
-  for (const b of blocksFromHtml(project.latestSnapshotHtml || project.html || '')) {
+  const { ImageRun, Media } = require('docx');
+  for (const b of await expandBlocks(project, blocksFromHtml(project.latestSnapshotHtml || project.html || ''))) {
     if (b.kind === 'hr') {
       ensure(16);
       y -= 6;
@@ -340,6 +355,66 @@ async function toPdf(project) {
 
   const bytes = await doc.save();
   return Buffer.from(bytes);
+}
+
+
+async function workbookForFile(file) {
+  if (!file) return null;
+  try {
+    const Y = require('yjs');
+    const buf = await filesApi.loadFileDocument(file.id);
+    if (buf) {
+      const doc = new Y.Doc();
+      Y.applyUpdate(doc, Buffer.isBuffer(buf) ? new Uint8Array(buf) : new Uint8Array(Buffer.from(buf)));
+      const book = sheetBook.readWorkbookFromY(doc);
+      if (book && book.sheets && book.sheets.length) return book;
+    }
+  } catch (_) {}
+  if (file.json) return sheetBook.asWorkbook(file.json);
+  return null;
+}
+
+function findExportFile(project, fileId) {
+  const list = (project && project.files) || [];
+  return list.find((f) => String(f.id) === String(fileId)) || null;
+}
+
+function pickSheet(book, sheetId) {
+  if (!book || !book.sheets) return null;
+  return book.sheets.find((s) => String(s.id) === String(sheetId)) || book.sheets[book.active] || book.sheets[0] || null;
+}
+
+async function resolveEmbedBlock(project, b) {
+  const file = findExportFile(project, b.fileId);
+  if (!file) return { kind: 'p', text: 'Source deleted' };
+  const book = await workbookForFile(file);
+  if (!book) return { kind: 'p', text: 'Source deleted' };
+  const sheet = pickSheet(book, b.sheetId);
+  if (!sheet) return { kind: 'p', text: 'Source deleted' };
+  if ((b.mode === 'chart' || b.chartId) && b.chartId) {
+    const chart = (sheet.charts || []).find((c) => String(c.id) === String(b.chartId));
+    if (!chart) return { kind: 'p', text: 'Source deleted' };
+    try {
+      const png = await chartSvg.chartPng(sheet, chart, { width: 900, height: 500 });
+      return { kind: 'img-bytes', bytes: png, alt: chart.title || 'Chart', width: 900, height: 500 };
+    } catch (_) {
+      return { kind: 'p', text: chart.title || 'Chart' };
+    }
+  }
+  const cap = b.mode === 'sheet' ? { rows: 50, cols: 20 } : null;
+  const range = b.mode === 'sheet' ? 'A1:T50' : (b.range || 'A1');
+  const g = sheetBook.gridRange(sheet, range, cap);
+  const rows = (g.rows && g.rows.length) ? g.rows.map((r) => r.map((c) => (c == null ? '' : String(c)))) : [['']];
+  return { kind: 'table', rows };
+}
+
+async function expandBlocks(project, blocks) {
+  const out = [];
+  for (const b of blocks || []) {
+    if (b.kind === 'sheet-embed') out.push(await resolveEmbedBlock(project, b));
+    else out.push(b);
+  }
+  return out;
 }
 
 function toMarkdown(project) {
@@ -378,6 +453,19 @@ async function toDocx(project) {
         })),
       }));
       children.push(new Paragraph({ text: '' }));
+      continue;
+    }
+    if (b.kind === 'img-bytes' && b.bytes) {
+      try {
+        const w = 540;
+        const h = Math.round((b.height || 500) * (w / (b.width || 900)));
+        children.push(new Paragraph({
+          children: [new ImageRun({ type: 'png', data: b.bytes, transformation: { width: w, height: h } })],
+        }));
+        children.push(new Paragraph({ text: '' }));
+      } catch (_) {
+        children.push(new Paragraph({ children: [new TextRun({ text: b.alt || 'Chart', italics: true, color: '555555' })] }));
+      }
       continue;
     }
     if (b.kind === 'img') {
@@ -505,7 +593,7 @@ async function toPptx(project) {
     if (theme === 'dark') slide.addShape(pres.ShapeType.rect, { x: 0, y: 0, w: 13.333, h: 7.5, fill: { color: '0F172A' } });
     else if (theme === 'accent') slide.addShape(pres.ShapeType.rect, { x: 0, y: 0, w: 13.333, h: 7.5, fill: { color: '1E3A8A' } });
     const color = theme === 'dark' || theme === 'accent' ? 'F8FAFC' : '111827';
-    const blocks = blocksFromHtml(chunk);
+    const blocks = await expandBlocks(project, blocksFromHtml(chunk));
     let y = 0.7;
     if (!blocks.length) {
       const text = innerText(chunk);
@@ -513,7 +601,25 @@ async function toPptx(project) {
       continue;
     }
     for (const b of blocks) {
-      const text = b.text || (b.kind === 'table' && b.rows ? b.rows.map((r) => r.join('  ')).join('\n') : '');
+      if (b.kind === 'img-bytes' && b.bytes) {
+        const h = 3.2;
+        if (y + h > 7.1) break;
+        try { slide.addImage({ data: 'image/png;base64,' + Buffer.from(b.bytes).toString('base64'), x: 0.7, y, w: 8, h }); } catch (_) {}
+        y += h + 0.15;
+        continue;
+      }
+      if (b.kind === 'table' && b.rows && b.rows.length) {
+        const h = Math.min(3.4, 0.3 + b.rows.length * 0.28);
+        if (y + h > 7.1) break;
+        try {
+          slide.addTable(b.rows.map((r) => r.map((c) => ({ text: String(c || ''), options: { fontSize: 11, color } }))), { x: 0.7, y, w: 12, h, border: [{ pt: 0.5, color: 'CBD5E1' }] });
+        } catch (_) {
+          slide.addText(b.rows.map((r) => r.join('  ')).join('\n').slice(0, 2000), { x: 0.7, y, w: 12, h, fontSize: 12, color });
+        }
+        y += h + 0.15;
+        continue;
+      }
+      const text = b.text || '';
       if (!text) continue;
       const size = b.kind === 'h1' ? 36 : b.kind === 'h2' ? 24 : b.kind === 'h3' ? 18 : 16;
       const h = b.kind === 'h1' ? 1.1 : 0.55;
@@ -526,7 +632,7 @@ async function toPptx(project) {
   return Buffer.from(out);
 }
 
-async function exportOneFile(file, projectTitle) {
+async function exportOneFile(file, projectTitle, siblings) {
   const pack = {
     title: file.title || projectTitle,
     html: file.html || '',
@@ -534,6 +640,7 @@ async function exportOneFile(file, projectTitle) {
     json: file.json || '',
     kind: file.kind,
     theme: file.theme,
+    files: siblings || [],
   };
   if (file.kind === 'sheet') {
     const xlsx = await sheetXlsx.toXlsx(pack.json, pack.title);
@@ -565,7 +672,7 @@ async function toProjectZip(project) {
   const used = new Set();
   for (const file of list) {
     if (file.deletedAt) continue;
-    const parts = await exportOneFile(file, project.title);
+    const parts = await exportOneFile(file, project.title, list);
     for (const part of parts) {
       let name = part.name;
       if (used.has(name)) {

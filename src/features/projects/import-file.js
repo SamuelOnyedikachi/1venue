@@ -184,13 +184,13 @@ async function parseImport({ format, filename, base64, text, html, buffer, uploa
     if (!buf || !buf.length) throw fail(400, 'Choose an Excel file to import');
     const parsed = await require('./sheet-xlsx').fromXlsx(buf);
     const csv = require('./sheet-csv');
-    const extras = {};
-    for (const k of ['formats', 'wrap', 'borders', 'styles', 'merge', 'colWidths', 'rowHeights']) if (parsed[k]) extras[k] = parsed[k];
+    const book = require('./sheet-book');
+    const packed = parsed.sheets ? book.asWorkbook(parsed) : parsed;
     return {
       kind: 'sheet',
       html: '',
-      text: csv.sheetToText(parsed),
-      json: JSON.stringify({ rows: parsed.rows, cols: parsed.cols, data: parsed.data, ...extras }),
+      text: csv.sheetToText(packed),
+      json: packed.sheets ? book.workbookToJson(packed) : JSON.stringify({ rows: packed.rows, cols: packed.cols, data: packed.data }),
       truncated: !!parsed.truncated,
     };
   }

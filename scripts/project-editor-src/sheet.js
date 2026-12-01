@@ -1,6 +1,9 @@
 import { MAX_ROWS, MAX_COLS, MIN_ROWS, capGrid, parseCsv, toCsv, sheetToJson, sheetToText } from './sheet-csv.js';
 import { createCollabProvider } from './collab-client.js';
 import { REF_COLORS, a1, rangeA1, parseRefs, insertRef, mirrorHtml } from './sheet-fx.js';
+import { asWorkbook, packWorkbook, uniqueSheetName, newSheetId, writeWorkbookToY, readWorkbookFromY, normalizeSheet, parseA1Range, colName as a1Name, workbookHasContent } from './sheet-book.js';
+import { installSheetFormulas, rewriteFormulas, attachFormulaAutocomplete } from './sheet-formulas.js';
+import { mountChartLayer } from './sheet-charts.js';
 
 function loadCss(href) {
   if ([...document.querySelectorAll('link[rel="stylesheet"]')].some((l) => l.getAttribute('href') === href)) {
@@ -143,9 +146,11 @@ export async function createProjectSheet(element, opts = {}) {
   const {
     token, documentName, canEdit = false, follow = false, user = { name: 'You', color: '#2563eb' },
     json = '', onUpdate, onReady, onStatus, onAwareness, onStateless, onAuthenticationFailed,
+    overlayHost: overlayHostFn,
   } = opts;
 
   await loadAssets();
+  try { sessionStorage.setItem('jexcel', '1'); } catch (_) {}
   const factory = window.jspreadsheet || window.jexcel;
   if (!factory) throw new Error('The spreadsheet library failed to load');
 
@@ -166,19 +171,29 @@ export async function createProjectSheet(element, opts = {}) {
   }
 
   const ydoc = provider && provider.document;
-  const ycells = ydoc ? ydoc.getMap('cells') : null;
-  const ymeta = ydoc ? ydoc.getMap('meta') : null;
-  let initial = sheetToJson(json || JSON.stringify({ rows: MIN_ROWS, cols: 8, data: [] }));
-  if (ycells && ymeta && (ymeta.get('rows') || ycells.size)) {
-    initial = readY(ycells, ymeta);
-  } else if (ycells && ymeta && canEdit) {
-    ydoc.transact(() => writeY(ycells, ymeta, initial));
+  let book = asWorkbook(json || {});
+  if (ydoc) {
+    const fromY = readWorkbookFromY(ydoc);
+    const hasBook = !!(ydoc.getMap('book') && ydoc.getMap('book').get('order'));
+    const hasLegacy = !!(ydoc.getMap('meta') && (ydoc.getMap('meta').get('rows') || (ydoc.getMap('cells') && ydoc.getMap('cells').size)));
+    const yHas = workbookHasContent(fromY);
+    const snapHas = workbookHasContent(book);
+    if (yHas) book = fromY;
+    else if (snapHas) ydoc.transact(() => writeWorkbookToY(ydoc, book));
+    else if (hasBook || hasLegacy) book = fromY;
+    else if (canEdit) ydoc.transact(() => writeWorkbookToY(ydoc, book));
   }
+  let initial = book.sheets[book.active] || book.sheets[0];
 
   element.replaceChildren();
+  const wrap = document.createElement('div');
+  wrap.className = 'proj-sheet-wrap';
   const host = document.createElement('div');
   host.className = 'proj-sheet-host';
-  element.append(host);
+  const tabsEl = document.createElement('div');
+  tabsEl.className = 'proj-sheet-tabs';
+  wrap.append(host, tabsEl);
+  element.append(wrap);
 
   let applying = false;
   const startCols = Math.max(1, Number(initial.cols) || 8);
@@ -215,9 +230,9 @@ export async function createProjectSheet(element, opts = {}) {
     onafterchanges: function () {
       if (applying || !canEdit) return;
       emit();
-      if (ycells && ymeta) {
+      if (ydoc) {
         const next = currentJson();
-        ydoc.transact(() => writeY(ycells, ymeta, next));
+        ydoc.transact(() => writeWorkbookToY(ydoc, next));
       }
     },
     oninsertrow: function () { if (canEdit) clampAndEmit(); },
@@ -229,6 +244,17 @@ export async function createProjectSheet(element, opts = {}) {
     onselection: function () { syncFx(); },
   });
   const inst = Array.isArray(worksheet) ? worksheet[0] : worksheet;
+  try { host.querySelectorAll('.jexcel_about').forEach((n) => n.remove()); } catch (_) {}
+  if (inst && typeof inst.executeFormula === 'function') {
+    const origFx = inst.executeFormula.bind(inst);
+    inst.executeFormula = function (expression, x, y) {
+      return origFx(rewriteFormulas(expression), x, y);
+    };
+  }
+  installSheetFormulas(() => inst);
+
+  let chartLayer = null;
+  let paintingTabs = false;
 
   const formatStore = Object.assign({}, initial.formats || {});
   const wrapStore = Object.assign({}, initial.wrap || {});
@@ -281,7 +307,14 @@ export async function createProjectSheet(element, opts = {}) {
   }
 
   function overlayRoot() {
+    if (typeof overlayHostFn === 'function') {
+      try { const n = overlayHostFn(); if (n) return n; } catch (_) {}
+    }
     return (typeof document !== 'undefined' && document.fullscreenElement) || document.body;
+  }
+
+  function persistY() {
+    if (ydoc) ydoc.transact(() => writeWorkbookToY(ydoc, currentJson()));
   }
 
   function openSizePop({ label, value, onApply, ev }) {
@@ -469,6 +502,10 @@ export async function createProjectSheet(element, opts = {}) {
         },
       });
     }
+    items.push({ type: 'line' });
+    items.push({ title: 'Clear contents', onclick: () => clearCells('contents') });
+    items.push({ title: 'Clear formats', onclick: () => clearCells('formats') });
+    items.push({ title: 'Clear all', onclick: () => clearCells('all') });
     return items;
   }
 
@@ -630,6 +667,12 @@ export async function createProjectSheet(element, opts = {}) {
     });
     ed.addEventListener('keyup', () => applyHighlights(ed.value));
     ed.addEventListener('click', () => applyHighlights(ed.value));
+    attachFormulaAutocomplete(ed, {
+      onInsert: (text) => {
+        if (fxBar) { fxBar.field.value = text; fxBar.mirror.innerHTML = mirrorHtml(text); }
+        applyHighlights(text);
+      },
+    });
     applyHighlights(ed.value);
     if (fxBar) {
       fxBar.field.value = ed.value;
@@ -736,13 +779,21 @@ export async function createProjectSheet(element, opts = {}) {
     field.addEventListener('keyup', () => applyHighlights(field.value));
     field.addEventListener('click', () => applyHighlights(field.value));
     field.addEventListener('scroll', () => { parts.mirror.scrollLeft = field.scrollLeft; });
+    attachFormulaAutocomplete(field, {
+      onInsert: (text) => {
+        const ed = ensureEditor() || getEditorEl();
+        if (ed) ed.value = text;
+        parts.mirror.innerHTML = mirrorHtml(text);
+        applyHighlights(text);
+      },
+    });
     if (!canEdit) { field.readOnly = true; }
     syncFx();
   }
 
   function persistMeta() {
     emit();
-    if (ycells && ymeta) ydoc.transact(() => writeY(ycells, ymeta, currentJson()));
+    if (ydoc) ydoc.transact(() => writeWorkbookToY(ydoc, currentJson()));
   }
 
   function applyFormats() {
@@ -781,7 +832,7 @@ export async function createProjectSheet(element, opts = {}) {
   applyFormats();
   applyWrapAndBorders();
 
-  function currentJson() {
+  function snapshotActiveSheet() {
     const data = inst.getData ? inst.getData() : [];
     const grid = capGrid(data);
     let styles = {};
@@ -791,7 +842,14 @@ export async function createProjectSheet(element, opts = {}) {
     const formats = { ...formatStore };
     const wrapMap = { ...wrapStore };
     const borders = { ...borderStore };
-    const out = { rows: grid.length, cols: grid[0] ? grid[0].length : 0, data: grid };
+    const out = {
+      id: (book.sheets[book.active] && book.sheets[book.active].id) || newSheetId(),
+      name: (book.sheets[book.active] && book.sheets[book.active].name) || 'Sheet1',
+      rows: Math.max(MIN_ROWS, grid.length),
+      cols: grid[0] ? grid[0].length : 0,
+      data: grid,
+      charts: (book.sheets[book.active] && book.sheets[book.active].charts) || [],
+    };
     if (styles && Object.keys(styles).length) out.styles = styles;
     if (merge && Object.keys(merge).length) out.merge = merge;
     if (formats && Object.keys(formats).length) out.formats = formats;
@@ -801,7 +859,17 @@ export async function createProjectSheet(element, opts = {}) {
     const rowHeights = snapshotRowHeights();
     if (colWidths && Object.keys(colWidths).length) out.colWidths = colWidths;
     if (rowHeights && Object.keys(rowHeights).length) out.rowHeights = rowHeights;
-    return out;
+    return normalizeSheet(out, out.name);
+  }
+
+  function currentJson() {
+    const cur = snapshotActiveSheet();
+    const sheets = book.sheets.slice();
+    const idx = Math.max(0, sheets.findIndex((s) => s.id === cur.id));
+    if (idx >= 0) sheets[idx] = cur;
+    else sheets.push(cur);
+    book = packWorkbook(sheets, idx >= 0 ? idx : sheets.length - 1);
+    return book;
   }
 
   function emit() {
@@ -820,26 +888,52 @@ export async function createProjectSheet(element, opts = {}) {
       applying = false;
     }
     emit();
-    if (ycells && ymeta) ydoc.transact(() => writeY(ycells, ymeta, currentJson()));
+    if (ydoc) ydoc.transact(() => writeWorkbookToY(ydoc, currentJson()));
   }
 
-  if (ycells) {
+  function applySheetToGrid(sheet, { keepSelection = true } = {}) {
+    const sel = keepSelection ? inst.selectedCell : null;
+    applying = true;
+    try { inst.setData(sheet.data && sheet.data.length ? sheet.data : [['']]); } catch (_) {}
+    inst.options.style = sheet.styles || {};
+    inst.options.mergeCells = sheet.merge || {};
+    Object.keys(formatStore).forEach((k) => { delete formatStore[k]; });
+    Object.keys(wrapStore).forEach((k) => { delete wrapStore[k]; });
+    Object.keys(borderStore).forEach((k) => { delete borderStore[k]; });
+    Object.assign(formatStore, sheet.formats || {});
+    Object.assign(wrapStore, sheet.wrap || {});
+    Object.assign(borderStore, sheet.borders || {});
+    applyFormats();
+    applyWrapAndBorders();
+    applySizes(sheet.colWidths, sheet.rowHeights);
+    applying = false;
+    if (sel) {
+      try { inst.updateSelectionFromCoords(sel[0], sel[1], sel[2] != null ? sel[2] : sel[0], sel[3] != null ? sel[3] : sel[1]); } catch (_) {}
+    }
+    if (chartLayer) chartLayer.sync();
+    paintTabs();
+  }
+
+  function applyRemoteBook() {
+    const next = readWorkbookFromY(ydoc);
+    const activeId = book.sheets[book.active] && book.sheets[book.active].id;
+    book = next;
+    let idx = book.sheets.findIndex((s) => s.id === activeId);
+    if (idx < 0) idx = book.active;
+    book = packWorkbook(book.sheets, idx);
+    applySheetToGrid(book.sheets[book.active], { keepSelection: true });
+    emit();
+  }
+
+  if (ydoc) {
     const onY = (ev) => {
       if (ev.transaction && ev.transaction.local) return;
-      const next = readY(ycells, ymeta);
-      applying = true;
-      try { inst.setData(next.data); } catch (_) {}
-      if (next.formats) Object.assign(formatStore, next.formats);
-      if (next.wrap) Object.assign(wrapStore, next.wrap);
-      if (next.borders) Object.assign(borderStore, next.borders);
-      applyFormats();
-      applyWrapAndBorders();
-      applySizes(next.colWidths, next.rowHeights);
-      applying = false;
-      emit();
+      applyRemoteBook();
     };
-    ycells.observe(onY);
-    ymeta.observe(onY);
+    ydoc.getMap('book').observe(onY);
+    const watch = (id) => { try { ydoc.getMap('cells:' + id).observe(onY); } catch (_) {} };
+    book.sheets.forEach((s) => watch(s.id));
+    wrap._watchSheet = watch;
   }
 
   function destroy() {
@@ -847,7 +941,9 @@ export async function createProjectSheet(element, opts = {}) {
     try { host.removeEventListener('mousemove', onPickMove, true); } catch (_) {}
     try { window.removeEventListener('mouseup', onPickUp, true); } catch (_) {}
     clearRefHighlights();
-    document.querySelectorAll('.proj-size-pop').forEach((n) => n.remove());
+    document.querySelectorAll('.proj-size-pop, .proj-fx-ac, .proj-chart-settings, .proj-sheet-tab-menu').forEach((n) => n.remove());
+    try { if (chartLayer) chartLayer.destroy(); } catch (_) {}
+    try { host.removeEventListener('keydown', onClearKey, true); } catch (_) {}
     try { if (inst && inst.destroy) inst.destroy(); } catch (_) {}
     try { if (provider) provider.destroy(); } catch (_) {}
     element.replaceChildren();
@@ -865,8 +961,16 @@ export async function createProjectSheet(element, opts = {}) {
     try { inst.setData(parsed.data.length ? parsed.data : [['']]); } catch (_) {}
     applying = false;
     emit();
-    if (ycells && ymeta) ydoc.transact(() => writeY(ycells, ymeta, currentJson()));
+    persistY();
     return parsed;
+  }
+
+  function importWorkbook(raw) {
+    book = asWorkbook(raw || {});
+    applySheetToGrid(book.sheets[book.active] || book.sheets[0], { keepSelection: false });
+    emit();
+    persistY();
+    return book;
   }
 
   function exportCsv() { return toCsv(currentJson().data); }
@@ -906,7 +1010,7 @@ export async function createProjectSheet(element, opts = {}) {
       }
     }
     emit();
-    if (ycells && ymeta) ydoc.transact(() => writeY(ycells, ymeta, currentJson()));
+    if (ydoc) ydoc.transact(() => writeWorkbookToY(ydoc, currentJson()));
   }
 
   function toggleStyle(prop, onVal, offVal) {
@@ -932,7 +1036,7 @@ export async function createProjectSheet(element, opts = {}) {
       else inst.setMerge(start, colspan, rowspan);
     } catch (_) {}
     emit();
-    if (ycells && ymeta) ydoc.transact(() => writeY(ycells, ymeta, currentJson()));
+    if (ydoc) ydoc.transact(() => writeWorkbookToY(ydoc, currentJson()));
   }
 
   function setNumberFormat(mask) {
@@ -1030,6 +1134,202 @@ export async function createProjectSheet(element, opts = {}) {
     if (provider && typeof provider.sendStateless === 'function') provider.sendStateless(payload);
   }
 
+  function selectedRangeA1() {
+    const cells = selectedCells();
+    if (!cells.length) return 'A1';
+    const xs = cells.map((c) => c.x), ys = cells.map((c) => c.y);
+    return a1Name(Math.min(...xs), Math.min(...ys)) + ':' + a1Name(Math.max(...xs), Math.max(...ys));
+  }
+
+  function clearCells(mode = 'contents') {
+    if (!canEdit) return;
+    const cells = selectedCells();
+    if (!cells.length) return;
+    for (const c of cells) {
+      if (mode === 'contents' || mode === 'all') {
+        try { inst.setValueFromCoords ? inst.setValueFromCoords(c.x, c.y, '') : inst.setValue(c.name, ''); } catch (_) {}
+      }
+      if (mode === 'formats' || mode === 'all') {
+        delete formatStore[c.name];
+        delete wrapStore[c.name];
+        delete borderStore[c.name];
+        try { inst.setStyle(c.name, 'font-weight', ''); } catch (_) {}
+        try { inst.setStyle(c.name, 'font-style', ''); } catch (_) {}
+        try { inst.setStyle(c.name, 'text-decoration', ''); } catch (_) {}
+        try { inst.setStyle(c.name, 'color', ''); } catch (_) {}
+        try { inst.setStyle(c.name, 'background-color', ''); } catch (_) {}
+        try { inst.setStyle(c.name, 'text-align', ''); } catch (_) {}
+        try { inst.setStyle(c.name, 'white-space', ''); } catch (_) {}
+        for (const side of ['top', 'bottom', 'left', 'right']) {
+          try { inst.setStyle(c.name, 'border-' + side, ''); } catch (_) {}
+        }
+      }
+    }
+    if (mode !== 'contents') { applyFormats(); applyWrapAndBorders(); }
+    emit();
+    persistY();
+  }
+
+  function onClearKey(e) {
+    if (!canEdit) return;
+    if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+    if (inst.edition || fxBarFocused) return;
+    const tag = (e.target && e.target.tagName) || '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target && e.target.isContentEditable)) return;
+    e.preventDefault();
+    clearCells('contents');
+  }
+  host.addEventListener('keydown', onClearKey, true);
+  host.setAttribute('tabindex', '0');
+
+  function paintTabs() {
+    if (paintingTabs) return;
+    paintingTabs = true;
+    tabsEl.replaceChildren();
+    book.sheets.forEach((s, i) => {
+      const tab = document.createElement('button');
+      tab.type = 'button';
+      tab.className = 'proj-sheet-tab' + (i === book.active ? ' on' : '');
+      tab.textContent = s.name;
+      tab.dataset.id = s.id;
+      tab.setAttribute('data-tip', s.name);
+      tab.onclick = () => switchSheet(s.id);
+      tab.oncontextmenu = (ev) => { ev.preventDefault(); openTabMenu(s, i, ev); };
+      tabsEl.append(tab);
+    });
+    if (canEdit) {
+      const add = document.createElement('button');
+      add.type = 'button';
+      add.className = 'icon-btn sm proj-sheet-add';
+      add.setAttribute('data-tip', 'Add sheet');
+      add.setAttribute('aria-label', 'Add sheet');
+      add.textContent = '+';
+      add.onclick = () => addSheet();
+      tabsEl.append(add);
+    }
+    paintingTabs = false;
+  }
+
+  function openTabMenu(sheet, index, ev) {
+    if (!canEdit) return;
+    document.querySelectorAll('.proj-sheet-tab-menu').forEach((n) => n.remove());
+    const pop = document.createElement('div');
+    pop.className = 'proj-sheet-tab-menu';
+    const item = (label, fn, disabled) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.disabled = !!disabled;
+      b.onclick = () => { pop.remove(); fn(); };
+      pop.append(b);
+    };
+    item('Rename', () => renameSheet(sheet.id));
+    item('Duplicate', () => duplicateSheet(sheet.id));
+    item('Delete', () => deleteSheet(sheet.id), book.sheets.length <= 1);
+    item('Move left', () => moveSheet(sheet.id, -1), index === 0);
+    item('Move right', () => moveSheet(sheet.id, 1), index === book.sheets.length - 1);
+    overlayRoot().append(pop);
+    const x = ev.clientX || 80, y = ev.clientY || 80;
+    pop.style.left = x + 'px';
+    pop.style.top = y + 'px';
+    const off = (e) => { if (!pop.contains(e.target)) { pop.remove(); document.removeEventListener('pointerdown', off); } };
+    setTimeout(() => document.addEventListener('pointerdown', off), 0);
+  }
+
+  function switchSheet(id) {
+    currentJson();
+    const idx = book.sheets.findIndex((s) => s.id === id);
+    if (idx < 0 || idx === book.active) return;
+    book = packWorkbook(book.sheets, idx);
+    applySheetToGrid(book.sheets[idx], { keepSelection: false });
+    emit();
+    persistY();
+    syncFx();
+  }
+
+  function addSheet(partial) {
+    if (!canEdit) return;
+    currentJson();
+    const name = uniqueSheetName(book.sheets, (partial && partial.name) || 'Sheet');
+    const sheet = normalizeSheet({ id: newSheetId(), name, rows: MIN_ROWS, cols: book.sheets[book.active].cols || 8, data: [], ...(partial || {}) }, name);
+    const sheets = book.sheets.concat([sheet]);
+    book = packWorkbook(sheets, sheets.length - 1);
+    if (ydoc && wrap._watchSheet) wrap._watchSheet(sheet.id);
+    applySheetToGrid(sheet, { keepSelection: false });
+    emit();
+    persistY();
+    return sheet;
+  }
+
+  function duplicateSheet(id) {
+    if (!canEdit) return;
+    currentJson();
+    const src = book.sheets.find((s) => s.id === id);
+    if (!src) return;
+    return addSheet({ ...JSON.parse(JSON.stringify(src)), id: newSheetId(), name: uniqueSheetName(book.sheets, src.name) });
+  }
+
+  function deleteSheet(id) {
+    if (!canEdit || book.sheets.length <= 1) return;
+    currentJson();
+    const sheets = book.sheets.filter((s) => s.id !== id);
+    const idx = Math.min(book.active, sheets.length - 1);
+    book = packWorkbook(sheets, idx);
+    applySheetToGrid(book.sheets[idx], { keepSelection: false });
+    emit();
+    persistY();
+  }
+
+  function moveSheet(id, dir) {
+    if (!canEdit) return;
+    currentJson();
+    const i = book.sheets.findIndex((s) => s.id === id);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= book.sheets.length) return;
+    const sheets = book.sheets.slice();
+    const [s] = sheets.splice(i, 1);
+    sheets.splice(j, 0, s);
+    book = packWorkbook(sheets, j);
+    paintTabs();
+    emit();
+    persistY();
+  }
+
+  function renameSheet(id) {
+    if (!canEdit) return;
+    currentJson();
+    const sheet = book.sheets.find((s) => s.id === id);
+    if (!sheet) return;
+    const next = prompt('Sheet name', sheet.name);
+    if (next == null) return;
+    const name = uniqueSheetName(book.sheets.filter((s) => s.id !== id), String(next).trim().slice(0, 31) || sheet.name);
+    sheet.name = name;
+    book = packWorkbook(book.sheets, book.active);
+    paintTabs();
+    emit();
+    persistY();
+  }
+
+  function insertChart(partial) {
+    if (!canEdit || !chartLayer) return null;
+    const range = (partial && partial.range) || selectedRangeA1();
+    return chartLayer.add({ type: (partial && partial.type) || 'column', range, title: (partial && partial.title) || '' });
+  }
+
+  chartLayer = mountChartLayer(host, {
+    getSheet: () => book.sheets[book.active],
+    canEdit,
+    overlayHost: overlayRoot,
+    onChange: (list) => {
+      if (!book.sheets[book.active]) return;
+      book.sheets[book.active].charts = list;
+      book = packWorkbook(book.sheets, book.active);
+      emit();
+      persistY();
+    },
+  });
+  paintTabs();
+
   return {
     kind: 'sheet',
     editor: null,
@@ -1044,6 +1344,7 @@ export async function createProjectSheet(element, opts = {}) {
     insertComment() {},
     counts: () => ({ words: 0, chars: 0 }),
     importCsv,
+    importWorkbook,
     exportCsv,
     getJson: currentJson,
     undo: () => { try { inst.undo(); } catch (_) {} },
@@ -1057,11 +1358,18 @@ export async function createProjectSheet(element, opts = {}) {
     isWrapped,
     setNumberFormat,
     selectedCells,
+    selectedRangeA1,
     attachFormulaBar,
     commitFx,
     cancelFx,
     setRowHeights,
     setColWidths,
+    clearCells,
+    insertChart,
+    addSheet,
+    switchSheet,
+    listSheets: () => book.sheets.map((s) => ({ id: s.id, name: s.name })),
+    getWorkbook: () => currentJson(),
   };
 }
 

@@ -21,8 +21,8 @@ describe('read-only project snapshot, nav badge, and create plus', () => {
     assert.match(page, /vendor\/project-editor\/index\.js\?v=/);
     assert.match(page, /if \(canEdit\) \{/);
     assert.match(page, /doc\.innerHTML = snapshot\.html/);
-    assert.match(read('public/sw.js'), /VERSION = 'v113-2026-12-01'/);
-    assert.match(read('public/index.html'), /app\.js\?v=99/);
+    assert.match(read('public/sw.js'), /VERSION = 'v115-2026-12-01'/);
+    assert.match(read('public/index.html'), /app\.js\?v=101/);
   });
 
   it('treats empty markup as meaningless and restores a snapshot from the latest commit', () => {

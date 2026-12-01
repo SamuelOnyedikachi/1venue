@@ -702,7 +702,7 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
       const file = wantZip ? null : await currentFile(ctx, ctxp);
       const snap = snapOf(file, ctxp.row);
       let packFiles = [];
-      if (wantZip) {
+      if (wantZip || /^(docx|doc|word|pptx|ppt|pdf|zip)$/i.test(String(format))) {
         const list = await files.listFiles(ctxp.project.id);
         for (const f of list) {
           const full = await files.getFile(ctxp.project.id, f.id, { includeSnapshot: true });

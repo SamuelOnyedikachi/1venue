@@ -1,6 +1,7 @@
 'use strict';
 const ExcelJS = require('exceljs');
 const { sheetToJson, MAX_ROWS, MAX_COLS } = require('./sheet-csv');
+const { asWorkbook, packWorkbook, normalizeSheet, workbookToJson } = require('./sheet-book');
 
 function colName(x, y) {
   let n = Number(x), s = '';
@@ -77,13 +78,20 @@ function extrasFromJson(json) {
   };
 }
 
-async function toXlsx(json, title = 'Sheet') {
-  const wb = new ExcelJS.Workbook();
-  const name = String(title || 'Sheet').slice(0, 31) || 'Sheet';
+
+function colIndex(letters) {
+  let n = 0;
+  for (const ch of String(letters).toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n - 1;
+}
+
+
+function writeWorksheet(wb, sheet, title) {
+  const name = String((sheet && sheet.name) || title || 'Sheet').slice(0, 31) || 'Sheet';
   const ws = wb.addWorksheet(name);
-  const sheet = sheetToJson(json);
-  const extra = extrasFromJson(json);
-  for (const row of sheet.data) {
+  const grid = sheetToJson(sheet);
+  const extra = extrasFromJson(sheet);
+  for (const row of grid.data) {
     const values = row.map((cell) => {
       const s = cell == null ? '' : String(cell);
       if (/^=/.test(s)) return { formula: s.slice(1) };
@@ -105,8 +113,8 @@ async function toXlsx(json, title = 'Sheet') {
     }
   }
 
-  for (let y = 0; y < sheet.rows; y++) {
-    for (let x = 0; x < sheet.cols; x++) {
+  for (let y = 0; y < grid.rows; y++) {
+    for (let x = 0; x < grid.cols; x++) {
       const nameA1 = colName(x, y);
       const cell = ws.getCell(y + 1, x + 1);
       const fmt = extra.formats[nameA1] || (extra.formats.cols && extra.formats.cols[x]);
@@ -153,22 +161,19 @@ async function toXlsx(json, title = 'Sheet') {
       try { ws.mergeCells(start + ':' + end); } catch (_) {}
     }
   }
+  return ws;
+}
 
+async function toXlsx(json, title = 'Sheet') {
+  const wb = new ExcelJS.Workbook();
+  const book = asWorkbook(json);
+  for (const sheet of book.sheets) writeWorksheet(wb, sheet, title);
+  if (!wb.worksheets.length) writeWorksheet(wb, book, title);
   const buf = await wb.xlsx.writeBuffer();
   return Buffer.from(buf);
 }
 
-function colIndex(letters) {
-  let n = 0;
-  for (const ch of String(letters).toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64);
-  return n - 1;
-}
-
-async function fromXlsx(buffer) {
-  const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(buffer);
-  const ws = wb.worksheets[0];
-  if (!ws) return sheetToJson({ data: [['']] });
+function readWorksheet(ws) {
   const data = [];
   const formats = {};
   const wrap = {};
@@ -241,6 +246,7 @@ async function fromXlsx(buffer) {
     }
   }
   return {
+    name: String(ws.name || 'Sheet').slice(0, 31),
     ...json,
     truncated,
     formats: Object.keys(formats).length ? formats : undefined,
@@ -253,4 +259,14 @@ async function fromXlsx(buffer) {
   };
 }
 
-module.exports = { toXlsx, fromXlsx, colName };
+async function fromXlsx(buffer) {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buffer);
+  const list = (wb.worksheets || []).map((ws) => readWorksheet(ws)).filter(Boolean);
+  if (!list.length) return sheetToJson({ data: [['']] });
+  const book = packWorkbook(list.map((s, i) => normalizeSheet(s, s.name || ('Sheet' + (i + 1)))), 0);
+  book.truncated = list.some((s) => s.truncated);
+  return book;
+}
+
+module.exports = { toXlsx, fromXlsx, colName, workbookToJson };

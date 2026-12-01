@@ -51,6 +51,7 @@
     "@tiptap/pm": "^2.27.3",
     "@tiptap/starter-kit": "^2.27.3",
     "bcryptjs": "^2.4.3",
+    "chart.js": "^4.6.2",
     "chrono-node": "^2.10.3",
     "docx": "^9.5.1",
     "exceljs": "^4.4.0",

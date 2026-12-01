@@ -22,11 +22,11 @@ function sampleCommits() {
 }
 
 describe('out55 compare combobox', () => {
-  it('keeps app versions at v106 / ?v=99', () => {
-    assert.match(read('public/sw.js'), /VERSION = 'v113-2026-12-01'/);
-    assert.match(read('public/index.html'), /name="app-version" content="v113-2026-12-01"/);
-    assert.match(read('public/index.html'), /app\.js\?v=99/);
-    assert.match(read('public/index.html'), /app\.css\?v=99/);
+  it('keeps app versions at v106 / ?v=101', () => {
+    assert.match(read('public/sw.js'), /VERSION = 'v115-2026-12-01'/);
+    assert.match(read('public/index.html'), /name="app-version" content="v115-2026-12-01"/);
+    assert.match(read('public/index.html'), /app\.js\?v=101/);
+    assert.match(read('public/index.html'), /app\.css\?v=101/);
   });
 
   it('filters commits: empty query returns the last 5, and typing matches message, description, author, hash, and date', async () => {
