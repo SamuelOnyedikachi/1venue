@@ -63,10 +63,32 @@ function diffView(diff, { from, to } = {}) {
   return box;
 }
 
-function uncommittedBtn(uncommitted, onClick) {
+const SLIDE_LAYOUTS = [
+  { id: 'title', label: 'Title' },
+  { id: 'title-body', label: 'Title and body' },
+  { id: 'two-col', label: 'Two columns' },
+  { id: 'blank', label: 'Blank' },
+  { id: 'image-text', label: 'Image and text' },
+];
+const SLIDE_THEMES = [
+  { id: 'light', label: 'Light' },
+  { id: 'dark', label: 'Dark' },
+  { id: 'accent', label: 'Accent' },
+  { id: 'muted', label: 'Muted' },
+];
+
+function uncommittedBtn(uncommitted, onClick, { compact } = {}) {
   const n = uncommitted && uncommitted.changes;
   if (!n) return null;
-  return h('button', { class: 'proj-uncommitted', type: 'button', onclick: onClick }, `${n} uncommitted change${n === 1 ? '' : 's'}`);
+  const full = `${n} uncommitted change${n === 1 ? '' : 's'}`;
+  const label = compact ? `${n} unc.` : full;
+  return h('button', {
+    class: 'proj-uncommitted' + (compact ? ' compact' : ''),
+    type: 'button',
+    onclick: onClick,
+    'data-tip': full,
+    'aria-label': full,
+  }, label);
 }
 
 function commitDialog({ defaultMessage = '', onSubmit }) {
@@ -208,7 +230,145 @@ function uniquePeople(people) {
 }
 
 
-function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak, onSheetEmbed }) {
+
+const EDITOR_MOBILE_MQ = '(max-width: 820px)';
+function isEditorMobile() {
+  return window.matchMedia(EDITOR_MOBILE_MQ).matches;
+}
+
+function ribGroupBtn(name, label, onClick) {
+  const btn = ribBtn(name, label, onClick);
+  btn.classList.add('rib-group');
+  btn.setAttribute('aria-pressed', 'false');
+  return btn;
+}
+
+function buildTemplateStrip(kind, onPick) {
+  const row = h('div', { class: 'proj-rib-templates' });
+  for (const tpl of (TEMPLATES_BY_KIND[kind] || [])) {
+    const thumb = `/img/templates/${encodeURIComponent(tpl.id)}.webp`;
+    row.append(h('button', {
+      type: 'button',
+      class: 'proj-rib-tpl',
+      'data-tip': tpl.title,
+      'aria-label': tpl.title,
+      onclick: () => onPick && onPick(tpl),
+    }, h('img', { src: thumb, alt: '', width: '72', height: '48', loading: 'lazy' }), h('span', null, tpl.title)));
+  }
+  if (!row.childElementCount) row.append(h('span', { class: 'muted', style: { fontSize: '.78rem', padding: '0 .4rem' } }, 'No templates'));
+  return row;
+}
+
+function templateApplyDialog(tpl, kind) {
+  return new Promise((resolve) => {
+    let done = false;
+    const noun = kind === 'sheet' ? 'spreadsheet' : kind === 'slides' ? 'presentation' : 'document';
+    const insertLabel = kind === 'sheet' ? 'Add as new tab' : kind === 'slides' ? 'Append slides' : 'Insert below';
+    const s = sheet({
+      title: tpl.title || 'Template',
+      icon: 'layers',
+      group: 'content',
+      onClose: () => { if (!done) resolve(null); },
+    });
+    s.body.append(
+      h('p', { class: 'muted', style: { margin: '0 0 1rem' } }, `Apply “${tpl.title}” to this ${noun}? Replacing overwrites the current content.`),
+      h('div', { class: 'col', style: { display: 'flex', flexDirection: 'column', gap: '.5rem' } },
+        h('button', { type: 'button', class: 'btn primary', onclick: () => { done = true; s.close(); resolve('replace'); } }, 'Replace content'),
+        h('button', { type: 'button', class: 'btn', onclick: () => { done = true; s.close(); resolve('insert'); } }, insertLabel),
+        h('button', { type: 'button', class: 'btn ghost', onclick: () => s.close() }, 'Cancel'),
+      ),
+    );
+  });
+}
+
+async function applyTemplateToEditor(kind, tpl, mode, api) {
+  if (!api || !mode) return;
+  if (kind === 'sheet') {
+    const raw = typeof tpl.json === 'string' ? JSON.parse(tpl.json) : (tpl.json || {});
+    if (mode === 'replace') {
+      if (api.importWorkbook) api.importWorkbook(raw);
+      return;
+    }
+    const sheets = (raw && Array.isArray(raw.sheets) && raw.sheets.length) ? raw.sheets : [raw];
+    for (const s of sheets) {
+      const partial = { ...(s || {}) };
+      delete partial.id;
+      if (api.addSheet) api.addSheet(partial);
+    }
+    return;
+  }
+  const ed = api.editor;
+  const html = tpl.html || '';
+  if (!ed || !html) return;
+  if (mode === 'replace') {
+    ed.chain().focus().setContent(html).run();
+    return;
+  }
+  if (kind === 'slides') {
+    const end = ed.state.doc.content.size;
+    ed.chain().focus().insertContentAt(end, html).run();
+    return;
+  }
+  let pos = ed.state.doc.content.size;
+  try {
+    const after = ed.state.selection.$from.after(1);
+    if (typeof after === 'number' && after >= 0) pos = after;
+  } catch {}
+  ed.chain().focus().insertContentAt(pos, html).run();
+}
+
+function attachRibbonGroups(wrap, bar, desk, sub, groups) {
+  let openKey = null;
+  function park(key) {
+    const g = groups[key];
+    if (!g || !g.content) return;
+    if (g.slot && g.slot.parentNode) g.slot.after(g.content);
+    else if (g.park === 'desk') desk.append(g.content);
+  }
+  function closeGroup() {
+    if (!openKey) {
+      sub.hidden = true;
+      sub.replaceChildren();
+      return;
+    }
+    park(openKey);
+    const prev = groups[openKey];
+    if (prev && prev.btn) {
+      prev.btn.classList.remove('on');
+      prev.btn.setAttribute('aria-pressed', 'false');
+    }
+    openKey = null;
+    sub.hidden = true;
+    sub.replaceChildren();
+  }
+  function toggleGroup(key) {
+    if (!isEditorMobile()) return;
+    if (openKey === key) { closeGroup(); return; }
+    closeGroup();
+    const g = groups[key];
+    if (!g || !g.content) return;
+    sub.append(g.content);
+    sub.hidden = false;
+    sub.setAttribute('aria-label', g.label || key);
+    g.btn.classList.add('on');
+    g.btn.setAttribute('aria-pressed', 'true');
+    openKey = key;
+  }
+  Object.keys(groups).forEach((key) => {
+    const g = groups[key];
+    if (g.btn) g.btn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); toggleGroup(key); });
+  });
+  const mq = window.matchMedia(EDITOR_MOBILE_MQ);
+  const onMq = () => { if (!mq.matches) closeGroup(); };
+  if (mq.addEventListener) mq.addEventListener('change', onMq);
+  else if (mq.addListener) mq.addListener(onMq);
+  wrap.closeGroups = closeGroup;
+  wrap.toggleGroup = toggleGroup;
+  wrap._groups = groups;
+  return wrap;
+}
+
+function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak, onSheetEmbed, kind = 'doc', onTemplate, slide }) {
   if (!canEdit) return h('div', { class: 'proj-ribbon' }, h('span', { class: 'rib-lab' }, 'View only'));
   const style = h('select', { class: 'proj-select', 'aria-label': 'Style', onchange: () => {
     const ed = getEditor(); if (!ed) return;
@@ -239,49 +399,129 @@ function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak,
     onChange: (v) => getEditor()?.chain().focus().setHighlight({ color: v }).run(),
     onClear: () => getEditor()?.chain().focus().unsetHighlight().run(),
   });
-  const bar = h('div', { class: 'proj-ribbon' },
-    ribBtn('undo', 'Undo', () => getEditor()?.chain().focus().undo().run()),
-    ribBtn('redo', 'Redo', () => getEditor()?.chain().focus().redo().run()),
-    h('span', { class: 'sep' }),
-    style, font, size,
-    h('span', { class: 'sep' }),
-    ribBtn('bold', 'Bold', () => getEditor()?.chain().focus().toggleBold().run()),
-    ribBtn('italic', 'Italic', () => getEditor()?.chain().focus().toggleItalic().run()),
-    ribBtn('underline', 'Underline', () => getEditor()?.chain().focus().toggleUnderline().run()),
-    ribBtn('strike', 'Strikethrough', () => getEditor()?.chain().focus().toggleStrike().run()),
-    color, highlight,
-    h('span', { class: 'sep' }),
-    ribBtn('alignLeft', 'Align left', () => getEditor()?.chain().focus().setTextAlign('left').run()),
-    ribBtn('alignCenter', 'Align centre', () => getEditor()?.chain().focus().setTextAlign('center').run()),
-    ribBtn('alignRight', 'Align right', () => getEditor()?.chain().focus().setTextAlign('right').run()),
-    h('span', { class: 'sep' }),
-    ribBtn('list', 'Bullets', () => getEditor()?.chain().focus().toggleBulletList().run()),
-    ribBtn('listOrdered', 'Numbered list', () => getEditor()?.chain().focus().toggleOrderedList().run()),
-    ribBtn('checkSquare', 'Checklist', () => getEditor()?.chain().focus().toggleTaskList().run()),
-    ribBtn('indent', 'Indent', () => getEditor()?.chain().focus().sinkListItem('listItem').run()),
-    ribBtn('outdent', 'Outdent', () => getEditor()?.chain().focus().liftListItem('listItem').run()),
-    h('span', { class: 'sep' }),
-    ribBtn('link', 'Link', () => {
-      const ed = getEditor(); if (!ed) return;
-      const prev = ed.getAttributes('link').href || '';
-      const href = prompt('Link URL', prev || 'https://');
-      if (href === null) return;
-      if (!href) ed.chain().focus().unsetLink().run();
-      else ed.chain().focus().extendMarkRange('link').setLink({ href }).run();
-    }),
-    ribBtn('image', 'Image', () => onImage && onImage()),
-    ribBtn('table', 'Table', () => onTable && onTable()),
-    ribBtn('grid', 'Insert from sheet', () => onSheetEmbed && onSheetEmbed()),
-    ribBtn('minus', 'Horizontal line', () => getEditor()?.chain().focus().setHorizontalRule().run()),
-    ribBtn('file', 'Page break', () => onBreak && onBreak()),
-    ribBtn('chat', 'Comment', () => onComment && onComment()),
-    ribBtn('removeFormatting', 'Clear formatting', () => getEditor()?.chain().focus().unsetAllMarks().clearNodes().run()),
-  );
-  bar.sync = () => {
+  const undo = ribBtn('undo', 'Undo', () => getEditor()?.chain().focus().undo().run());
+  const redo = ribBtn('redo', 'Redo', () => getEditor()?.chain().focus().redo().run());
+  const bold = ribBtn('bold', 'Bold', () => getEditor()?.chain().focus().toggleBold().run());
+  const italic = ribBtn('italic', 'Italic', () => getEditor()?.chain().focus().toggleItalic().run());
+  const underline = ribBtn('underline', 'Underline', () => getEditor()?.chain().focus().toggleUnderline().run());
+  const strike = ribBtn('strike', 'Strikethrough', () => getEditor()?.chain().focus().toggleStrike().run());
+  const alignL = ribBtn('alignLeft', 'Align left', () => getEditor()?.chain().focus().setTextAlign('left').run());
+  const alignC = ribBtn('alignCenter', 'Align centre', () => getEditor()?.chain().focus().setTextAlign('center').run());
+  const alignR = ribBtn('alignRight', 'Align right', () => getEditor()?.chain().focus().setTextAlign('right').run());
+  const bullet = ribBtn('list', 'Bullets', () => getEditor()?.chain().focus().toggleBulletList().run());
+  const ordered = ribBtn('listOrdered', 'Numbered list', () => getEditor()?.chain().focus().toggleOrderedList().run());
+  const check = ribBtn('checkSquare', 'Checklist', () => getEditor()?.chain().focus().toggleTaskList().run());
+  const indent = ribBtn('indent', 'Indent', () => getEditor()?.chain().focus().sinkListItem('listItem').run());
+  const outdent = ribBtn('outdent', 'Outdent', () => getEditor()?.chain().focus().liftListItem('listItem').run());
+  const link = ribBtn('link', 'Link', () => {
     const ed = getEditor(); if (!ed) return;
-    const mark = (i, on) => { const b = bar.children[i]; if (b && b.classList) b.classList.toggle('on', !!on); };
-    // indexes shift if we insert nodes; toggle by aria-label instead
-    bar.querySelectorAll('.icon-btn').forEach((b) => {
+    const prev = ed.getAttributes('link').href || '';
+    const href = prompt('Link URL', prev || 'https://');
+    if (href === null) return;
+    if (!href) ed.chain().focus().unsetLink().run();
+    else ed.chain().focus().extendMarkRange('link').setLink({ href }).run();
+  });
+  const image = ribBtn('image', 'Image', () => onImage && onImage());
+  const table = ribBtn('table', 'Table', () => onTable && onTable());
+  const sheetEmbed = ribBtn('grid', 'Insert from sheet', () => onSheetEmbed && onSheetEmbed());
+  const hr = ribBtn('minus', 'Horizontal line', () => getEditor()?.chain().focus().setHorizontalRule().run());
+  const pageBreak = ribBtn('file', 'Page break', () => onBreak && onBreak());
+  const comment = ribBtn('chat', 'Comment', () => onComment && onComment());
+  const clearFmt = ribBtn('removeFormatting', 'Clear formatting', () => getEditor()?.chain().focus().unsetAllMarks().clearNodes().run());
+
+  const templatesBtn = ribGroupBtn('layers', 'Templates', () => {});
+  const textBtn = ribGroupBtn('type', 'Text', () => {});
+  const formatBtn = ribGroupBtn('bold', 'Format', () => {});
+  const paraBtn = ribGroupBtn('list', 'Paragraph', () => {});
+  const insertBtn = ribGroupBtn('plus', 'Insert', () => {});
+  const reviewBtn = ribGroupBtn('messageSquare', 'Review', () => {});
+
+  const textTools = h('div', { class: 'rib-cluster' }, style, font, size);
+  const formatTools = h('div', { class: 'rib-cluster' }, bold, italic, underline, strike, color, highlight);
+  const paraTools = h('div', { class: 'rib-cluster' },
+    alignL, alignC, alignR, bullet, ordered, check, indent, outdent,
+  );
+  const insertTools = h('div', { class: 'rib-cluster' }, link, image, table, sheetEmbed, hr, pageBreak);
+  const reviewTools = h('div', { class: 'rib-cluster' }, comment, clearFmt);
+
+  const slideTools = slide ? h('div', { class: 'rib-cluster rib-slide-tools' },
+    ribBtn('plus', 'Add slide', () => slide.onAdd && slide.onAdd()),
+    (() => {
+      const sel = h('select', {
+        class: 'proj-slide-layout',
+        'data-tip': 'Layout',
+        'aria-label': 'Layout',
+        onchange: () => slide.onLayout && slide.onLayout(sel.value),
+      });
+      SLIDE_LAYOUTS.forEach((l) => sel.append(h('option', { value: l.id }, l.label)));
+      sel.value = 'title-body';
+      return sel;
+    })(),
+    (() => {
+      const sel = h('select', {
+        class: 'proj-slide-theme',
+        'data-tip': 'Theme',
+        'aria-label': 'Theme',
+        onchange: () => slide.onTheme && slide.onTheme(sel.value),
+      });
+      SLIDE_THEMES.forEach((t) => sel.append(h('option', { value: t.id }, t.label)));
+      sel.value = (slide.theme || 'light');
+      return sel;
+    })(),
+  ) : null;
+
+  const presentBtn = slide ? h('button', {
+    type: 'button',
+    class: 'btn primary sm proj-present-btn rib-mobile',
+    'data-tip': 'Present',
+    'aria-label': 'Present',
+    html: icon('presentation', { size: 16 }) + '<span>Present</span>',
+    onclick: () => slide.onPresent && slide.onPresent(),
+  }) : null;
+
+  const mobileGroups = h('div', { class: 'rib-mobile' },
+    templatesBtn, textBtn, formatBtn, paraBtn, insertBtn, reviewBtn,
+    ...(slide ? [ribGroupBtn('presentation', 'Slide', () => {})] : []),
+  );
+  const slideBtn = slide ? mobileGroups.querySelector('[data-tip="Slide"]') : null;
+
+  const textSlot = h('span', { class: 'rib-slot', 'aria-hidden': 'true' });
+  const formatSlot = h('span', { class: 'rib-slot', 'aria-hidden': 'true' });
+  const paraSlot = h('span', { class: 'rib-slot', 'aria-hidden': 'true' });
+  const insertSlot = h('span', { class: 'rib-slot', 'aria-hidden': 'true' });
+  const reviewSlot = h('span', { class: 'rib-slot', 'aria-hidden': 'true' });
+  const desk = h('div', { class: 'rib-desk' },
+    textSlot, textTools, h('span', { class: 'sep' }),
+    formatSlot, formatTools, h('span', { class: 'sep' }),
+    paraSlot, paraTools, h('span', { class: 'sep' }),
+    insertSlot, insertTools, h('span', { class: 'sep' }),
+    reviewSlot, reviewTools,
+  );
+
+  const bar = h('div', { class: 'proj-ribbon' }, undo, redo, mobileGroups, desk);
+  if (presentBtn) bar.append(presentBtn);
+  const sub = h('div', { class: 'proj-rib-sub', hidden: true, role: 'toolbar', 'aria-label': 'Tools' });
+  const wrap = h('div', { class: 'proj-ribbon-wrap' }, bar, sub);
+
+  const groups = {
+    templates: { btn: templatesBtn, label: 'Templates', content: buildTemplateStrip(kind, async (tpl) => {
+      const mode = await templateApplyDialog(tpl, kind);
+      if (mode && onTemplate) onTemplate(tpl, mode);
+    }) },
+    text: { btn: textBtn, label: 'Text', content: textTools, slot: textSlot },
+    format: { btn: formatBtn, label: 'Format', content: formatTools, slot: formatSlot },
+    para: { btn: paraBtn, label: 'Paragraph', content: paraTools, slot: paraSlot },
+    insert: { btn: insertBtn, label: 'Insert', content: insertTools, slot: insertSlot },
+    review: { btn: reviewBtn, label: 'Review', content: reviewTools, slot: reviewSlot },
+  };
+  if (slide && slideBtn && slideTools) {
+    groups.slide = { btn: slideBtn, label: 'Slide', content: slideTools };
+  }
+  attachRibbonGroups(wrap, bar, desk, sub, groups);
+
+  wrap.sync = () => {
+    const ed = getEditor(); if (!ed) return;
+    wrap.querySelectorAll('.icon-btn').forEach((b) => {
       const lab = b.getAttribute('aria-label');
       const map = {
         Bold: () => ed.isActive('bold'),
@@ -300,11 +540,13 @@ function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak,
     else if (ed.isActive('heading', { level: 3 })) style.value = '3';
     else style.value = 'p';
   };
-  return bar;
+  wrap.presentBtn = presentBtn || null;
+  return wrap;
 }
 
 
-function buildSheetRibbon(getApi, { canEdit }) {
+
+function buildSheetRibbon(getApi, { canEdit, onTemplate }) {
   if (!canEdit) return h('div', { class: 'proj-ribbon' }, h('span', { class: 'rib-lab' }, 'View only'));
   const api = () => getApi && getApi();
   const font = h('select', { class: 'proj-select', 'aria-label': 'Font', onchange: () => api() && api().applyStyle && api().applyStyle({ 'font-family': font.value }) },
@@ -367,52 +609,80 @@ function buildSheetRibbon(getApi, { canEdit }) {
       { label: 'None', run: () => apply('none') },
     ], { header: h('div', { class: 'proj-border-head', onclick: (ev) => ev.stopPropagation() }, h('span', { class: 'tiny muted' }, 'Colour'), borderColor, borderWidth) });
   });
-  const bar = h('div', { class: 'proj-ribbon' },
-    ribBtn('undo', 'Undo', () => api() && api().undo && api().undo()),
-    ribBtn('redo', 'Redo', () => api() && api().redo && api().redo()),
-    h('span', { class: 'sep' }),
-    font, size,
-    h('span', { class: 'sep' }),
-    ribBtn('bold', 'Bold', () => api() && api().toggleStyle && api().toggleStyle('font-weight', 'bold', 'normal')),
-    ribBtn('italic', 'Italic', () => api() && api().toggleStyle && api().toggleStyle('font-style', 'italic', 'normal')),
-    ribBtn('underline', 'Underline', () => api() && api().toggleStyle && api().toggleStyle('text-decoration', 'underline', 'none')),
-    ribBtn('strike', 'Strikethrough', () => api() && api().toggleStyle && api().toggleStyle('text-decoration', 'line-through', 'none')),
-    color, fill,
-    h('span', { class: 'sep' }),
-    ribBtn('alignLeft', 'Align left', () => api() && api().applyStyle && api().applyStyle({ 'text-align': 'left' })),
-    ribBtn('alignCenter', 'Align centre', () => api() && api().applyStyle && api().applyStyle({ 'text-align': 'center' })),
-    ribBtn('alignRight', 'Align right', () => api() && api().applyStyle && api().applyStyle({ 'text-align': 'right' })),
-    h('span', { class: 'sep' }),
-    borderBtn,
-    format,
-    wrapBtn,
-    ribBtn('table', 'Merge cells', () => api() && api().mergeSelected && api().mergeSelected()),
-    ribBtn('removeFormatting', 'Clear', (e) => {
-      menu(e.currentTarget, [
-        { label: 'Clear contents', run: () => api() && api().clearCells && api().clearCells('contents') },
-        { label: 'Clear formats', run: () => api() && api().clearCells && api().clearCells('formats') },
-        { label: 'Clear all', run: () => api() && api().clearCells && api().clearCells('all') },
-      ]);
-    }),
-    ribBtn('chart', 'Insert chart', (e) => {
-      const a = api(); if (!a || !a.insertChart) return;
-      menu(e.currentTarget, [
-        { label: 'Column', run: () => a.insertChart({ type: 'column' }) },
-        { label: 'Bar', run: () => a.insertChart({ type: 'bar' }) },
-        { label: 'Line', run: () => a.insertChart({ type: 'line' }) },
-        { label: 'Area', run: () => a.insertChart({ type: 'area' }) },
-        { label: 'Pie', run: () => a.insertChart({ type: 'pie' }) },
-        { label: 'Doughnut', run: () => a.insertChart({ type: 'doughnut' }) },
-      ]);
-    }),
+
+  const undo = ribBtn('undo', 'Undo', () => api() && api().undo && api().undo());
+  const redo = ribBtn('redo', 'Redo', () => api() && api().redo && api().redo());
+  const bold = ribBtn('bold', 'Bold', () => api() && api().toggleStyle && api().toggleStyle('font-weight', 'bold', 'normal'));
+  const italic = ribBtn('italic', 'Italic', () => api() && api().toggleStyle && api().toggleStyle('font-style', 'italic', 'normal'));
+  const underline = ribBtn('underline', 'Underline', () => api() && api().toggleStyle && api().toggleStyle('text-decoration', 'underline', 'none'));
+  const strike = ribBtn('strike', 'Strikethrough', () => api() && api().toggleStyle && api().toggleStyle('text-decoration', 'line-through', 'none'));
+  const alignL = ribBtn('alignLeft', 'Align left', () => api() && api().applyStyle && api().applyStyle({ 'text-align': 'left' }));
+  const alignC = ribBtn('alignCenter', 'Align centre', () => api() && api().applyStyle && api().applyStyle({ 'text-align': 'center' }));
+  const alignR = ribBtn('alignRight', 'Align right', () => api() && api().applyStyle && api().applyStyle({ 'text-align': 'right' }));
+  const merge = ribBtn('table', 'Merge cells', () => api() && api().mergeSelected && api().mergeSelected());
+  const clear = ribBtn('removeFormatting', 'Clear', (e) => {
+    menu(e.currentTarget, [
+      { label: 'Clear contents', run: () => api() && api().clearCells && api().clearCells('contents') },
+      { label: 'Clear formats', run: () => api() && api().clearCells && api().clearCells('formats') },
+      { label: 'Clear all', run: () => api() && api().clearCells && api().clearCells('all') },
+    ]);
+  });
+  const chart = ribBtn('chart', 'Insert chart', (e) => {
+    const a = api(); if (!a || !a.insertChart) return;
+    menu(e.currentTarget, [
+      { label: 'Column', run: () => a.insertChart({ type: 'column' }) },
+      { label: 'Bar', run: () => a.insertChart({ type: 'bar' }) },
+      { label: 'Line', run: () => a.insertChart({ type: 'line' }) },
+      { label: 'Area', run: () => a.insertChart({ type: 'area' }) },
+      { label: 'Pie', run: () => a.insertChart({ type: 'pie' }) },
+      { label: 'Doughnut', run: () => a.insertChart({ type: 'doughnut' }) },
+    ]);
+  });
+
+  const textTools = h('div', { class: 'rib-cluster' }, font, size);
+  const formatTools = h('div', { class: 'rib-cluster' }, bold, italic, underline, strike, color, fill);
+  const alignTools = h('div', { class: 'rib-cluster' }, alignL, alignC, alignR);
+  const cellTools = h('div', { class: 'rib-cluster' }, borderBtn, format, wrapBtn, merge, clear, chart);
+
+  const templatesBtn = ribGroupBtn('layers', 'Templates', () => {});
+  const textBtn = ribGroupBtn('type', 'Text', () => {});
+  const formatBtn = ribGroupBtn('bold', 'Format', () => {});
+  const alignBtn = ribGroupBtn('alignLeft', 'Align', () => {});
+  const cellsBtn = ribGroupBtn('table', 'Cells', () => {});
+  const mobileGroups = h('div', { class: 'rib-mobile' }, templatesBtn, textBtn, formatBtn, alignBtn, cellsBtn);
+
+  const textSlot = h('span', { class: 'rib-slot', 'aria-hidden': 'true' });
+  const formatSlot = h('span', { class: 'rib-slot', 'aria-hidden': 'true' });
+  const alignSlot = h('span', { class: 'rib-slot', 'aria-hidden': 'true' });
+  const cellSlot = h('span', { class: 'rib-slot', 'aria-hidden': 'true' });
+  const desk = h('div', { class: 'rib-desk' },
+    textSlot, textTools, h('span', { class: 'sep' }),
+    formatSlot, formatTools, h('span', { class: 'sep' }),
+    alignSlot, alignTools, h('span', { class: 'sep' }),
+    cellSlot, cellTools,
   );
+
+  const bar = h('div', { class: 'proj-ribbon' }, undo, redo, mobileGroups, desk);
+  const sub = h('div', { class: 'proj-rib-sub', hidden: true, role: 'toolbar', 'aria-label': 'Tools' });
   const fxName = h('span', { class: 'proj-fx-name', title: 'Active cell', 'aria-label': 'Active cell' }, 'A1');
   const fxMirror = h('div', { class: 'proj-fx-mirror', 'aria-hidden': 'true' });
   const fxField = h('input', { class: 'proj-fx-field', type: 'text', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Formula bar' });
   const fx = h('div', { class: 'proj-fx' }, fxName, h('div', { class: 'proj-fx-input' }, fxMirror, fxField));
-  bar.append(fx);
-  bar.fx = { name: fxName, field: fxField, mirror: fxMirror };
-  bar.sync = () => {
+  const wrap = h('div', { class: 'proj-ribbon-wrap' }, bar, sub, fx);
+  wrap.fx = { name: fxName, field: fxField, mirror: fxMirror };
+
+  attachRibbonGroups(wrap, bar, desk, sub, {
+    templates: { btn: templatesBtn, label: 'Templates', content: buildTemplateStrip('sheet', async (tpl) => {
+      const mode = await templateApplyDialog(tpl, 'sheet');
+      if (mode && onTemplate) onTemplate(tpl, mode);
+    }) },
+    text: { btn: textBtn, label: 'Text', content: textTools, slot: textSlot },
+    format: { btn: formatBtn, label: 'Format', content: formatTools, slot: formatSlot },
+    align: { btn: alignBtn, label: 'Align', content: alignTools, slot: alignSlot },
+    cells: { btn: cellsBtn, label: 'Cells', content: cellTools, slot: cellSlot },
+  });
+
+  wrap.sync = () => {
     const a = api();
     wrapBtn.classList.toggle('on', !!(a && a.isWrapped && a.isWrapped()));
   };
@@ -421,11 +691,22 @@ function buildSheetRibbon(getApi, { canEdit }) {
     if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
     e.preventDefault();
   };
-  bar.addEventListener('mousedown', holdSheetSel);
-  bar.addEventListener('pointerdown', holdSheetSel);
+  wrap.addEventListener('mousedown', holdSheetSel);
+  wrap.addEventListener('pointerdown', holdSheetSel);
 
-  return bar;
+  const placeFx = () => {
+    if (isEditorMobile()) wrap.append(fx);
+    else bar.append(fx);
+  };
+  placeFx();
+  const mqFx = window.matchMedia(EDITOR_MOBILE_MQ);
+  const onFx = () => placeFx();
+  if (mqFx.addEventListener) mqFx.addEventListener('change', onFx);
+  else if (mqFx.addListener) mqFx.addListener(onFx);
+
+  return wrap;
 }
+
 
 // Fall back gracefully if some icons are missing from the set.
 const ICON_FALLBACKS = { alignLeft: 'alignLeft', alignCenter: 'alignCenter', alignRight: 'alignRight', listOrdered: 'listOrdered', checkSquare: 'checkSquare', indent: 'indent', outdent: 'outdent', strike: 'minus', removeFormatting: 'x', redo: 'redo', undo: 'undo', table: 'table' };
@@ -462,6 +743,7 @@ export async function mount(view, params) {
     return;
   }
   setPageTitle(project.title || 'Project');
+  document.body.classList.add('proj-open');
   let canEdit = !!data.canEdit;
   let canManage = !!data.canManage;
   let uncommitted = data.uncommitted || { changes: 0 };
@@ -555,10 +837,43 @@ export async function mount(view, params) {
     }
   }, 900);
 
+  const titleStatus = h('span', { class: 'proj-title-status' });
+  let titleRow;
+
   function paintChrome() {
     chromeStatus.classList.toggle('err', saveState.startsWith('Could'));
     chromeStatus.textContent = saveState;
     uncommittedSlot.replaceChildren(uncommittedBtn(uncommitted, () => openCommitDialog()) || '');
+    const n = uncommitted && uncommitted.changes;
+    const isErr = saveState.startsWith('Could');
+    let mode = 'saved';
+    if (isErr) mode = 'error';
+    else if (n) mode = 'uncommitted';
+    else if (saveState === 'Saving…' || saveState === 'Connecting…') mode = 'busy';
+    if (titleRow) titleRow.dataset.mode = mode;
+    titleStatus.replaceChildren();
+    titleStatus.className = 'proj-title-status';
+    titleStatus.removeAttribute('data-tip');
+    titleStatus.removeAttribute('aria-label');
+    if (mode === 'uncommitted') {
+      const pill = uncommittedBtn(uncommitted, () => openCommitDialog(), { compact: true });
+      if (pill) titleStatus.append(pill);
+    } else if (mode === 'error') {
+      titleStatus.classList.add('is-err');
+      titleStatus.textContent = 'Error';
+    } else if (mode === 'saved') {
+      titleStatus.classList.add('is-saved');
+      titleStatus.innerHTML = icon('check', { size: 15 });
+      const tip = saveState === 'Live' ? 'Live' : 'Saved';
+      titleStatus.setAttribute('data-tip', tip);
+      titleStatus.setAttribute('aria-label', tip);
+    }
+    if (ribbon && ribbon.presentBtn) {
+      const btn = ribbon.presentBtn;
+      btn.classList.toggle('primary', !presenting);
+      btn.setAttribute('data-tip', presenting ? 'Exit present' : 'Present');
+      btn.setAttribute('aria-label', presenting ? 'Exit present' : 'Present');
+    }
   }
 
   async function openCommitDialog(preset) {
@@ -834,9 +1149,11 @@ export async function mount(view, params) {
   });
   paintVisBadge(visBadge);
   const backBtn = h('a', { href: '/projects', 'data-link': '', class: 'icon-btn proj-back', 'data-tip': 'All projects', 'aria-label': 'All projects', html: icon('chevronLeft', { size: 18 }) });
+  const titleCluster = h('div', { class: 'proj-title-cluster' }, titleInp, titleStatus);
+  titleRow = h('div', { class: 'proj-title-row' }, titleCluster, visBadge);
   const chromeLine1 = h('div', { class: 'proj-chrome-line1' },
     backBtn,
-    h('div', { class: 'proj-title-row' }, titleInp, visBadge),
+    titleRow,
     presence,
     moreBtnMobile,
   );
@@ -1308,6 +1625,13 @@ export async function mount(view, params) {
       canEdit ? theme : null,
       h('button', { class: 'icon-btn proj-present-btn' + (presenting ? '' : ' primary'), type: 'button', 'data-tip': presenting ? 'Exit present' : 'Present', 'aria-label': presenting ? 'Exit present' : 'Present', onclick: () => setPresenting(!presenting), html: icon(presenting ? 'x' : 'play', { size: 16 }) }),
     );
+    const mobTheme = ribbon && ribbon.querySelector && ribbon.querySelector('.proj-slide-theme');
+    if (mobTheme) mobTheme.value = currentFile.theme || 'light';
+    if (ribbon && ribbon.presentBtn) {
+      ribbon.presentBtn.classList.toggle('primary', !presenting);
+      ribbon.presentBtn.setAttribute('data-tip', presenting ? 'Exit present' : 'Present');
+      ribbon.presentBtn.setAttribute('aria-label', presenting ? 'Exit present' : 'Present');
+    }
   }
 
   async function openFile(id, { fromRoute = false } = {}) {
@@ -2109,7 +2433,7 @@ export async function mount(view, params) {
         },
       });
       allowSave = true;
-      const nextRibbon = buildSheetRibbon(() => edApi, { canEdit });
+      const nextRibbon = buildSheetRibbon(() => edApi, { canEdit, onTemplate: (tpl, mode) => applyTemplateToEditor('sheet', tpl, mode, edApi) });
       if (edApi && edApi.attachFormulaBar && nextRibbon.fx) edApi.attachFormulaBar(nextRibbon.fx);
       nextRibbon.sync && nextRibbon.sync();
       pageEl.addEventListener('mouseup', () => nextRibbon.sync && nextRibbon.sync());
@@ -2195,6 +2519,21 @@ export async function mount(view, params) {
       onComment: addComment,
       onBreak: () => edApi?.editor.chain().focus().setPageBreak().run(),
       onSheetEmbed: openInsertSheetEmbed,
+      kind,
+      onTemplate: (tpl, mode) => applyTemplateToEditor(kind, tpl, mode, edApi),
+      slide: kind === 'slides' ? {
+        onAdd: () => edApi && edApi.insertSlide && edApi.insertSlide('title-body'),
+        onPresent: () => setPresenting(!presenting),
+        theme: (currentFile && currentFile.theme) || 'light',
+        onTheme: async (v) => {
+          try {
+            await q(`/files/${currentFile.id}`, { method: 'PATCH', body: { theme: v } });
+            currentFile.theme = v;
+            app.dataset.slideTheme = v;
+          } catch (e) { toastErr(e); }
+        },
+        onLayout: (v) => edApi && edApi.setSlideLayout && edApi.setSlideLayout(v),
+      } : null,
     });
     ribbon.replaceWith(nextRibbon);
     ribbon = nextRibbon;
@@ -2254,6 +2593,7 @@ export async function mount(view, params) {
       document.body.classList.remove('embed-project');
       document.body.classList.remove('proj-focus');
       document.body.classList.remove('proj-presenting');
+      document.body.classList.remove('proj-open');
       document.removeEventListener('fullscreenchange', onFsChange);
       document.removeEventListener('keydown', onFsKey);
       document.removeEventListener('keydown', onPresentKey);

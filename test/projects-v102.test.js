@@ -40,7 +40,7 @@ describe('v102 sheet polish, templates, and cache', () => {
     const page = read('public/js/pages/project.js');
     assert.match(page, /function buildSheetRibbon/);
     assert.match(page, /holdSheetSel/);
-    assert.match(page, /bar\.addEventListener\('mousedown', holdSheetSel\)/);
+    assert.match(page, /(bar|wrap)\.addEventListener\('mousedown', holdSheetSel\)/);
     assert.match(page, /ribBtn\('undo'/);
     assert.match(page, /ribBtn\('redo'/);
     const sheet = read('scripts/project-editor-src/sheet.js');
