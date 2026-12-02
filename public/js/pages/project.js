@@ -263,7 +263,7 @@ function ribGroupBtn(name, label, onClick) {
 function buildTemplateStrip(kind, onPick) {
   const row = h('div', { class: 'proj-rib-templates' });
   for (const tpl of (TEMPLATES_BY_KIND[kind] || [])) {
-    const thumb = `/img/templates/${encodeURIComponent(tpl.id)}.webp?v=111`;
+    const thumb = `/img/templates/${encodeURIComponent(tpl.id)}.webp?v=112`;
     row.append(h('button', {
       type: 'button',
       class: 'proj-rib-tpl',
@@ -847,7 +847,7 @@ export async function mount(view, params) {
   // v111: team chat + team calls for people on the project (owner, editors, invited viewers). Not for
   // public visitors or meeting-share viewers; the server refuses them too.
   const isMember = () => !!(state.user && (members || []).some((m) => Number(m.userId) === Number(state.user.id)));
-  const pchat = !embed && isMember() ? projectChat({ project, me: state.user }) : null;
+  const pchat = !embed && isMember() ? projectChat({ project, me: state.user, app }) : null;
   if (pchat) pchat.refresh();
   const chromeStatus = h('span', { class: 'proj-status' }, saveState);
   const presence = h('div', { class: 'proj-presence' });
@@ -1465,7 +1465,7 @@ export async function mount(view, params) {
     if (tpl && tpl.id) {
       preview.append(h('img', {
         class: 'proj-template-thumb',
-        src: '/img/templates/' + tpl.id + '.webp?v=111',
+        src: '/img/templates/' + tpl.id + '.webp?v=112',
         alt: '',
         width: '480',
         height: '300',
@@ -2294,7 +2294,7 @@ export async function mount(view, params) {
     if (pchat) {
       actions.push(
         h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Group call', 'aria-label': 'Group call', onclick: () => pchat.groupCall(), html: icon('phone', { size: 16 }) }),
-        h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Team chat', 'aria-label': 'Team chat', onclick: () => pchat.openPanel(), html: icon('messages', { size: 16 }) }),
+        h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Chat (C)', 'aria-label': 'Chat (C)', onclick: () => pchat.openPanel(), html: icon('messages', { size: 16 }) }),
       );
     }
     if (canEdit) {

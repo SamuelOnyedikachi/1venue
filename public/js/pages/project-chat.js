@@ -9,8 +9,25 @@ import { bus, setChatOpener, refreshUnread } from '../messages/live.js';
 
 const CALL_EVENTS = ['call-live', 'call-started', 'call-accepted', 'call-left', 'call-people', 'call-ended', 'call-declined'];
 
-export function projectChat({ project, me }) {
-  const S = { convId: null, unread: 0, call: null, open: false, view: null, dock: null, back: null, gone: false, busy: false };
+const CHAT_TIP = 'Chat (C)';
+
+function typingTarget(el) {
+  if (!el || el === document.body || el === document.documentElement) return false;
+  const tag = (el.tagName || '').toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (el.isContentEditable) return true;
+  if (el.closest && el.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""], .ProseMirror, .jexcel .editor, .jexcel_textarea, .jexcel_richtext, .jss_textarea')) return true;
+  return false;
+}
+function dialogOpen() {
+  return !!(document.querySelector('.sheet, .menu, .modal, .call-ring, [role="alertdialog"], .proj-color-pop, .proj-size-pop, .proj-chart-settings, .proj-sheet-tab-menu'));
+}
+function relayoutEditors() {
+  try { window.dispatchEvent(new Event('resize')); } catch (_) {}
+}
+
+export function projectChat({ project, me, app }) {
+  const S = { convId: null, unread: 0, call: null, open: false, view: null, dock: null, back: null, gone: false, busy: false, closing: false };
   const badges = new Set();
   const callBtns = new Set();
   let cm = null;
@@ -27,7 +44,7 @@ export function projectChat({ project, me }) {
       b.hidden = !n;
       b.textContent = n > 99 ? '99+' : String(n || '');
       const btn = b.parentElement;
-      if (btn) { btn.classList.toggle('on', S.open); btn.setAttribute('aria-label', n ? `Team chat, ${n} unread` : 'Team chat'); }
+      if (btn) { btn.classList.toggle('on', S.open); btn.setAttribute('data-tip', CHAT_TIP); btn.setAttribute('aria-label', n ? `Chat, ${n} unread (C)` : CHAT_TIP); }
     }
     for (const c of [...callBtns]) {
       if (!c.isConnected && c._painted) { callBtns.delete(c); continue; }
@@ -40,7 +57,7 @@ export function projectChat({ project, me }) {
   }
   function chatButton(cls = '') {
     const badge = h('span', { class: 'pchat-badge', hidden: true });
-    const btn = h('button', { class: `icon-btn pchat-btn ${cls}`, type: 'button', 'data-tip': 'Team chat', 'aria-label': 'Team chat', onclick: (e) => { e.stopPropagation(); toggle(); } });
+    const btn = h('button', { class: `icon-btn pchat-btn ${cls}`, type: 'button', 'data-tip': CHAT_TIP, 'aria-label': CHAT_TIP, onclick: (e) => { e.stopPropagation(); toggle(); } });
     btn.innerHTML = icon('messages', { size: 16 });
     btn.append(badge);
     badges.add(badge); paintBadges();
@@ -112,20 +129,43 @@ export function projectChat({ project, me }) {
   on('conversation-removed', (m) => { if (S.convId && Number(m.conversationId) === S.convId) { closePanel(); S.gone = true; banner.hidden = true; toast('You are no longer on this project', { icon: 'info' }); } });
 
   // ------------------------------------------------------------ panel
+  const shell = () => app || document.querySelector('.proj-app');
+  function afterLayout() {
+    // Let the width transition finish, then tell sheets / charts / slide scaling to relayout.
+    const run = () => relayoutEditors();
+    requestAnimationFrame(() => requestAnimationFrame(run));
+    const dock = S.dock;
+    if (dock && !isMobile()) {
+      const onEnd = (e) => { if (e.propertyName === 'width' || e.propertyName === 'flex-basis' || e.propertyName === 'max-width') { dock.removeEventListener('transitionend', onEnd); run(); } };
+      dock.addEventListener('transitionend', onEnd);
+    }
+    setTimeout(run, 260);
+  }
   async function openPanel() {
+    if (S.closing) return;
     if (S.open) { S.dock && S.dock.querySelector('.wa-input, textarea, [contenteditable]')?.focus(); return; }
     if (!S.convId) await refresh();
     if (!S.convId) return toast('Only people on this project can use its chat', { icon: 'lock' });
     const mobile = isMobile();
     const host = h('div', { class: 'pchat-thread' });
-    const dock = h('aside', { class: 'pchat-dock' + (mobile ? ' is-sheet' : ''), role: 'dialog', 'aria-label': `${project.title || 'Project'} chat` }, host);
+    const dock = h('aside', { class: 'pchat-dock' + (mobile ? ' is-sheet' : ' is-push'), role: 'dialog', 'aria-label': `${project.title || 'Project'} chat` }, host);
     const back = mobile ? h('div', { class: 'pchat-backdrop', onclick: () => closePanel() }) : null;
-    const root = overlayHost();
-    if (back) root.append(back);
-    root.append(dock);
+    if (mobile) {
+      const root = overlayHost();
+      if (back) root.append(back);
+      root.append(dock);
+    } else {
+      const wrap = shell();
+      if (!wrap) return;
+      wrap.append(dock);
+      wrap.classList.add('has-pchat');
+      // Start collapsed so the column animates open and pushes the editor.
+      requestAnimationFrame(() => dock.classList.add('is-open'));
+    }
     document.body.classList.add('pchat-open');
     S.dock = dock; S.back = back; S.open = true; S.unread = 0; paintBadges();
     dock.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.target.closest('.menu, .sheet')) { e.stopPropagation(); closePanel(); } });
+    afterLayout();
     try {
       const msgs = await import('./messages.js');
       const view = await msgs.mountThread(host, S.convId, { onClose: () => closePanel(), onCall: () => groupCall() });
@@ -134,18 +174,55 @@ export function projectChat({ project, me }) {
       setTimeout(() => refreshUnread(), 400);
     } catch (e) { toastErr(e); closePanel(); }
   }
-  function closePanel() {
-    if (!S.open) return;
-    S.open = false;
+  function unmountDock() {
     try { S.view && S.view.unmount && S.view.unmount(); } catch (_) { /* ignore */ }
     S.view = null;
     S.dock && S.dock.remove(); S.back && S.back.remove();
     S.dock = null; S.back = null;
+    const wrap = shell();
+    if (wrap) wrap.classList.remove('has-pchat');
     document.body.classList.remove('pchat-open');
+    S.open = false; S.closing = false;
     paintBadges();
     refreshUnread();
+    afterLayout();
+  }
+  function closePanel() {
+    if (!S.open || S.closing) return;
+    const dock = S.dock;
+    const mobile = !!(S.back) || isMobile() || !(dock && dock.classList.contains('is-push'));
+    if (mobile || !dock) { unmountDock(); return; }
+    S.closing = true;
+    dock.classList.remove('is-open');
+    const wrap = shell();
+    if (wrap) wrap.classList.remove('has-pchat');
+    document.body.classList.remove('pchat-open');
+    let done = false;
+    const finish = () => { if (done) return; done = true; dock.removeEventListener('transitionend', onEnd); unmountDock(); };
+    const onEnd = (e) => { if (!e.propertyName || /width|flex-basis|max-width/.test(e.propertyName)) finish(); };
+    dock.addEventListener('transitionend', onEnd);
+    setTimeout(finish, 320);
   }
   function toggle() { return S.open ? closePanel() : openPanel(); }
+
+  const onKey = (e) => {
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    if (e.key !== 'c' && e.key !== 'C') return;
+    if (typingTarget(e.target) || typingTarget(document.activeElement) || dialogOpen()) return;
+    e.preventDefault();
+    toggle();
+  };
+  document.addEventListener('keydown', onKey);
+  offs.push(() => document.removeEventListener('keydown', onKey));
+  // If the window crosses the mobile breakpoint while the chat is open, switch overlay ↔ column.
+  const onBreak = () => {
+    if (!S.open || S.closing) return;
+    const wantSheet = isMobile();
+    const isSheet = !!(S.dock && S.dock.classList.contains('is-sheet'));
+    if (wantSheet !== isSheet) { closePanel(); setTimeout(() => openPanel(), 80); }
+  };
+  window.addEventListener('resize', onBreak);
+  offs.push(() => window.removeEventListener('resize', onBreak));
 
   // ------------------------------------------------------------ calls
   async function join() {
@@ -195,7 +272,8 @@ export function projectChat({ project, me }) {
   function destroy() {
     offs.forEach((f) => f()); offs.length = 0;
     clearTimeout(rt);
-    closePanel();
+    S.closing = false;
+    if (S.open || S.dock) unmountDock();
     setChatOpener(null);
     banner.remove();
   }

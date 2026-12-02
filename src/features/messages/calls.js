@@ -112,7 +112,7 @@ async function start(user, convId, kind = 'audio', extra = {}) {
   }
   socket.sendToUser(user.id, { type: 'call-started', call: callOut(call, pextra) });
   if (c.type !== 'dm') {
-    const live = callOut(call, { ...pextra, participants: await people(id), title: c.title || 'Group call' });
+    const live = callOut(call, { ...pextra, title: c.title || 'Group call', ...(await projectBits(call, c)) });
     for (const uid of others) socket.sendToUser(uid, { type: 'call-live', call: live, conversationId: c.id });
   }
   timers.set(id, setTimeout(() => { ringTimeout(id).catch((err) => console.warn('[calls] ring timeout', err.message)); }, ringMs()).unref());
@@ -126,7 +126,8 @@ async function start(user, convId, kind = 'audio', extra = {}) {
     try { ai = await callsAi.onAccepted(user, await getCall(id)); } catch (e) { console.warn('[calls] ai inbound greet', e.message); }
     if (ai) aiMeta.set(id, { ...(aiMeta.get(id) || {}), ...ai, ai: true });
   }
-  return { call: callOut(call, { ...pextra, ...(c.type !== 'dm' ? { group: true, title: c.title || 'Group call', participants: await people(id) } : {}) }), token: await token(user, call), url: config.LIVEKIT_URL, ai };
+  const startBits = c.type !== 'dm' ? { group: true, title: c.title || 'Group call', ...(await projectBits(call, c)) } : {};
+  return { call: callOut(call, { ...pextra, ...startBits }), token: await token(user, call), url: config.LIVEKIT_URL, ai };
 }
 async function ringTimeout(id) {
   const call = await getCall(id);
@@ -158,9 +159,9 @@ async function accept(user, callId) {
   let ai = null;
   try { ai = await require('./ai-calls').onAccepted(user, fresh); } catch (e) { console.warn('[calls] ai accept', e.message); }
   if (ai) aiMeta.set(fresh.id, { ...(aiMeta.get(fresh.id) || {}), ...ai, ai: true });
-  const parts = conv.type !== 'dm' ? { participants: await people(fresh.id), group: true, ...(conv.project_id ? { projectId: Number(conv.project_id) } : {}) } : {};
+  const parts = conv.type !== 'dm' ? { group: true, title: conv.title || 'Group call', ...(await projectBits(fresh, conv)) } : {};
   await notifyMembers(fresh.conversation_id, { type: 'call-accepted', call: callOut(fresh, parts), userId: Number(user.id), name: nameOf(user), conversationId: Number(fresh.conversation_id) });
-  return { call: callOut(fresh, { ...parts, title: conv.type !== 'dm' ? conv.title || 'Group call' : undefined }), token: await token(user, fresh), url: config.LIVEKIT_URL, ai };
+  return { call: callOut(fresh, parts), token: await token(user, fresh), url: config.LIVEKIT_URL, ai };
 }
 async function decline(user, callId) {
   const call = await getCall(callId);
@@ -175,7 +176,7 @@ async function decline(user, callId) {
   else if (!left) await end(call, 'declined'); // a project call where everyone rung said no
   else {
     socket.sendToUser(user.id, { type: 'call-declined', callId: call.id });
-    if (c && c.project_id) await notifyMembers(call.conversation_id, { type: 'call-people', callId: call.id, conversationId: Number(call.conversation_id), participants: await people(call.id) });
+    if (c && c.project_id) await notifyMembers(call.conversation_id, { type: 'call-people', callId: call.id, conversationId: Number(call.conversation_id), ...(await projectBits(call, c)) });
   }
   return { ok: true };
 }
@@ -187,7 +188,11 @@ async function leave(user, callId) {
   const joined = Number((await one("SELECT COUNT(*) AS n FROM call_participants WHERE call_id=$1 AND state='joined'", [call.id])).n);
   if (call.state === 'ringing' && Number(call.started_by) === Number(user.id)) await end(call, 'cancelled');
   else if ((c && c.type === 'dm') || joined === 0) await end(call, call.state === 'ringing' ? 'missed' : 'completed');
-  else await notifyMembers(call.conversation_id, { type: 'call-left', callId: call.id, userId: Number(user.id), conversationId: Number(call.conversation_id), participants: await people(call.id) });
+  else {
+    const conv = await one('SELECT project_id FROM conversations WHERE id=$1', [call.conversation_id]);
+    const bits = conv && conv.project_id ? await projectBits(call, conv) : { participants: await people(call.id) };
+    await notifyMembers(call.conversation_id, { type: 'call-left', callId: call.id, userId: Number(user.id), conversationId: Number(call.conversation_id), ...bits });
+  }
   return { ok: true };
 }
 /**
@@ -217,16 +222,49 @@ async function invite(user, callId, userIds = []) {
     socket.sendToUser(uid, { type: 'call-ring', call: ring });
     push.notify(uid, { kind: 'call', title: 'Incoming audio call', body: `${from.name} added you to a call in ${c.title || 'a project'}`, url: `/messages/${c.id}?call=${call.id}`, tag: `call-${call.id}`, callId: call.id, conversationId: c.id, icon: from.avatarUrl || undefined }).catch(() => {});
   }
-  const participants = await people(call.id);
-  await notifyMembers(c.id, { type: 'call-people', callId: call.id, conversationId: c.id, participants });
-  return { ok: true, added: add, call: callOut(await getCall(call.id), { participants, projectId: Number(c.project_id) }) };
+  const bits = await projectBits(call, c);
+  await notifyMembers(c.id, { type: 'call-people', callId: call.id, conversationId: c.id, ...bits });
+  return { ok: true, added: add, call: callOut(await getCall(call.id), bits) };
+}
+/** Who may end a project call for everyone: the owner if they are on the call, otherwise the person who started it (if they are still on it). Anyone else can only leave. */
+async function canEndUserId(call, conv = null) {
+  const c = conv || await one('SELECT project_id FROM conversations WHERE id=$1', [call.conversation_id]);
+  if (!c || !c.project_id) return null;
+  const owner = await one('SELECT owner_id FROM projects WHERE id=$1', [c.project_id]);
+  const ownerId = owner ? Number(owner.owner_id) : null;
+  const joined = new Set((await many("SELECT user_id FROM call_participants WHERE call_id=$1 AND state='joined'", [call.id])).map((r) => Number(r.user_id)));
+  if (ownerId && joined.has(ownerId)) return ownerId;
+  const starter = call.started_by == null ? null : Number(call.started_by);
+  if (starter && joined.has(starter)) return starter;
+  return null;
+}
+async function projectBits(call, conv) {
+  const bits = { participants: await people(call.id), group: true, canEndUserId: null };
+  if (conv && conv.project_id) {
+    bits.projectId = Number(conv.project_id);
+    bits.canEndUserId = await canEndUserId(call, conv);
+  }
+  return bits;
 }
 /** The open call in a conversation (if any), with who is on it. For the project banner. */
 async function openCall(convId) {
   const call = await one("SELECT * FROM calls WHERE conversation_id=$1 AND state <> 'ended' ORDER BY started_at DESC LIMIT 1", [convId]);
   if (!call) return null;
   const c = await one('SELECT project_id FROM conversations WHERE id=$1', [convId]);
-  return callOut(call, { participants: await people(call.id), group: true, ...(c && c.project_id ? { projectId: Number(c.project_id) } : {}) });
+  return callOut(call, await projectBits(call, c));
+}
+/** v112: end a project call for everyone. Only the owner (if on the call) or the starter (if the owner is not). */
+async function endForAll(user, callId) {
+  const call = await getCall(callId);
+  await joinedOrThrow(user, call);
+  const c = await one('SELECT project_id FROM conversations WHERE id=$1', [call.conversation_id]);
+  if (!c || !c.project_id) throw fail(400, 'Leave a 1:1 call to end it.');
+  const who = await canEndUserId(call, c);
+  if (Number(who) !== Number(user.id)) {
+    throw fail(403, 'Only the project owner can end this call for everyone, or the person who started it if the owner is not on the call.');
+  }
+  await end(call, 'completed');
+  return { ok: true };
 }
 async function joinedOrThrow(user, call) {
   if (!call || call.state === 'ended') throw fail(404, 'This call has ended');
@@ -313,4 +351,4 @@ function startWorker() {
   return timer;
 }
 
-module.exports = { start, accept, decline, leave, invite, openCall, people, upgradeVideo, refreshToken, current, end, sweep, startWorker, ringTimeout };
+module.exports = { start, accept, decline, leave, endForAll, invite, openCall, people, canEndUserId, upgradeVideo, refreshToken, current, end, sweep, startWorker, ringTimeout };

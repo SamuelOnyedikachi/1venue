@@ -234,6 +234,13 @@ function paint() {
   cur.el.querySelector('.call-state').textContent = cur.reconnecting ? 'Reconnecting…' : cur.t0 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : cur.outgoing ? 'Ringing…' : 'Connecting…';
   cur.el.querySelector('[data-k="mute"]').replaceWith(ib(cur.muted ? 'micOff' : 'mic', cur.muted ? 'Unmute' : 'Mute', toggleMute, cur.muted ? 'on' : ''));
   const v = cur.el.querySelector('[data-k="cam"]'); v && v.replaceWith(ib(cur.camOn ? 'video' : 'videoOff', cur.camOn ? 'Turn camera off' : 'Turn camera on', toggleCam, cur.camOn ? '' : 'on'));
+  const endSlot = cur.el.querySelector('[data-k="endall"]');
+  if (endSlot) {
+    const allowed = cur.call && cur.call.canEndUserId != null && Number(cur.call.canEndUserId) === Number(cur.meId);
+    endSlot.replaceWith(allowed
+      ? h('button', { class: 'call-btn decline sm call-end-all', type: 'button', 'data-k': 'endall', 'aria-label': 'End call for everyone', 'data-tip': 'End call for everyone', html: icon('stop', { size: 18 }), onclick: endForAll })
+      : h('span', { 'data-k': 'endall' }));
+  }
   if (!cur.group) cur.el.querySelectorAll('.call-ctl .icon-btn').forEach((b, i) => { b.dataset.k = ['mute', 'cam', 'meet', 'hang'][i]; });
   else { const m = cur.el.querySelector('.call-ctl .icon-btn'); if (m) m.dataset.k = 'mute'; }
 }
@@ -253,10 +260,12 @@ async function join(r, title, { outgoing = false, ai = null } = {}) {
       h('span', { 'data-k': 'mute' }), isAi || group ? null : h('span', { 'data-k': 'cam' }),
       projectId ? ib('userPlus', 'Add people to this call', (e) => addPeople(e.currentTarget), 'call-add') : null,
       isAi || group ? null : ib('users', 'Make it a meeting (screen share, more people)', toMeeting),
-      h('button', { class: 'call-btn decline sm', type: 'button', 'aria-label': 'Hang up', 'data-tip': 'Hang up', html: icon('phoneOff', { size: 20 }), onclick: hangUp })));
+      group ? h('span', { 'data-k': 'endall' }) : null,
+      h('button', { class: 'call-btn decline sm', type: 'button', 'aria-label': 'Leave', 'data-tip': 'Leave', html: icon('phoneOff', { size: 20 }), onclick: hangUp })));
   placeCallUi(el);
   cur = { call: r.call, el, title, outgoing, muted: false, camOn: video, t0: 0, timer: null, room: null, ai: isAi ? (r.ai || ai) : null,
-    group, projectId, invited: ((r.call && r.call.participants) || []).filter((p) => p.state === 'invited'), speaking: new Set(), server: [] };
+    group, projectId, invited: ((r.call && r.call.participants) || []).filter((p) => p.state === 'invited'), speaking: new Set(), server: [], meId: null };
+  me().then((u) => { if (cur && cur.call && cur.call.id === r.call.id) { cur.meId = u && u.id; paint(); } }).catch(() => {});
   setServerPeople((r.call && r.call.participants) || []);
   paint();
   try {
@@ -305,6 +314,14 @@ async function hangUp() {
   teardown();
   await api(`/api/messages/calls/${id}/leave`, { method: 'POST' }).catch(() => {});
 }
+async function endForAll() {
+  if (!cur) return;
+  const id = cur.call.id;
+  try {
+    await api(`/api/messages/calls/${id}/end`, { method: 'POST' });
+    teardown('Call ended');
+  } catch (e) { toastErr(e); }
+}
 function teardown(msg) {
   if (!cur) return;
   const c = cur; cur = null;
@@ -322,6 +339,8 @@ export async function onEvent(m) {
   if (ringing && ringing.call.id === id && ['call-ended', 'call-declined'].includes(m.type)) dismissRing();
   if (m.type === 'call-accepted' && ringing && ringing.call.id === id && Number(m.userId) === Number((await me())?.id)) dismissRing(); // answered on another device
   if (!cur || cur.call.id !== id) return;
+  if (m.call && m.call.canEndUserId !== undefined) { cur.call.canEndUserId = m.call.canEndUserId; paint(); }
+  else if (m.canEndUserId !== undefined) { cur.call.canEndUserId = m.canEndUserId; paint(); }
   if (cur.group && Array.isArray(m.participants || m.call?.participants)) { setServerPeople(m.participants || m.call.participants); paintPeople(); }
   if (m.type === 'call-accepted') connected();
   else if (m.type === 'call-upgraded') { cur.camOn = true; reconnectWithVideo(m.call); }

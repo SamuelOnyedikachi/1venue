@@ -315,11 +315,12 @@ test('v111 client wiring: embedded Messages thread, sidebar chat, call banner, v
   assert.match(proj, /sticky\.insertBefore\(pchat\.banner, ribbon\)/, 'call banner under the chrome');
   assert.match(proj, /return pchat\.callMember\(userId, name\)/, '1:1 calls on a project go through the project chat');
   const pc = read('public/js/pages/project-chat.js');
-  assert.match(pc, /overlayHost\(\)/); assert.match(pc, /'data-tip': 'Team chat'/); assert.match(pc, /Call in progress/);
+  assert.match(pc, /overlayHost\(\)/); assert.match(pc, /'data-tip': CHAT_TIP/); assert.match(pc, /Call in progress/);
   const call = read('public/js/messages/call.js');
   assert.match(call, /export async function joinCall/); assert.match(call, /Add people to this call/);
   const html = read('public/index.html');
-  assert.match(html, /app\.css\?v=111/); assert.match(html, /app\.js\?v=111/);
-  assert.match(read('public/sw.js'), /VERSION = 'v125-/);
+  assert.ok(Number((html.match(/app\.css\?v=(\d+)/) || [])[1]) >= 111);
+  assert.ok(Number((html.match(/app\.js\?v=(\d+)/) || [])[1]) >= 111);
+  assert.ok(Number((read('public/sw.js').match(/VERSION = 'v(\d+)-/) || [])[1]) >= 125);
   assert.match(read('public/css/app.css'), /\.pchat-dock/, 'CSS rebuilt from src');
 });

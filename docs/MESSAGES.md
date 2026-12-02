@@ -96,3 +96,7 @@ move to the oldest thread) and add a unique pair index, then create `conversatio
   { userIds }` rings more contributors into a call that is already going (same LiveKit room, nobody reconnects).
   Only project members can open the chat, join or be invited; the server checks every request.
 - LiveKit: client SDK 2.23 needs a LiveKit server of 1.9 or newer (1.8 times out on negotiation).
+
+## v112
+- On desktop the project chat is a column in the project layout (the editor shrinks; it no longer covers the page). Phones still use a sheet. Press **C** to open or close it when you are not typing in a field.
+- Only the project owner can end a project call for everyone if they are on the call; if they are not, the person who started it can. Everyone else can only leave. `POST /api/messages/calls/:id/end` enforces this (403 otherwise).
