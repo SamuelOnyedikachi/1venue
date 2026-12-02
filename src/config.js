@@ -244,6 +244,10 @@ const RESTART = {
   // process get it first (and a second app/test process on the same DB can't steal it).
   adoptGraceMs: int('RESTART_ADOPT_GRACE_MS', 15000),
   snapshotIntervalMs: int('SNAPSHOT_INTERVAL_MS', 10_000), // 0 disables periodic snapshots (SIGTERM still writes)
+  // Billing follows persisted presence (credit_billing_sessions.last_seen_ms, written by whichever
+  // process sees people in the room). Time more than this past the last sighting is never billed.
+  presenceGraceMs: int('BILLING_PRESENCE_GRACE_MS', 120_000),
+  presenceWriteMs: int('BILLING_PRESENCE_WRITE_MS', 5_000), // how often a process records presence per room
 };
 
 // Monitoring: GET /metrics (Prometheus text) needs METRICS_TOKEN as a Bearer token; unset = /metrics is 404.

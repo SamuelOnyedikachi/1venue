@@ -35,6 +35,8 @@ async function finishMeeting(code, reason, endedAt) {
     try {
       await db.endMeetingHistory(meeting.historyId);
     } catch (_) {}
+    // An ended meeting must never be restored by another process (or after a redeploy).
+    try { await db.q('DELETE FROM meeting_snapshots WHERE history_id=$1', [meeting.historyId]); } catch (_) {}
     try {
       // Phase 1: permanent Artifact for ended meetings
       await db.ensureArtifactForHistory(meeting.historyId, code);

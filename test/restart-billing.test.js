@@ -65,7 +65,9 @@ test('restart with an open session does not bill the downtime gap and the meetin
     const gapMs = 120000;
     await s.stop();
     const past = Date.now() - gapMs;
-    await sql(env, 'UPDATE credit_billing_sessions SET free_until_ms=$1, accounted_ms=$1, charged_units=0 WHERE code=$2', [past, code]);
+    // v110: billing follows persisted presence. Nobody was seen during this downtime (last_seen_ms
+    // well before the gap), so it is skipped; a gap with people present is billed (deploy-billing-v110).
+    await sql(env, 'UPDATE credit_billing_sessions SET free_until_ms=$1, accounted_ms=$1, last_seen_ms=$3, charged_units=0 WHERE code=$2', [past, code, past - 600000]);
     s = await boot(env);
     const host2 = client(s.base);
     // same cookie jar so /api/wallet and /api/join work as the host
@@ -137,7 +139,7 @@ test('orphaned billing session is closed after adopt grace without charging', { 
     await s.stop();
     const past = Date.now() - 180000;
     await sql(env, "UPDATE meeting_history SET ended_at=$1 WHERE code=$2 AND ended_at IS NULL", [new Date().toISOString(), code]);
-    await sql(env, "UPDATE credit_billing_sessions SET owner_id='dead-worker', free_until_ms=$1, accounted_ms=$1, charged_units=0 WHERE code=$2", [past, code]);
+    await sql(env, "UPDATE credit_billing_sessions SET owner_id='dead-worker', free_until_ms=$1, accounted_ms=$1, last_seen_ms=$3, charged_units=0 WHERE code=$2", [past, code, past - 600000]);
     s = await boot(env);
     const deadline = Date.now() + 8000;
     let row;
@@ -148,7 +150,8 @@ test('orphaned billing session is closed after adopt grace without charging', { 
     }
     assert.ok(row, 'billing row missing');
     assert.notEqual(row.state, 'active', 'orphan should be closed');
-    assert.equal(row.end_reason, 'restart-lost');
+    // v110: an ended history closes billing directly ('history-ended'); restart-lost when only the owner died.
+    assert.ok(['restart-lost', 'history-ended'].includes(row.end_reason), row.end_reason);
     assert.equal(Number(row.charged_units), 0);
     const wallet = await sql(env, 'SELECT balance_units FROM credit_wallets LIMIT 1');
     assert.equal(Number(wallet[0].balance_units), 120 * 60000);

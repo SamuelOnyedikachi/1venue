@@ -34,30 +34,41 @@ function fromList(list) {
   return { publishers, viewers };
 }
 
+/**
+ * Rate counts plus `present`: whether anyone is in the room right now as far as this process can tell
+ * (LiveKit participants when LiveKit is configured; otherwise ACTIVE participants in memory).
+ */
 async function countsFor(meeting) {
   const code = meeting?.code;
-  if (code && countsOverride.has(code)) return countsOverride.get(code);
+  if (code && countsOverride.has(code)) return { ...countsOverride.get(code), present: true, source: 'override' };
   const room = meeting?.mediaRoom || meeting?.code;
   try {
     const { roomClient } = require('../../livekit/cleanup');
     const client = roomClient();
     if (client && room) {
       const list = await client.listParticipants(room);
-      if (Array.isArray(list)) return fromList(list);
+      if (Array.isArray(list)) return { ...fromList(list), present: list.length > 0, source: 'livekit' };
     }
   } catch (e) {
-    if (!(e && (e.status === 404 || e.code === 'not_found' || e.statusCode === 404))) {
-      console.warn('[billing] media counts', code, e.message);
+    if (e && (e.status === 404 || e.code === 'not_found' || e.statusCode === 404)) {
+      // No media room: nobody is on media. Rates fall back below; presence comes from WebSockets.
+      const out = fromMemory(meeting);
+      return { ...out, present: false, source: 'livekit' };
     }
+    console.warn('[billing] media counts', code, e.message);
   }
+  return fromMemory(meeting);
+}
+
+function fromMemory(meeting) {
   const list = [];
   if (meeting?.participants) {
     for (const p of meeting.participants.values()) {
       if (p && p.status === 'ACTIVE') list.push(p);
     }
   }
-  if (!list.length) return { publishers: 1, viewers: 0 };
-  return fromList(list);
+  if (!list.length) return { publishers: 1, viewers: 0, present: false, source: 'memory' };
+  return { ...fromList(list), present: true, source: 'memory' };
 }
 
 module.exports = { countsFor, fromList, participantIsPublisher, setCountsForTest };

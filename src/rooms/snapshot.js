@@ -6,8 +6,8 @@
  * The next process restores rooms proactively on boot from those snapshots and
  * from still-open meeting_history / billing rows, so a meeting that shows as
  * Live is joinable even when Coolify started the new container before the old
- * one could snapshot. Billing never charges the downtime gap: accounted_ms is
- * advanced to now on restore without a debit.
+ * one could snapshot. Billing on restore charges the gap only while people were
+ * seen (credit_billing_sessions.last_seen_ms + grace); true downtime is skipped.
  *
  * Snapshots older than RESTART.restoreMaxMs are ended (unless the room is
  * already live in this process).
@@ -61,7 +61,8 @@ async function adoptBilling(meeting) {
   const session = await billingData.get(meeting.billingId);
   if (!session || session.state !== 'active') return false; // really ended
   if (await billingData.claim(meeting.billingId, ownerId)) {
-    await billingData.skipDowntime(meeting.billingId, { ownerId });
+    // Bill the gap while people were seen (persisted last_seen_ms), skip only true downtime.
+    await billingData.catchUp(meeting.billingId, { ownerId });
   } // else the old server is still up mid-deploy; billing.tick takes over once it stops
   return true;
 }
@@ -69,6 +70,7 @@ async function adoptBilling(meeting) {
 function finishRestored(meeting, from) {
   if (!(meeting.participants instanceof Map)) meeting.participants = new Map();
   if (meeting.content) { meeting.content.slideshow = false; delete meeting.content.slideshowTimer; }
+  delete meeting._present; delete meeting._presenceAt; delete meeting._counts; // re-observed by billing.tick
   meeting.lastActivity = Date.now();
   meeting.restoredAt = Date.now();
   meeting.restoredFrom = from;

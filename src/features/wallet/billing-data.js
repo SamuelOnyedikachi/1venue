@@ -8,6 +8,15 @@ async function lockUser(c,id) {
   if (!(await c.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[id])).rows[0]) throw fail(409,'Billing account is unavailable');
 }
 function workerLiveMs() { return require('../../config').RESTART.adoptGraceMs; }
+function presenceGraceMs() { return require('../../config').RESTART.presenceGraceMs; }
+/** End reasons that come from restarts or an ops stop, not from a person or credits: a room still live here may reopen them. */
+const RESTARTISH = new Set(['manual-stop', 'restart-lost', 'restart-expired']);
+const endedAtMs = v => (v == null ? null : (typeof v === 'number' ? v : new Date(v).getTime()));
+async function historyEndedMs(c, historyId) {
+  if (historyId == null) return null;
+  const h = (await c.query('SELECT ended_at FROM meeting_history WHERE id=$1', [historyId])).rows[0];
+  return h ? endedAtMs(h.ended_at) : null;
+}
 /** True only when that worker is not us, not marked stopped, and heartbeating recently. */
 async function workerIsLive(c, workerId, now, selfId) {
   if (!workerId || (selfId && String(workerId) === String(selfId))) return false;
@@ -32,14 +41,18 @@ async function takeIfIdle(c, row, ownerId, now, { force=false }={}) {
   }
   return (await c.query('UPDATE credit_billing_sessions SET owner_id=$2 WHERE id=$1 RETURNING *', [row.id, ownerId])).rows[0];
 }
-/** Reopen a closing/closed row for a meeting that is still live in this process. */
+/**
+ * Reopen a closing/closed row (restart-lost, restart-expired, manual-stop only) for a meeting that is
+ * still live in this process. Billing resumes from the close point, but never more than the presence
+ * grace back, so an old leftover can't produce a surprise retro charge (the reconcile script reports those).
+ */
 async function reopenRow(c, row, ownerId, now) {
   const updated = (await c.query(
     `UPDATE credit_billing_sessions
         SET state='active', owner_id=$2, end_reason=NULL, ended_ms=NULL, cleanup_until_ms=NULL, last_cleanup_ms=NULL,
-            accounted_ms=GREATEST(accounted_ms, $3)
+            accounted_ms=GREATEST(accounted_ms, $3), last_seen_ms=GREATEST(COALESCE(last_seen_ms,0), $4)
       WHERE id=$1 RETURNING *`,
-    [row.id, ownerId, Math.floor(now)]
+    [row.id, ownerId, Math.floor(now - presenceGraceMs()), Math.floor(now)]
   )).rows[0];
   if (row.history_id) await c.query('UPDATE meeting_history SET ended_at=NULL WHERE id=$1', [row.history_id]);
   return updated;
@@ -66,7 +79,7 @@ async function open({userId=null,code,name,hostName,ownerId,now=Date.now()}) {
     }
     const historyId=(await c.query('INSERT INTO meeting_history(code,name,host_user_id,host_display_name,max_participants) VALUES($1,$2,$3,$4,1) RETURNING id',[code,name,userId,hostName])).rows[0].id;
     const media='b-'+crypto.randomBytes(16).toString('hex');
-    const session=(await c.query('INSERT INTO credit_billing_sessions(id,history_id,user_id,code,media_room,owner_id,started_ms,accounted_ms,free_until_ms) VALUES($1::bigint,$1::int,$2,$3,$4,$5,$6,$6,$7) RETURNING *',[historyId,userId,code,media,ownerId,now,rates.freeUntilMs(now)])).rows[0];
+    const session=(await c.query('INSERT INTO credit_billing_sessions(id,history_id,user_id,code,media_room,owner_id,started_ms,accounted_ms,free_until_ms,last_seen_ms) VALUES($1::bigint,$1::int,$2,$3,$4,$5,$6,$6,$7,$6) RETURNING *',[historyId,userId,code,media,ownerId,now,rates.freeUntilMs(now)])).rows[0];
     return {historyId,session:shape(session)};
   }); } catch(e) {if(e.code==='23505')throw fail(409,'This host or room already has an open meeting');throw e;}
 }
@@ -98,7 +111,12 @@ async function settleLocked(c,row,now,endReason=null,counts={}) {
     const wallet=row.user_id==null?null:(await c.query('SELECT * FROM credit_wallets WHERE user_id=$1 FOR UPDATE',[row.user_id])).rows[0];
     const available=Math.max(0,Number(wallet?.balance_units||0)),previous=(endReason&&Math.floor(now)<freeUntil)?Math.floor(now):Math.max(Number(row.accounted_ms),freeUntil);
     const endpoint=endReason?Math.floor(now):Math.max(freeUntil,Math.floor(now));
-    const elapsed=Math.max(0,endpoint-previous);
+    // Persisted presence: never bill past the last time any server saw people in the room (+grace).
+    // Absent time is skipped (accounted moves on without a debit), so it can never be billed later either.
+    const seen=row.last_seen_ms==null?Number(row.accounted_ms):Number(row.last_seen_ms);
+    const cap=seen+presenceGraceMs();
+    const billTo=Math.max(previous,Math.min(endpoint,cap));
+    const elapsed=Math.max(0,billTo-previous);
     const pubs = counts.publishers == null ? 1 : counts.publishers;
     const views = counts.viewers == null ? 0 : counts.viewers;
     const due=rates.unitsForElapsed(elapsed, pubs, views);
@@ -119,7 +137,11 @@ async function settleLocked(c,row,now,endReason=null,counts={}) {
     const exhausted=hasStartedBilling&&balance===0;
     const reason=exhausted?(row.user_id==null?'credits-required':'credits-exhausted'):endReason;
     const ended=reason?(exhausted?through:Math.floor(now)):null;
-    const updated=(await c.query('UPDATE credit_billing_sessions SET accounted_ms=$2,charged_units=charged_units+$3,low_credit=$4,state=$5,ended_ms=$6,end_reason=$7,cleanup_until_ms=$8 WHERE id=$1 RETURNING *',[id,through,debit,balance<=10*U,reason?'closing':'active',ended,reason,reason?ended+11*60*1000:null])).rows[0];
+    const accountedNext=(!exhausted&&billTo<endpoint)?Math.max(through,endpoint):through;
+    // Guarded write: only applies if nobody advanced the clock since we read it (two processes can't both bill one interval).
+    const res=await c.query('UPDATE credit_billing_sessions SET accounted_ms=$2,charged_units=charged_units+$3,low_credit=$4,state=$5,ended_ms=$6,end_reason=$7,cleanup_until_ms=$8 WHERE id=$1 AND accounted_ms=$9 AND state=$10 RETURNING *',[id,accountedNext,debit,balance<=10*U,reason?'closing':'active',ended,reason,reason?ended+11*60*1000:null,Number(row.accounted_ms),'active']);
+    const updated=res.rows[0];
+    if(!updated)throw Object.assign(new Error('billing row changed concurrently'),{status:409});
     if(reason)await c.query('UPDATE meeting_history SET ended_at=$2 WHERE id=$1 AND ended_at IS NULL',[row.history_id,new Date(ended).toISOString()]);
     return shape(updated);
 }
@@ -191,21 +213,38 @@ async function closeLost(id,expectedOwner,now=Date.now(),{force=false}={}) {
     } else {
       await c.query('DELETE FROM meeting_snapshots WHERE history_id=$1',[row.history_id]);
     }
-    return settleLocked(c,row,Number(row.accounted_ms),'restart-lost');
+    // Bill up to the last persisted sighting (+grace), nothing after; then close.
+    return settleLocked(c,row,Math.max(Number(row.accounted_ms),Math.floor(now)),'restart-lost');
   });
 }
-/** Advance accounted_ms to now without debiting, so a resume never bills the downtime gap. */
-async function skipDowntime(id,{now=Date.now(),ownerId=null}={}) {
+/**
+ * Bring a resumed/adopted session up to `now`: time when people were seen (last_seen_ms + grace) is
+ * billed, true downtime with nobody seen is skipped without a debit. Replaces the old "skip the
+ * whole gap" behaviour that let live minutes go unbilled across restarts.
+ */
+async function catchUp(id,{now=Date.now(),ownerId=null}={}) {
+  const original=await get(id);if(!original||original.state!=='active')return original;
+  return settle(id,{now,ownerId});
+}
+const skipDowntime=catchUp; // old name kept for callers/tests
+/**
+ * The meeting's history is ended (host/admin/inactivity end on any process): close its billing now,
+ * whoever owns it. Bills at most up to the end time and never re-bills what is already accounted.
+ */
+async function closeEnded(id,{now=Date.now(),endedMs=null,reason='history-ended'}={}) {
   const original=await get(id);if(!original||original.state!=='active')return original;
   return db.tx(async c=>{
     if(original.user_id!=null)await lockUser(c,original.user_id);
-    let row=(await c.query('SELECT * FROM credit_billing_sessions WHERE id=$1 FOR UPDATE',[id])).rows[0];
+    const row=(await c.query('SELECT * FROM credit_billing_sessions WHERE id=$1 FOR UPDATE',[id])).rows[0];
     if(!row||row.state!=='active')return shape(row);
-    if(ownerId&&row.owner_id!==ownerId)row=await takeIfIdle(c,row,ownerId,now);
-    const accounted=Math.max(Number(row.accounted_ms),Math.floor(now));
-    if(accounted===Number(row.accounted_ms))return shape(row);
-    return shape((await c.query('UPDATE credit_billing_sessions SET accounted_ms=$2 WHERE id=$1 RETURNING *',[id,accounted])).rows[0]);
+    const ended=endedMs==null?await historyEndedMs(c,row.history_id):endedMs;
+    const at=Math.max(Number(row.accounted_ms),Math.min(Math.floor(now),ended==null?Math.floor(now):ended));
+    return settleLocked(c,row,at,reason);
   });
+}
+/** Record that some server saw people in this room at `now` (WebSocket clients or LiveKit participants). */
+async function markPresent(id,now=Date.now()) {
+  await db.q("UPDATE credit_billing_sessions SET last_seen_ms=GREATEST(COALESCE(last_seen_ms,0),$2) WHERE id=$1 AND state<>'closed'",[id,Math.floor(now)]);
 }
 async function queueCleanup(id,now=Date.now()) {await db.q('UPDATE credit_billing_sessions SET cleanup_until_ms=$2,last_cleanup_ms=NULL WHERE id=$1 AND state<>\'active\'', [id,now+11*60*1000]);}
 /** Make this session billable by this process: take over an idle owner, or reopen a leftover closing row. */
@@ -216,14 +255,18 @@ async function ensureLive(meeting,{ownerId,now=Date.now(),force=false}={}) {
     if(original?.user_id!=null)await lockUser(c,original.user_id);
     let row=(await c.query('SELECT * FROM credit_billing_sessions WHERE id=$1 FOR UPDATE',[id])).rows[0];
     if(!row)return null;
-    if(row.state==='active')return shape(await takeIfIdle(c,row,ownerId,now,{force}));
-    // closing/closed leftover (e.g. a manual SQL stop) must not kill a room that is live here.
-    if(force || row.end_reason==='manual-stop' || row.end_reason==='restart-lost' || row.end_reason==='restart-expired'){
-      return shape(await reopenRow(c,row,ownerId,now));
+    if(row.state==='active'){
+      // Ended by a host/admin on another process but billing still open: close it, never resurrect.
+      const ended=await historyEndedMs(c,row.history_id);
+      if(ended!=null)return settleLocked(c,row,Math.max(Number(row.accounted_ms),Math.min(Math.floor(now),ended)),'history-ended');
+      return shape(await takeIfIdle(c,row,ownerId,now,{force}));
     }
+    // closing/closed leftover from a restart or a manual SQL stop must not kill a room that is live here.
+    // A real end (host, admin, credits, inactivity, history-ended) is final even if a copy is live here.
+    if(RESTARTISH.has(row.end_reason)) return shape(await reopenRow(c,row,ownerId,now));
     return shape(row);
   });
 }
 
-module.exports={queueCleanup,claimHost,claim,closeLost,skipDowntime,open,settle,get,current,mediaToken,pendingCleanup,markCleaned,heartbeat,reconcileLocked,ensureLive,workerIsLive,takeIfIdle};
+module.exports={RESTARTISH,catchUp,closeEnded,markPresent,queueCleanup,claimHost,claim,closeLost,skipDowntime,open,settle,get,current,mediaToken,pendingCleanup,markCleaned,heartbeat,reconcileLocked,ensureLive,workerIsLive,takeIfIdle};
 
