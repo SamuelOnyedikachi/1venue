@@ -258,7 +258,7 @@ function ensureCellContent(nodes) {
   return out.length ? out : [{ type: 'paragraph' }];
 }
 
-function blockFrom(node) {
+function blockFromBase(node) {
   if (node.text != null) {
     const t = node.text.replace(/\s+/g, ' ').trim();
     return t ? [paragraph([{ type: 'text', text: t }])] : [];
@@ -339,6 +339,27 @@ function blockFrom(node) {
   if (children.some((c) => isBlockName(c.name))) return flattenBlocks(children);
   const inline = inlineFrom(node);
   return inline.length ? [paragraph(inline)] : [];
+}
+
+const BOX_TYPES = new Set(['paragraph', 'heading', 'image']);
+
+/** Slides keep their structure: <section data-type="slide"> becomes a slide node and
+ * free-layout boxes (data-type="slide-box") keep their inline style, as in the editor schema. */
+function blockFrom(node) {
+  const attrs = (node && node.attrs) || {};
+  if (node && node.name === 'section' && (attrs['data-type'] === 'slide' || /\bproj-slide\b/.test(attrs.class || ''))) {
+    const content = flattenBlocks(node.children);
+    return [{
+      type: 'slide',
+      attrs: { layout: attrs['data-layout'] || 'title-body', bg: attrs['data-bg'] || null },
+      content: content.length ? content : [{ type: 'paragraph' }],
+    }];
+  }
+  const out = blockFromBase(node);
+  if (attrs['data-type'] === 'slide-box') {
+    return out.map((n) => (BOX_TYPES.has(n.type) ? { ...n, attrs: { ...(n.attrs || {}), box: '1', boxStyle: attrs.style || null } } : n));
+  }
+  return out;
 }
 
 function isPageBreak(node) {
@@ -424,7 +445,7 @@ async function editorSchema() {
       const TaskList = pick('@tiptap/extension-task-list');
       const TaskItem = pick('@tiptap/extension-task-item');
       const extUrl = pathToFileURL(path.join(__dirname, '../../../scripts/project-editor-src/extensions.js')).href;
-      const { FontSize, PageBreak, CommentMark } = await import(extUrl);
+      const { FontSize, PageBreak, CommentMark, Slide, SlideBoxAttrs } = await import(extUrl);
       return getSchema([
         StarterKit.configure({ heading: { levels: [1, 2, 3] }, history: false }),
         Underline,
@@ -444,6 +465,8 @@ async function editorSchema() {
         TaskItem.configure({ nested: true }),
         PageBreak,
         CommentMark,
+        Slide,
+        SlideBoxAttrs,
       ]);
     })();
   }

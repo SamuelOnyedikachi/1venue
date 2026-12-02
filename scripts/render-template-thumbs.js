@@ -22,7 +22,8 @@ const CHROME = process.env.CHROME || ['google-chrome-stable', 'google-chrome', '
   try { return spawnSync('which', [c], { encoding: 'utf8' }).status === 0; } catch { return false; }
 }) || 'google-chrome';
 
-const IDS = Object.values(TEMPLATES_BY_KIND).flat().map((t) => t.id);
+const ONLY = process.env.ONLY ? process.env.ONLY.split(',') : null;
+const IDS = Object.values(TEMPLATES_BY_KIND).flat().map((t) => t.id).filter((id) => !ONLY || ONLY.includes(id));
 
 function esc(s) {
   return String(s == null ? '' : s)
@@ -186,9 +187,9 @@ function slidesHtml(tpl) {
     body { width: 960px; height: 540px; overflow: hidden; background: #e8eaef; }
     .stage { width: 960px; height: 540px; }
     .proj-slide { margin: 0; width: 960px; height: 540px; aspect-ratio: auto; border-radius: 0; box-shadow: none; }
-    .proj-slide h1 { font-size: 2.6rem; margin: 0 0 .4em; }
-    .proj-slide h2 { font-size: 1.8rem; margin: 0 0 .4em; }
-    .proj-slide p, .proj-slide li { font-size: 1.15rem; }
+    .proj-slide:not([data-layout="free"]) h1 { font-size: 2.6rem; margin: 0 0 .4em; }
+    .proj-slide:not([data-layout="free"]) h2 { font-size: 1.8rem; margin: 0 0 .4em; }
+    .proj-slide:not([data-layout="free"]) p, .proj-slide:not([data-layout="free"]) li { font-size: 1.15rem; }
   `);
 }
 

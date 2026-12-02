@@ -443,10 +443,16 @@ export const SheetEmbed = Node.create({
       let alive = true;
       const embed = (this.options && this.options.embed) || (editor && editor.options && editor.options.editorProps && editor.options.editorProps.sheetEmbed) || {};
 
-      const paint = (book, meta = {}) => {
+      let lastSig = null;
+      let settle = 0;
+      const paintNow = (book, meta = {}) => {
         if (!alive) return;
         import('./sheet-embed-view.js').then((mod) => {
           if (!alive) return;
+          const sig = mod.embedSignature(book, node.attrs, meta);
+          if (sig === lastSig) return; // data unchanged: leave the chart alone
+          lastSig = sig;
+          if (chart && mod.updateEmbedChart && mod.updateEmbedChart(chart, book, node.attrs, meta)) return;
           if (chart && chart.destroy) try { chart.destroy(); } catch (_) {}
           const out = mod.renderSheetEmbed(el, {
             book,
@@ -458,6 +464,12 @@ export const SheetEmbed = Node.create({
           });
           chart = out && out.chart;
         }).catch(() => {});
+      };
+      // first paint / status changes are immediate; live data updates settle after activity stops
+      const paint = (book, meta = {}) => {
+        if (!book || !lastSig || lastSig.startsWith('x:')) { clearTimeout(settle); paintNow(book, meta); return; }
+        clearTimeout(settle);
+        settle = setTimeout(() => paintNow(book, meta), 700);
       };
 
       paint(null, { status: 'loading' });
@@ -493,6 +505,7 @@ export const SheetEmbed = Node.create({
         },
         destroy() {
           alive = false;
+          clearTimeout(settle);
           if (stop) try { const r = stop(); if (r && r.then) r.catch(() => {}); } catch (_) {}
           if (chart && chart.destroy) try { chart.destroy(); } catch (_) {}
         },

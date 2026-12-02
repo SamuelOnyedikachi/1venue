@@ -59,6 +59,16 @@ function chartJsType(type) {
   return 'line';
 }
 
+/** Stable fingerprint of what a chart draws; equal signature = nothing to repaint. */
+export function chartSignature(model, cfg) {
+  return JSON.stringify([
+    model.type, model.theme, model.legend !== false, model.title || '',
+    cfg.labels, (cfg.datasets || []).map((d) => [d.label, d.data]),
+  ]);
+}
+
+export const CHART_SETTLE_MS = 700;
+
 function measureEdges(host) {
   if (!host) return null;
   const topCells = host.querySelectorAll('tbody td[data-y="0"][data-x]');
@@ -133,6 +143,16 @@ export function mountChartLayer(host, { getSheet, canEdit, onChange, overlayHost
     if (scroller) scroller.addEventListener('scroll', onScrollOrResize, { passive: true });
   };
 
+  let drawTimer = 0;
+  const scheduleDraw = () => {
+    clearTimeout(drawTimer);
+    drawTimer = setTimeout(() => {
+      drawTimer = 0;
+      const sheet = getSheet() || { data: [], charts: [] };
+      for (const rec of charts.values()) draw(rec, sheet);
+    }, CHART_SETTLE_MS);
+  };
+
   const sync = () => {
     const sheet = getSheet() || { data: [], charts: [] };
     const seen = new Set();
@@ -154,10 +174,11 @@ export function mountChartLayer(host, { getSheet, canEdit, onChange, overlayHost
       }
       rec.model = { ...rec.model, ...c };
       layout(rec, sharedEdges);
-      draw(rec, sheet);
+      if (!rec.chart) draw(rec, sheet); // first build: immediate, animated once
     }
+    scheduleDraw(); // later data changes settle after activity stops, then update in place
     for (const [id, rec] of charts) {
-      if (!seen.has(id)) { try { rec.chart.destroy(); } catch (_) {} rec.el.remove(); charts.delete(id); }
+      if (!seen.has(id)) { try { rec.chart && rec.chart.destroy(); } catch (_) {} rec.el.remove(); charts.delete(id); }
     }
   };
 
@@ -266,27 +287,34 @@ export function mountChartLayer(host, { getSheet, canEdit, onChange, overlayHost
 
   function draw(rec, sheet) {
     const cfg = chartData(sheet, rec.model);
+    const sig = chartSignature(rec.model, cfg);
+    if (rec.chart && rec.sig === sig) return; // nothing changed: no repaint, no jerk
     const type = rec.model.type === 'bar' ? 'bar' : chartJsType(rec.model.type);
     const indexAxis = rec.model.type === 'bar' ? 'y' : 'x';
-    const data = { labels: cfg.labels, datasets: cfg.datasets };
-    const options = {
-      responsive: true,
-      maintainAspectRatio: false,
-      indexAxis,
-      plugins: {
-        legend: { display: rec.model.legend !== false, position: 'bottom', labels: { boxWidth: 10, font: { family: 'Inter, sans-serif', size: 11 } } },
-        title: { display: !!rec.model.title, text: rec.model.title || '', font: { family: 'Inter, sans-serif', size: 13, weight: '600' } },
-        tooltip: { enabled: true },
-      },
+    const kind = type + ':' + indexAxis;
+    const plugins = {
+      legend: { display: rec.model.legend !== false, position: 'bottom', labels: { boxWidth: 10, font: { family: 'Inter, sans-serif', size: 11 } } },
+      title: { display: !!rec.model.title, text: rec.model.title || '', font: { family: 'Inter, sans-serif', size: 13, weight: '600' } },
+      tooltip: { enabled: true },
     };
-    if (rec.chart) {
-      rec.chart.config.type = type;
-      rec.chart.data = data;
-      rec.chart.options = options;
-      rec.chart.update();
-    } else {
-      rec.chart = new Chart(rec.canvas.getContext('2d'), { type, data, options });
+    rec.sig = sig;
+    if (rec.chart && rec.kind === kind) {
+      // update in place (no destroy/recreate, no animation)
+      rec.chart.data.labels = cfg.labels;
+      rec.chart.data.datasets = cfg.datasets;
+      rec.chart.options.plugins = plugins;
+      rec.chart.update('none');
+      return;
     }
+    if (rec.chart) { try { rec.chart.destroy(); } catch (_) {} rec.chart = null; }
+    rec.kind = kind;
+    rec.chart = new Chart(rec.canvas.getContext('2d'), {
+      type,
+      data: { labels: cfg.labels, datasets: cfg.datasets },
+      options: { responsive: true, maintainAspectRatio: false, indexAxis, animation: { duration: 450 }, transitions: { resize: { animation: { duration: 0 } } }, plugins },
+    });
+    const made = rec.chart;
+    setTimeout(() => { if (rec.chart === made) made.options.animation = false; }, 600); // animate only the first build
   }
 
   function emit() {
@@ -297,7 +325,7 @@ export function mountChartLayer(host, { getSheet, canEdit, onChange, overlayHost
   function remove(id) {
     const rec = charts.get(id);
     if (!rec) return;
-    try { rec.chart.destroy(); } catch (_) {}
+    try { rec.chart && rec.chart.destroy(); } catch (_) {}
     rec.el.remove();
     charts.delete(id);
     emit();
@@ -392,7 +420,8 @@ export function mountChartLayer(host, { getSheet, canEdit, onChange, overlayHost
     if (raf) cancelAnimationFrame(raf);
     window.removeEventListener('resize', onScrollOrResize);
     if (scroller) scroller.removeEventListener('scroll', onScrollOrResize);
-    for (const rec of charts.values()) { try { rec.chart.destroy(); } catch (_) {} rec.el.remove(); }
+    clearTimeout(drawTimer);
+    for (const rec of charts.values()) { try { rec.chart && rec.chart.destroy(); } catch (_) {} rec.el.remove(); }
     charts.clear();
     layer.remove();
   };

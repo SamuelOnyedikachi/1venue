@@ -251,7 +251,7 @@ export function menu(anchor, items, { header = null, sheet: asSheet, cls = '' } 
   for (const it of items) {
     if (it === '-') { m.append(h('hr')); continue; }
     if (!it || it.hidden) continue;
-    m.append(h('button', { role: 'menuitem', 'data-group': it.group || '', onclick: () => { m.remove(); it.run(); } }, it.icon ? I(it.icon, 18) : null, h('span', { class: 'grow' }, it.label), it.hint ? h('span', { class: 'tiny faint' }, it.hint) : null));
+    m.append(h('button', { role: 'menuitem', 'data-group': it.group || '', onclick: () => { m.remove(); it.run(); } }, it.iconHtml ? h('span', { class: 'menu-ico', html: it.iconHtml }) : it.icon ? I(it.icon, 18) : null, h('span', { class: 'grow' }, it.label), it.hint ? h('span', { class: 'tiny faint' }, it.hint) : null));
   }
   const back = asSheet ? h('div', { class: 'menu-backdrop', onclick: () => m.remove() }) : null;
   let lockedY = 0;

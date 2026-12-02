@@ -9,13 +9,13 @@ const root = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 
 describe('v106 text-only cards, overlays, scrollbars, pinned scroll, deploy resilience', () => {
-  it('bumps cache to ?v=106 and service worker to v120-2026-12-02', () => {
+  it('bumps cache to ?v=106+ and service worker to v120+', () => {
     const html = read('public/index.html');
-    assert.match(html, /app\.css\?v=106/);
-    assert.match(html, /app\.js\?v=106/);
-    assert.match(html, /name="app-version" content="v120-2026-12-02"/);
-    assert.match(html, /data-asset="81"/);
-    assert.match(read('public/sw.js'), /VERSION = 'v120-2026-12-02'/);
+    assert.match(html, /app\.css\?v=10[67]/);
+    assert.match(html, /app\.js\?v=10[67]/);
+    assert.match(html, /name="app-version" content="v12[01]-2026-12-02"/);
+    assert.match(html, /data-asset="8[12]"/);
+    assert.match(read('public/sw.js'), /VERSION = 'v12[01]-2026-12-02'/);
   });
 
   it('renders project cards without a thumbnail column', () => {

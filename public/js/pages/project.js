@@ -4,6 +4,7 @@ import { h, api, toast, toastErr, timeAgo, avatar, sheet, menu, confirmDlg, copy
 import { TEMPLATES_BY_KIND, templateById } from './project-templates.js';
 import { navigate, requireLogin, setPageTitle, state, loginUrl } from '../app.js';
 import { saveRoomSeat, resolveMeetingConflict } from '../meet-conflict.js';
+import { loadMoney, moneyConfig } from '../money.js';
 import { createCommitCombobox, specialCompareOptions } from './project-compare.js';
 
 const FONTS = [
@@ -129,6 +130,20 @@ const COLOR_SWATCHES = [
   '#047857', '#0f766e', '#0369a1', '#2563eb', '#6d28d9', '#be185d',
   '#fde68a', '#bbf7d0', '#bfdbfe', '#e9d5ff', '#fecdd3', '#fecaca',
 ];
+
+/** 2x2 grid glyph with the relevant edges drawn in the picked colour (--bc) and weight (--bw). */
+function borderIconSvg(mode) {
+  const seg = {
+    top: 'M3 3H17', bottom: 'M3 17H17', left: 'M3 3V17', right: 'M17 3V17', vmid: 'M10 3V17', hmid: 'M3 10H17',
+  };
+  const on = {
+    all: ['top', 'bottom', 'left', 'right', 'vmid', 'hmid'], outer: ['top', 'bottom', 'left', 'right'], inner: ['vmid', 'hmid'],
+    top: ['top'], bottom: ['bottom'], left: ['left'], right: ['right'], none: [],
+  }[mode] || [];
+  const faint = Object.values(seg).map((d) => `<path d="${d}" class="bi-f"/>`).join('');
+  const hi = on.map((k) => `<path d="${seg[k]}" class="bi-h"/>`).join('');
+  return `<svg class="bi" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">${faint}${hi}</svg>`;
+}
 
 function colorWell({ label, value = '', onChange, onClear } = {}) {
   let current = value || '';
@@ -582,19 +597,49 @@ function buildSheetRibbon(getApi, { canEdit, onTemplate }) {
     h('option', { value: '0.00' }, '2 decimals'),
     h('option', { value: '#,##0.00' }, 'Thousands'),
     h('option', { value: '0%' }, 'Percent'),
-    h('option', { value: '$#,##0.00' }, 'Currency'),
   );
+  const currencyBtn = ribBtn('coin', 'Currency', (e) => {
+    const a = api(); if (!a || !a.setCurrencyFormat) return;
+    const def = String((moneyConfig() && moneyConfig().currency) || 'NGN').toUpperCase();
+    const opts = a.currencyOptions ? a.currencyOptions(def) : [{ code: def, symbol: def, name: def }];
+    const sorted = [...opts].sort((x, y) => (x.code === def ? -1 : y.code === def ? 1 : 0));
+    const items = sorted.map((o) => ({
+      label: `${o.code} · ${o.name}`,
+      iconHtml: `<span class="cur-sym">${esc(o.symbol)}</span>`,
+      hint: o.code === def ? 'Default' : '',
+      run: () => a.setCurrencyFormat(o.code),
+    }));
+    items.push('-', { label: 'Remove currency format', icon: 'x', run: () => a.setCurrencyFormat('') });
+    const search = h('input', { class: 'input proj-cur-search', type: 'search', placeholder: 'Search currency', 'aria-label': 'Search currency' });
+    const head = h('div', { class: 'proj-cur-head', onclick: (ev) => ev.stopPropagation() }, search);
+    const m = menu(e.currentTarget, items, { header: head, cls: 'proj-cur-menu' });
+    const rows = [...m.querySelectorAll('button[role="menuitem"]')];
+    search.addEventListener('input', () => {
+      const q = search.value.trim().toLowerCase();
+      rows.forEach((r) => { r.hidden = !!q && !r.textContent.toLowerCase().includes(q); });
+      if (m.place) m.place();
+    });
+    setTimeout(() => search.focus(), 30);
+  });
+
   const wrapBtn = ribBtn('type', 'Wrap text', () => {
     const a = api(); if (!a || !a.setWrap) return;
     const on = a.setWrap();
     wrapBtn.classList.toggle('on', !!on);
   });
+  let borderMenu = null;
+  const paintBorderPreview = () => {
+    if (!borderMenu || !borderMenu.isConnected) return;
+    borderMenu.style.setProperty('--bc', borderColor.value || '#111827');
+    borderMenu.style.setProperty('--bw', ({ thin: 1.4, medium: 2.2, thick: 3.2 })[borderWidth.value] || 1.4);
+  };
   const borderColor = colorWell({
     label: 'Border colour',
     value: '#111827',
-    onClear: () => { borderColor.value = ''; },
+    onChange: paintBorderPreview,
+    onClear: () => { borderColor.value = ''; paintBorderPreview(); },
   });
-  const borderWidth = h('select', { class: 'proj-select', 'aria-label': 'Border thickness' },
+  const borderWidth = h('select', { class: 'proj-select', 'aria-label': 'Line style', onchange: paintBorderPreview },
     h('option', { value: 'thin' }, 'Thin'),
     h('option', { value: 'medium' }, 'Medium'),
     h('option', { value: 'thick' }, 'Thick'),
@@ -602,18 +647,16 @@ function buildSheetRibbon(getApi, { canEdit, onTemplate }) {
   const borderBtn = ribBtn('grid', 'Borders', (e) => {
     const apply = (mode) => {
       const a = api(); if (!a || !a.setBorders) return;
-      a.setBorders({ mode, color: borderColor.value, width: borderWidth.value });
+      a.setBorders({ mode, color: borderColor.value || '#111827', width: borderWidth.value });
     };
-    menu(e.currentTarget, [
-      { label: 'All borders', run: () => apply('all') },
-      { label: 'Outer', run: () => apply('outer') },
-      { label: 'Inner', run: () => apply('inner') },
-      { label: 'Top', run: () => apply('top') },
-      { label: 'Bottom', run: () => apply('bottom') },
-      { label: 'Left', run: () => apply('left') },
-      { label: 'Right', run: () => apply('right') },
-      { label: 'None', run: () => apply('none') },
-    ], { header: h('div', { class: 'proj-border-head', onclick: (ev) => ev.stopPropagation() }, h('span', { class: 'tiny muted' }, 'Colour'), borderColor, borderWidth) });
+    const rows = [['all', 'All borders'], ['outer', 'Outer'], ['inner', 'Inner'], ['top', 'Top'], ['bottom', 'Bottom'], ['left', 'Left'], ['right', 'Right'], ['none', 'None']];
+    const head = h('div', { class: 'proj-border-head', onclick: (ev) => ev.stopPropagation() },
+      h('span', { class: 'proj-border-lab' }, 'Colour'),
+      borderColor,
+      borderWidth,
+    );
+    borderMenu = menu(e.currentTarget, rows.map(([mode, label]) => ({ label, iconHtml: borderIconSvg(mode), run: () => apply(mode) })), { header: head, cls: 'proj-border-menu' });
+    paintBorderPreview();
   });
 
   const undo = ribBtn('undo', 'Undo', () => api() && api().undo && api().undo());
@@ -648,7 +691,7 @@ function buildSheetRibbon(getApi, { canEdit, onTemplate }) {
   const textTools = h('div', { class: 'rib-cluster' }, font, size);
   const formatTools = h('div', { class: 'rib-cluster' }, bold, italic, underline, strike, color, fill);
   const alignTools = h('div', { class: 'rib-cluster' }, alignL, alignC, alignR);
-  const cellTools = h('div', { class: 'rib-cluster' }, borderBtn, format, wrapBtn, merge, clear, chart);
+  const cellTools = h('div', { class: 'rib-cluster' }, borderBtn, format, currencyBtn, wrapBtn, merge, clear, chart);
 
   const templatesBtn = ribGroupBtn('layers', 'Templates', () => {});
   const textBtn = ribGroupBtn('type', 'Text', () => {});
@@ -720,6 +763,7 @@ const ICON_FALLBACKS = { alignLeft: 'alignLeft', alignCenter: 'alignCenter', ali
 let edApi = null;
 
 export async function mount(view, params) {
+  loadMoney().catch(() => {});
   const slug = params.slug;
   const meeting = params.meeting || '';
   view.className = 'main proj-main';
@@ -1594,21 +1638,20 @@ export async function mount(view, params) {
     return els;
   }
 
+  // The slide canvas is a fixed 960x540 box carrying the same ancestors/CSS the editor gives a
+  // slide (.proj-page > .ProseMirror > section.proj-slide); it is scaled uniformly to fit.
+  const SLIDE_W = 960;
+  const SLIDE_H = 540;
   function fitPresentSlide() {
-    const slide = presentFrame.firstElementChild;
-    if (!slide || !presentStage) return;
-    const pad = 16;
-    const sw = Math.max(1, presentStage.clientWidth - pad * 2);
-    const sh = Math.max(1, presentStage.clientHeight - pad * 2);
-    const natW = 1600;
-    const natH = 900;
-    const scale = Math.min(sw / natW, sh / natH);
-    slide.style.width = natW + 'px';
-    slide.style.height = natH + 'px';
-    slide.style.maxWidth = 'none';
-    slide.style.maxHeight = 'none';
-    slide.style.transform = 'scale(' + scale + ')';
-    slide.style.transformOrigin = 'center center';
+    const canvas = presentFrame.firstElementChild;
+    if (!canvas || !presentStage) return;
+    const sw = Math.max(1, presentStage.clientWidth);
+    const sh = Math.max(1, presentStage.clientHeight);
+    const scale = Math.min(sw / SLIDE_W, sh / SLIDE_H);
+    canvas.style.width = SLIDE_W + 'px';
+    canvas.style.height = SLIDE_H + 'px';
+    canvas.style.transform = 'scale(' + scale + ')';
+    canvas.style.transformOrigin = 'center center';
   }
 
   function applyPresent(index) {
@@ -1626,7 +1669,8 @@ export async function mount(view, params) {
     const clone = src.cloneNode(true);
     clone.classList.add('is-current', 'proj-present-slide');
     clone.removeAttribute('contenteditable');
-    presentFrame.replaceChildren(clone);
+    const canvas = h('div', { class: 'proj-page proj-present-canvas' }, h('div', { class: 'ProseMirror proj-doc' }, clone));
+    presentFrame.replaceChildren(canvas);
     presentStage.dataset.slideTheme = (app && app.dataset && app.dataset.slideTheme) || (currentFile && currentFile.theme) || 'light';
     requestAnimationFrame(fitPresentSlide);
     presentHud.replaceChildren(

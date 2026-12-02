@@ -1,6 +1,6 @@
 import { asWorkbook, gridRange, parseA1Range } from './sheet-book.js';
 import { Chart, BarController, BarElement, LineController, LineElement, PointElement, ArcElement, CategoryScale, LinearScale, Filler, Legend, Title, Tooltip } from 'chart.js';
-import { CHART_THEMES, chartData } from './sheet-charts.js';
+import { CHART_THEMES, chartData, chartSignature } from './sheet-charts.js';
 
 let registered = false;
 function ensureChart() {
@@ -24,6 +24,43 @@ function tipFor(raw) {
   if (!s) return '';
   if (s.startsWith('=')) return s;
   return s;
+}
+
+function embedChartType(chart) {
+  return chart.type === 'bar' ? 'bar' : (chart.type === 'area' ? 'line' : (chart.type === 'column' ? 'bar' : chart.type || 'bar'));
+}
+
+/** What the embed shows, as a string: equal signature = skip the repaint. */
+export function embedSignature(book, attrs, meta = {}) {
+  if (!book) return 'x:' + (meta.status || '');
+  const sheet = findSheet(book, attrs && attrs.sheetId);
+  if (!sheet) return 'x:nosheet';
+  const mode = (attrs && attrs.mode) || (attrs && attrs.chartId ? 'chart' : 'range');
+  if (mode === 'chart') {
+    const chart = (sheet.charts || []).find((c) => c.id === attrs.chartId);
+    if (!chart) return 'x:nochart';
+    const cfg = chartData(sheet, chart);
+    return 'c:' + chartSignature(chart, cfg) + (meta.fileTitle || '') + sheet.name;
+  }
+  return 't:' + JSON.stringify([attrs, sheet.name, meta.fileTitle || '', sheet.data, sheet.styles || null]);
+}
+
+/** Mutate an existing embedded chart in place; false when a full re-render is needed. */
+export function updateEmbedChart(chartInst, book, attrs) {
+  try {
+    const sheet = findSheet(book, attrs && attrs.sheetId);
+    const chart = sheet && (sheet.charts || []).find((c) => c.id === attrs.chartId);
+    if (!chart || !chartInst || !chartInst.config) return false;
+    if (chartInst.config.type !== embedChartType(chart)) return false;
+    const cfg = chartData(sheet, chart);
+    chartInst.data.labels = cfg.labels;
+    chartInst.data.datasets = cfg.datasets;
+    chartInst.options.plugins.legend.display = chart.legend !== false;
+    chartInst.options.plugins.title.display = !!chart.title;
+    chartInst.options.plugins.title.text = chart.title || '';
+    chartInst.update('none');
+    return true;
+  } catch (_) { return false; }
 }
 
 export function renderSheetEmbed(el, { book, attrs, status, fileTitle, onOpen, canOpen }) {

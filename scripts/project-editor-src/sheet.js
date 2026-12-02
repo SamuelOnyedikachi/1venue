@@ -1,3 +1,5 @@
+import { planBorders, applyPlan, SIDES } from './sheet-borders.js';
+import { isCurrencyFormat, currencyOf, currencyMask, toCurrencyFormat, currencyOptions } from './sheet-currency.js';
 import { MAX_ROWS, MAX_COLS, MIN_ROWS, capGrid, parseCsv, toCsv, sheetToJson, sheetToText, compactSheetText } from './sheet-csv.js';
 import { createCollabProvider } from './collab-client.js';
 import { REF_COLORS, a1, rangeA1, parseRefs, insertRef, mirrorHtml } from './sheet-fx.js';
@@ -802,6 +804,13 @@ export async function createProjectSheet(element, opts = {}) {
     if (ydoc) ydoc.transact(() => writeWorkbookToY(ydoc, currentJson()));
   }
 
+  const maskProbe = (mask) => {
+    try { return !!(window.jSuites && window.jSuites.mask.render(1234.5, { mask }, true)); } catch (_) { return true; }
+  };
+  function resolveMask(mask) {
+    return isCurrencyFormat(mask) ? currencyMask(currencyOf(mask), undefined, maskProbe) : mask;
+  }
+
   function applyFormats() {
     if (!inst.options.columns) inst.options.columns = [];
     const colFmt = {};
@@ -817,9 +826,19 @@ export async function createProjectSheet(element, opts = {}) {
     if (formatStore.cols) Object.assign(colFmt, formatStore.cols);
     for (const [x, mask] of Object.entries(colFmt)) {
       const i = Number(x);
-      inst.options.columns[i] = Object.assign({}, inst.options.columns[i] || {}, { mask: mask || undefined });
+      inst.options.columns[i] = Object.assign({}, inst.options.columns[i] || {}, { mask: resolveMask(mask) || undefined });
     }
     try { if (inst.updateTable) inst.updateTable(); } catch (_) {}
+  }
+
+  // jspreadsheet's setStyle(cell, key, value) ignores an empty value (it falls through to the
+  // object form), so a border can never be cleared that way. Clearing uses the object form.
+  function paintBorderSide(name, side, css) {
+    const key = 'border-' + side;
+    try {
+      if (css) inst.setStyle(name, key, css, true);
+      else inst.setStyle({ [name]: key + ':' }, null, null, true);
+    } catch (_) {}
   }
 
   function applyWrapAndBorders() {
@@ -830,7 +849,7 @@ export async function createProjectSheet(element, opts = {}) {
       for (const side of ['top', 'bottom', 'left', 'right']) {
         const spec = sides && sides[side];
         const css = spec && (spec.style || (spec.w ? `${spec.w}px solid ${spec.color || '#111827'}` : ''));
-        try { inst.setStyle(name, 'border-' + side, css || ''); } catch (_) {}
+        paintBorderSide(name, side, css || '');
       }
     }
   }
@@ -1097,6 +1116,10 @@ export async function createProjectSheet(element, opts = {}) {
     persistMeta();
   }
 
+  function setCurrencyFormat(code) {
+    return setNumberFormat(code ? toCurrencyFormat(code) : '');
+  }
+
   function isWrapped(name) {
     if (name && wrapStore[name] != null) return !!wrapStore[name];
     if (!name) {
@@ -1121,50 +1144,21 @@ export async function createProjectSheet(element, opts = {}) {
     return next;
   }
 
-  function thicknessCss(width) {
-    const w = width === 'thick' ? 3 : width === 'medium' ? 2 : 1;
-    return w;
-  }
-
   function setBorders({ mode = 'all', color = '#111827', width = 'thin' } = {}) {
     if (!canEdit) return;
     const cells = selectedCells();
     if (!cells.length) return;
-    const px = thicknessCss(width);
-    const css = mode === 'none' || !color ? '' : `${px}px solid ${color}`;
-    const xs = cells.map((c) => c.x), ys = cells.map((c) => c.y);
-    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-    const sideOn = (c, side) => {
-      if (mode === 'none') return false;
-      if (mode === 'all') return true;
-      if (mode === side) return true;
-      if (mode === 'outer') {
-        if (side === 'left') return c.x === x0;
-        if (side === 'right') return c.x === x1;
-        if (side === 'top') return c.y === y0;
-        if (side === 'bottom') return c.y === y1;
+    const rows = (inst.options.data || []).length;
+    const cols = rows ? inst.options.data[0].length : 0;
+    const plan = planBorders({ mode, cells, color: color || '#111827', width, maxX: cols - 1, maxY: rows - 1 });
+    const touched = applyPlan(borderStore, plan, (x, y) => colName(x, y));
+    for (const name of touched) {
+      const cur = borderStore[name] || {};
+      for (const side of SIDES) {
+        const css = cur[side] ? cur[side].style : '';
+        // force=true: never let jspreadsheet's "same value toggles off" rule swallow an update
+        paintBorderSide(name, side, css || '');
       }
-      if (mode === 'inner') {
-        if (side === 'left') return c.x !== x0;
-        if (side === 'right') return c.x !== x1;
-        if (side === 'top') return c.y !== y0;
-        if (side === 'bottom') return c.y !== y1;
-      }
-      return false;
-    };
-    for (const c of cells) {
-      const current = Object.assign({}, borderStore[c.name] || {});
-      for (const side of ['top', 'bottom', 'left', 'right']) {
-        if (mode === 'none') {
-          delete current[side];
-          try { inst.setStyle(c.name, 'border-' + side, ''); } catch (_) {}
-        } else if (sideOn(c, side)) {
-          current[side] = { w: px, color, style: css };
-          try { inst.setStyle(c.name, 'border-' + side, css); } catch (_) {}
-        }
-      }
-      if (Object.keys(current).length) borderStore[c.name] = current;
-      else delete borderStore[c.name];
     }
     persistMeta();
   }
@@ -1399,6 +1393,8 @@ export async function createProjectSheet(element, opts = {}) {
     toggleStyle,
     mergeSelected,
     setBorder,
+    setCurrencyFormat,
+    currencyOptions: (defaultCode) => currencyOptions(undefined, defaultCode),
     setBorders,
     setWrap,
     isWrapped,

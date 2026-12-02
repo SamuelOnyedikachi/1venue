@@ -12813,6 +12813,7 @@ tr.proj-page-thead-repeat td {
   overflow: hidden;
 }
 .proj-slide[data-bg] { background: attr(data-bg); }
+.proj-slide[data-layout="free"] { container-type: size; position: relative; padding: 0; overflow: hidden; }
 .proj-slide [data-type="slide-box"] {
   position: absolute;
   box-sizing: border-box;
@@ -12821,12 +12822,31 @@ tr.proj-page-thead-repeat td {
 }
 .proj-slide img[data-type="slide-box"] { object-fit: contain; }
 
+.proj-border-menu { --bc: #111827; --bw: 1.4; min-width: 200px; }
+.proj-border-menu .menu-ico { display: inline-flex; width: 20px; height: 20px; flex: 0 0 20px; }
+.proj-border-menu .bi { display: block; }
+.proj-border-menu .bi-f { fill: none; stroke: #cbd5e1; stroke-width: 1; stroke-dasharray: 1.6 1.6; }
+.proj-border-menu .bi-h { fill: none; stroke: var(--bc); stroke-width: var(--bw); stroke-linecap: square; }
 .proj-border-head {
   display: flex;
   align-items: center;
   gap: .45rem;
-  padding: .35rem .55rem .45rem;
+  padding: .4rem .55rem .5rem;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: .2rem;
+  font-family: Inter, var(--font), sans-serif;
 }
+.proj-border-lab { font-size: .72rem; font-weight: 600; color: var(--muted); }
+.proj-border-head .proj-color-well { width: 28px; height: 28px; border: 1px solid #cbd5e1; border-radius: 7px; box-shadow: 0 1px 0 rgba(15,23,42,.04); }
+.proj-border-head .proj-color-well:hover { border-color: #94a3b8; }
+.proj-border-head .proj-color-well,
+.proj-border-menu .proj-border-head button.proj-color-well {
+  background:
+    linear-gradient(var(--swatch, transparent), var(--swatch, transparent)),
+    repeating-conic-gradient(#e5e7eb 0 25%, #fff 0 50%) 0 0 / 8px 8px;
+  width: 28px; height: 28px; flex: 0 0 28px; display: inline-block; padding: 0;
+}
+.proj-border-head .proj-select { flex: 1; min-width: 0; height: 28px; font-size: .78rem; }
 .proj-border-head input[type="color"] { width: 26px; height: 26px; padding: 0; border: 0; background: none; }
 
 
@@ -13306,16 +13326,28 @@ tr.proj-page-thead-repeat td {
   height: 100%;
   overflow: hidden;
 }
-.proj-present-stage .proj-slide,
+.proj-present-canvas {
+  flex: 0 0 auto;
+  width: 960px;
+  height: 540px;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+}
+.proj-present-canvas .ProseMirror,
+.proj-present-canvas .proj-doc { min-height: 0; height: 100%; }
+/* Same box the editor gives a slide, at the fixed canvas size: layout rules such as
+   [data-layout="title"] (flex centring) are no longer overridden. */
 .proj-present-stage .proj-present-slide {
-  display: block !important;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
   margin: 0;
   border-radius: 0;
   box-shadow: none;
-  flex: 0 0 auto;
-  background: #fff;
-  color: #111;
-  box-sizing: border-box;
 }
 .proj-present-stage[data-slide-theme="dark"] .proj-slide,
 .proj-present-stage[data-slide-theme="dark"] .proj-present-slide { background: #0f172a; color: #f8fafc; }
@@ -13387,6 +13419,14 @@ body.proj-presenting .command-bar { display: none !important; }
 @media (pointer: coarse) {
   .proj-sheet-host .jexcel_content { --sb-size: 14px; }
 }
+
+/* v107 — currency picker */
+.proj-cur-menu { min-width: 240px; max-height: min(70vh, 420px); overflow: auto; }
+.proj-cur-menu .menu-ico { display: inline-flex; width: 28px; flex: 0 0 28px; justify-content: center; }
+.proj-cur-menu .cur-sym { font: 600 .82rem/1 Inter, var(--font), sans-serif; color: var(--text); }
+.proj-cur-head { padding: .4rem .5rem .45rem; position: sticky; top: 0; background: var(--s1, #fff); z-index: 1; }
+.proj-cur-search { width: 100%; height: 30px; font-size: .8rem; }
+.proj-cur-menu button[hidden] { display: none; }
 /* --- src/20-pages/sessions.css --- */
 /* Sessions list and an individual session: compact host-tools panels, transcript, AI cards. */
 .main.sess-view,
