@@ -38,6 +38,9 @@ export function normalizeSheet(raw = {}, fallbackName = 'Sheet1') {
 export function normalizeChart(c) {
   if (!c || typeof c !== 'object') return null;
   const type = ['bar', 'column', 'line', 'pie', 'doughnut', 'area'].includes(c.type) ? c.type : 'column';
+  const pin = c.pin === 'float' ? 'float' : 'cell';
+  const anchorCol = c.anchorCol != null ? Number(c.anchorCol) : (c.anchor && c.anchor.col != null ? Number(c.anchor.col) : null);
+  const anchorRow = c.anchorRow != null ? Number(c.anchorRow) : (c.anchor && c.anchor.row != null ? Number(c.anchor.row) : null);
   return {
     id: String(c.id || newChartId()),
     type,
@@ -50,6 +53,11 @@ export function normalizeChart(c) {
     legend: c.legend !== false,
     theme: String(c.theme || 'default'),
     switchRowsCols: !!c.switchRowsCols,
+    pin,
+    anchorCol: Number.isFinite(anchorCol) ? Math.max(0, Math.floor(anchorCol)) : null,
+    anchorRow: Number.isFinite(anchorRow) ? Math.max(0, Math.floor(anchorRow)) : null,
+    anchorDx: Number.isFinite(Number(c.anchorDx != null ? c.anchorDx : c.anchor && c.anchor.dx)) ? Number(c.anchorDx != null ? c.anchorDx : c.anchor.dx) : 0,
+    anchorDy: Number.isFinite(Number(c.anchorDy != null ? c.anchorDy : c.anchor && c.anchor.dy)) ? Number(c.anchorDy != null ? c.anchorDy : c.anchor.dy) : 0,
   };
 }
 

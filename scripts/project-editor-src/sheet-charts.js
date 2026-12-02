@@ -1,5 +1,6 @@
 import { Chart, BarController, BarElement, LineController, LineElement, PointElement, ArcElement, CategoryScale, LinearScale, Filler, Legend, Title, Tooltip } from 'chart.js';
 import { gridRange, normalizeChart, newChartId, parseA1Range } from './sheet-book.js';
+import { anchorFromOffset, offsetFromAnchor } from './sheet-chart-pin.js';
 
 Chart.register(BarController, BarElement, LineController, LineElement, PointElement, ArcElement, CategoryScale, LinearScale, Filler, Legend, Title, Tooltip);
 
@@ -58,15 +59,71 @@ function chartJsType(type) {
   return 'line';
 }
 
+function measureEdges(host) {
+  if (!host) return null;
+  const cells = host.querySelectorAll('td[data-x][data-y]');
+  if (!cells.length) return null;
+  const hostRect = host.getBoundingClientRect();
+  const colLeft = new Map();
+  const colRight = new Map();
+  const rowTop = new Map();
+  const rowBottom = new Map();
+  let maxCol = 0, maxRow = 0;
+  for (const td of cells) {
+    const c = Number(td.getAttribute('data-x'));
+    const r = Number(td.getAttribute('data-y'));
+    if (!Number.isFinite(c) || !Number.isFinite(r)) continue;
+    maxCol = Math.max(maxCol, c);
+    maxRow = Math.max(maxRow, r);
+    const rec = td.getBoundingClientRect();
+    const left = rec.left - hostRect.left;
+    const top = rec.top - hostRect.top;
+    if (!colLeft.has(c)) { colLeft.set(c, left); colRight.set(c, rec.right - hostRect.left); }
+    if (!rowTop.has(r)) { rowTop.set(r, top); rowBottom.set(r, rec.bottom - hostRect.top); }
+  }
+  const colEdges = [];
+  for (let i = 0; i <= maxCol; i++) colEdges[i] = colLeft.has(i) ? colLeft.get(i) : (colEdges[i - 1] || 0);
+  colEdges[maxCol + 1] = colRight.has(maxCol) ? colRight.get(maxCol) : (colEdges[maxCol] || 0) + 80;
+  const rowEdges = [];
+  for (let i = 0; i <= maxRow; i++) rowEdges[i] = rowTop.has(i) ? rowTop.get(i) : (rowEdges[i - 1] || 0);
+  rowEdges[maxRow + 1] = rowBottom.has(maxRow) ? rowBottom.get(maxRow) : (rowEdges[maxRow] || 0) + 24;
+  return { colEdges, rowEdges };
+}
+
+function pinAnchor(model) {
+  return { col: model.anchorCol, row: model.anchorRow, dx: model.anchorDx, dy: model.anchorDy };
+}
+
+function applyAnchor(model, anchor) {
+  model.anchorCol = anchor.col;
+  model.anchorRow = anchor.row;
+  model.anchorDx = anchor.dx;
+  model.anchorDy = anchor.dy;
+}
+
 export function mountChartLayer(host, { getSheet, canEdit, onChange, overlayHost }) {
   const layer = document.createElement('div');
   layer.className = 'proj-chart-layer';
   host.append(layer);
   const charts = new Map();
+  let scroller = null;
+
+  const onScrollOrResize = () => {
+    for (const rec of charts.values()) layout(rec);
+  };
+
+  const bindScroll = () => {
+    const next = host.querySelector('.jexcel_content') || host.querySelector('.jexcel_container') || null;
+    if (next === scroller) return;
+    if (scroller) scroller.removeEventListener('scroll', onScrollOrResize);
+    scroller = next;
+    if (scroller) scroller.addEventListener('scroll', onScrollOrResize, { passive: true });
+  };
 
   const sync = () => {
     const sheet = getSheet() || { data: [], charts: [] };
     const seen = new Set();
+    bindScroll();
     for (const raw of sheet.charts || []) {
       const c = normalizeChart(raw);
       if (!c) continue;
@@ -88,48 +145,56 @@ export function mountChartLayer(host, { getSheet, canEdit, onChange, overlayHost
 
   function createCard(model) {
     const el = document.createElement('div');
-    el.className = 'proj-chart';
+    el.className = 'proj-chart' + (canEdit ? '' : ' is-readonly');
     el.dataset.id = model.id;
     const head = document.createElement('div');
     head.className = 'proj-chart-head';
     const title = document.createElement('span');
     title.className = 'proj-chart-title';
-    const actions = document.createElement('div');
-    actions.className = 'proj-chart-actions';
-    const gear = document.createElement('button');
-    gear.type = 'button';
-    gear.className = 'icon-btn sm';
-    gear.setAttribute('data-tip', 'Chart settings');
-    gear.setAttribute('aria-label', 'Chart settings');
-    gear.textContent = '⚙';
-    const trash = document.createElement('button');
-    trash.type = 'button';
-    trash.className = 'icon-btn sm';
-    trash.setAttribute('data-tip', 'Delete chart');
-    trash.setAttribute('aria-label', 'Delete chart');
-    trash.textContent = '✕';
-    actions.append(gear, trash);
-    head.append(title, actions);
-    const canvas = document.createElement('canvas');
-    el.append(head, canvas);
-    const handle = document.createElement('div');
-    handle.className = 'proj-chart-resize';
-    el.append(handle);
-    const rec = { el, canvas, title, model, chart: null };
-
-    gear.onclick = (e) => { e.stopPropagation(); if (canEdit) openSettings(rec); };
-    trash.onclick = (e) => { e.stopPropagation(); if (canEdit) remove(rec.model.id); };
+    head.append(title);
+    const rec = { el, canvas: null, title, model, chart: null, handle: null };
 
     if (canEdit) {
+      const actions = document.createElement('div');
+      actions.className = 'proj-chart-actions';
+      const gear = document.createElement('button');
+      gear.type = 'button';
+      gear.className = 'icon-btn sm';
+      gear.setAttribute('data-tip', 'Chart settings');
+      gear.setAttribute('aria-label', 'Chart settings');
+      gear.textContent = '⚙';
+      const trash = document.createElement('button');
+      trash.type = 'button';
+      trash.className = 'icon-btn sm';
+      trash.setAttribute('data-tip', 'Delete chart');
+      trash.setAttribute('aria-label', 'Delete chart');
+      trash.textContent = '✕';
+      actions.append(gear, trash);
+      head.append(actions);
+      gear.onclick = (e) => { e.stopPropagation(); openSettings(rec); };
+      trash.onclick = (e) => { e.stopPropagation(); remove(rec.model.id); };
+    }
+
+    const canvas = document.createElement('canvas');
+    rec.canvas = canvas;
+    el.append(head, canvas);
+
+    if (canEdit) {
+      const handle = document.createElement('div');
+      handle.className = 'proj-chart-resize';
+      el.append(handle);
+      rec.handle = handle;
       let drag = null;
       head.addEventListener('pointerdown', (e) => {
         if (e.target.closest('button')) return;
-        drag = { kind: 'move', x: e.clientX, y: e.clientY, ox: rec.model.x, oy: rec.model.y };
+        drag = { kind: 'move', x: e.clientX, y: e.clientY, ox: rec.el.offsetLeft, oy: rec.el.offsetTop };
+        rec.dragging = true;
         head.setPointerCapture(e.pointerId);
       });
       handle.addEventListener('pointerdown', (e) => {
         e.stopPropagation();
         drag = { kind: 'resize', x: e.clientX, y: e.clientY, ow: rec.model.w, oh: rec.model.h };
+        rec.dragging = true;
         handle.setPointerCapture(e.pointerId);
       });
       const onMove = (e) => {
@@ -144,7 +209,17 @@ export function mountChartLayer(host, { getSheet, canEdit, onChange, overlayHost
         }
         layout(rec);
       };
-      const onUp = () => { if (!drag) return; drag = null; emit(); };
+      const onUp = () => {
+        if (!drag) return;
+        const was = drag.kind;
+        drag = null;
+        rec.dragging = false;
+        if (was === 'move' && rec.model.pin !== 'float') {
+          const edges = measureEdges(host);
+          if (edges) applyAnchor(rec.model, anchorFromOffset(rec.model.x, rec.model.y, edges.colEdges, edges.rowEdges));
+        }
+        emit();
+      };
       el.addEventListener('pointermove', onMove);
       el.addEventListener('pointerup', onUp);
       el.addEventListener('pointercancel', onUp);
@@ -153,6 +228,15 @@ export function mountChartLayer(host, { getSheet, canEdit, onChange, overlayHost
   }
 
   function layout(rec) {
+    const edges = rec.dragging ? null : measureEdges(host);
+    if (!rec.dragging && rec.model.pin !== 'float' && edges) {
+      if (rec.model.anchorCol == null || rec.model.anchorRow == null) {
+        applyAnchor(rec.model, anchorFromOffset(rec.model.x, rec.model.y, edges.colEdges, edges.rowEdges));
+      }
+      const pos = offsetFromAnchor(pinAnchor(rec.model), edges.colEdges, edges.rowEdges);
+      rec.model.x = Math.max(0, pos.x);
+      rec.model.y = Math.max(0, pos.y);
+    }
     rec.el.style.left = rec.model.x + 'px';
     rec.el.style.top = rec.model.y + 'px';
     rec.el.style.width = rec.model.w + 'px';
@@ -224,6 +308,15 @@ export function mountChartLayer(host, { getSheet, canEdit, onChange, overlayHost
     for (const t of Object.keys(CHART_THEMES)) {
       const o = document.createElement('option'); o.value = t; o.textContent = t[0].toUpperCase() + t.slice(1); if (t === rec.model.theme) o.selected = true; theme.append(o);
     }
+    const pin = document.createElement('select');
+    pin.className = 'proj-select';
+    pin.setAttribute('aria-label', 'Placement');
+    for (const [v, l] of [['cell', 'Pin to cells'], ['float', 'Float']]) {
+      const o = document.createElement('option'); o.value = v; o.textContent = l; if ((rec.model.pin || 'cell') === v) o.selected = true; pin.append(o);
+    }
+    const pinLab = document.createElement('label');
+    pinLab.className = 'col';
+    pinLab.append('Placement', pin);
     const legend = document.createElement('label');
     legend.className = 'row gap-s';
     legend.innerHTML = `<input type="checkbox"${rec.model.legend !== false ? ' checked' : ''}/> Legend`;
@@ -232,7 +325,7 @@ export function mountChartLayer(host, { getSheet, canEdit, onChange, overlayHost
     swap.innerHTML = `<input type="checkbox"${rec.model.switchRowsCols ? ' checked' : ''}/> Switch rows / columns`;
     const save = document.createElement('button');
     save.className = 'btn primary'; save.type = 'button'; save.textContent = 'Update';
-    body.append(title, range, type, theme, legend, swap, save);
+    body.append(title, range, type, theme, pinLab, legend, swap, save);
     box.append(body);
     const close = () => { scrim.remove(); box.remove(); };
     box.querySelector('.icon-btn').onclick = close;
@@ -244,6 +337,13 @@ export function mountChartLayer(host, { getSheet, canEdit, onChange, overlayHost
       rec.model.theme = theme.value;
       rec.model.legend = legend.querySelector('input').checked;
       rec.model.switchRowsCols = swap.querySelector('input').checked;
+      rec.model.pin = pin.value === 'float' ? 'float' : 'cell';
+      rec.model.x = rec.el.offsetLeft;
+      rec.model.y = rec.el.offsetTop;
+      if (rec.model.pin === 'cell') {
+        const edges = measureEdges(host);
+        if (edges) applyAnchor(rec.model, anchorFromOffset(rec.model.x, rec.model.y, edges.colEdges, edges.rowEdges));
+      }
       layout(rec);
       draw(rec, getSheet());
       emit();
@@ -253,11 +353,15 @@ export function mountChartLayer(host, { getSheet, canEdit, onChange, overlayHost
   }
 
   const add = (partial) => {
-    const c = normalizeChart({ id: newChartId(), type: 'column', range: 'A1:B5', ...partial });
+    const c = normalizeChart({ id: newChartId(), type: 'column', range: 'A1:B5', pin: 'cell', ...partial });
     const rec = createCard(c);
     rec.model = c;
     charts.set(c.id, rec);
     layer.append(rec.el);
+    const edges = measureEdges(host);
+    if (c.pin !== 'float' && edges && (c.anchorCol == null || c.anchorRow == null)) {
+      applyAnchor(c, anchorFromOffset(c.x, c.y, edges.colEdges, edges.rowEdges));
+    }
     layout(rec);
     draw(rec, getSheet());
     emit();
@@ -265,13 +369,17 @@ export function mountChartLayer(host, { getSheet, canEdit, onChange, overlayHost
   };
 
   const destroy = () => {
+    window.removeEventListener('resize', onScrollOrResize);
+    if (scroller) scroller.removeEventListener('scroll', onScrollOrResize);
     for (const rec of charts.values()) { try { rec.chart.destroy(); } catch (_) {} rec.el.remove(); }
     charts.clear();
     layer.remove();
   };
 
+  window.addEventListener('resize', onScrollOrResize);
+  bindScroll();
   sync();
-  return { sync, add, destroy, layer };
+  return { sync, add, destroy, layer, relayout: onScrollOrResize };
 }
 
-export { chartData, parseA1Range };
+export { chartData, parseA1Range, anchorFromOffset, offsetFromAnchor };

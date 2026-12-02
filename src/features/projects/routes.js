@@ -75,13 +75,17 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
   }
 
   route('GET', '/api/projects', async (ctx) => {
-    const u = await requireUser(ctx.req, ctx.res);
-    const ent = await plans.entitlements(u.id);
-    const cap = Number(ent.limits.projects || 0);
-    const owned = await data.countOwned(u.id);
+    const u = await getAuthUser(ctx.req, ctx.res);
     const q = ctx.url.searchParams.get('q') || '';
     const filter = ctx.url.searchParams.get('filter') || 'all';
     const sort = ctx.url.searchParams.get('sort') || 'updated';
+    if (!u) {
+      const projects = await data.listProjects(null, { q, filter, sort });
+      return { projects, owned: 0, cap: 0, remaining: null, filter, sort, q, guest: true };
+    }
+    const ent = await plans.entitlements(u.id);
+    const cap = Number(ent.limits.projects || 0);
+    const owned = await data.countOwned(u.id);
     const projects = await data.listProjects(u.id, { q, filter, sort });
     return { projects, owned, cap, remaining: cap > 0 ? Math.max(0, cap - owned) : null, filter, sort, q };
   });
@@ -176,8 +180,7 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     const pending = ctxp.user && !ctxp.member && ctxp.project.visibility === 'public'
       ? await data.pendingRequest(ctxp.project.id, ctxp.user.id)
       : null;
-    const diff = data.uncommittedDiff(snap, head, { kind: file && file.kind });
-    return {
+    const payload = {
       project: ctxp.project,
       files: fileList,
       file,
@@ -185,11 +188,15 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
       canEdit: ctxp.canEdit,
       canManage: ctxp.canManage,
       latestCommit: head ? data.shapeCommit(head, { includeText: true }) : null,
-      uncommitted: { additions: diff.additions, deletions: diff.deletions, changes: diff.changes },
       comments,
       joinRequested: !!(pending && pending.status === 'pending'),
       meetingShare: ctxp.meetingShare ? shapeShare(ctxp.meetingShare, file ? await files.getFile(ctxp.project.id, ctxp.meetingShare.file_id) : null) : null,
     };
+    if (ctxp.canEdit) {
+      const diff = data.uncommittedDiff(snap, head, { kind: file && file.kind });
+      payload.uncommitted = { additions: diff.additions, deletions: diff.deletions, changes: diff.changes };
+    }
+    return payload;
   });
 
   route('PATCH', '/api/projects/([^/]+)', async (ctx, [id]) => {
@@ -451,8 +458,12 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     const limit = Number(ctx.url.searchParams.get('limit')) || 200;
     const commits = await data.listCommits(ctxp.project.id, { limit, q: qstr, fileId: file && file.id });
     const head = await data.latestCommit(ctxp.project.id, file && file.id);
-    const uncommitted = data.uncommittedDiff(snapOf(file, ctxp.row), head, { kind: file && file.kind });
-    return { commits, uncommitted: { additions: uncommitted.additions, deletions: uncommitted.deletions, changes: uncommitted.changes } };
+    const out = { commits };
+    if (ctxp.canEdit) {
+      const uncommitted = data.uncommittedDiff(snapOf(file, ctxp.row), head, { kind: file && file.kind });
+      out.uncommitted = { additions: uncommitted.additions, deletions: uncommitted.deletions, changes: uncommitted.changes };
+    }
+    return out;
   });
 
   route('POST', '/api/projects/([^/]+)/commits', async (ctx, [id]) => {
@@ -478,6 +489,7 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
 
   route('GET', '/api/projects/([^/]+)/uncommitted', async (ctx, [id]) => {
     const ctxp = await load(ctx, id);
+    if (!ctxp.canEdit) throw httpError(403, 'Editors only');
     const file = await currentFile(ctx, ctxp);
     const head = await data.latestCommit(ctxp.project.id, file && file.id);
     const d = data.uncommittedDiff(snapOf(file, ctxp.row), head, { kind: file && file.kind });
@@ -489,6 +501,8 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     const fromRef = ctx.url.searchParams.get('from') || ctx.url.searchParams.get('a');
     const toRef = ctx.url.searchParams.get('to') || ctx.url.searchParams.get('b');
     if (!fromRef || !toRef) throw httpError(400, 'Choose two versions to compare');
+    const working = /^(working|working-copy|working_copy|uncommitted)$/i;
+    if ((working.test(fromRef) || working.test(toRef)) && !ctxp.canEdit) throw httpError(403, 'Editors only');
     const file = await currentFile(ctx, ctxp);
     const a = await data.resolveCompareRef(ctxp.project.id, fromRef, file && file.id);
     const b = await data.resolveCompareRef(ctxp.project.id, toRef, file && file.id);

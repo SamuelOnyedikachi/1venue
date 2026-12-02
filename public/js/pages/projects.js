@@ -2,7 +2,7 @@
 import { icon } from '../icons.js';
 import { h, api, toast, toastErr, timeAgo, avatar, sheet, frag, debounce } from '../ui.js';
 import { empty } from '../components.js';
-import { navigate, requireLogin, setPageTitle } from '../app.js';
+import { navigate, requireLogin, setPageTitle, state, goLogin } from '../app.js';
 import { filterBar } from './discover.js';
 
 const FILTERS = [
@@ -16,15 +16,65 @@ const SORTS = [
   ['newest', 'Newest', 'sparkle'],
 ];
 
-function visBadge(v) {
-  return h('span', { class: `proj-vis${v === 'public' ? ' public' : ''}` }, v === 'public' ? 'Public' : 'Private');
+function visIcon(v) {
+  const pub = v === 'public';
+  return h('span', {
+    class: 'proj-vis-icon' + (pub ? ' is-public' : ' is-private'),
+    'data-tip': pub ? 'Public' : 'Private',
+    'aria-label': pub ? 'Public' : 'Private',
+  }, frag(icon(pub ? 'globe' : 'lock', { size: 14 })));
 }
 
-function roleLabel(role) {
-  if (role === 'owner') return 'Owner';
-  if (role === 'editor') return 'Editor';
-  if (role === 'viewer') return 'Viewer';
-  return '';
+function visBadge(v) {
+  return visIcon(v);
+}
+
+function roleTag(role) {
+  if (role === 'owner' || role === 'editor') return h('span', { class: 'proj-card-edit' }, 'Edit');
+  return null;
+}
+
+function linesFromPreview(text) {
+  return String(text || '')
+    .split(/\r?\n/)
+    .map((l) => l.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .slice(0, 6);
+}
+
+function thumbPreview(p) {
+  const preview = p.preview || {};
+  const kind = preview.kind || 'doc';
+  const title = preview.title || p.title || '';
+  const raw = preview.text || p.excerpt || p.description || '';
+  const wrap = h('div', { class: 'proj-card-thumb kind-' + kind, 'aria-hidden': 'true' });
+  const surface = h('div', { class: 'proj-thumb-surface' });
+  if (kind === 'sheet') {
+    const rows = raw.split(/\r?\n/).filter((l) => l.trim()).slice(0, 5).map((line) => line.split(/\t|,/).slice(0, 4));
+    const table = h('div', { class: 'proj-thumb-grid' });
+    (rows.length ? rows : [['', ''], ['', '']]).forEach((row) => {
+      const tr = h('div', { class: 'proj-thumb-row' });
+      row.forEach((cell) => tr.append(h('span', null, String(cell || '').slice(0, 14))));
+      table.append(tr);
+    });
+    surface.append(table);
+  } else if (kind === 'slides') {
+    surface.append(
+      h('div', { class: 'proj-thumb-slide' },
+        title ? h('strong', null, title) : null,
+        raw ? h('span', null, String(raw).slice(0, 80)) : null,
+      ),
+    );
+  } else {
+    surface.append(
+      h('div', { class: 'proj-thumb-doc' },
+        title ? h('strong', null, title) : null,
+        ...linesFromPreview(raw).map((l) => h('span', null, l)),
+      ),
+    );
+  }
+  wrap.append(surface);
+  return wrap;
 }
 
 function card(p) {
@@ -33,15 +83,19 @@ function card(p) {
     type: 'button',
     onclick: () => navigate(`/p/${p.slug}`),
   },
-    h('div', { class: 'row gap-s' }, visBadge(p.visibility), roleLabel(p.role) ? h('span', { class: 'tiny muted' }, roleLabel(p.role)) : null),
-    h('h3', null, p.title || 'Untitled'),
-    (p.excerpt || p.description) ? h('p', null, p.excerpt || p.description) : null,
-    h('div', { class: 'proj-card-meta' },
-      avatar(p.ownerName, p.ownerAvatar, 'xs'),
-      h('span', null, p.ownerName || ''),
-      h('span', null, '·'),
-      h('span', null, p.updatedAt ? timeAgo(p.updatedAt) : ''),
+    h('div', { class: 'proj-card-body' },
+      h('h3', null, p.title || 'Untitled'),
+      (p.excerpt || p.description) ? h('p', null, p.excerpt || p.description) : null,
+      h('div', { class: 'proj-card-meta' },
+        avatar(p.ownerName, p.ownerAvatar, 'xs'),
+        h('span', { class: 'proj-card-owner' }, p.ownerName || p.ownerUsername || ''),
+        h('span', { class: 'proj-card-dot' }, '·'),
+        h('span', null, p.updatedAt ? timeAgo(p.updatedAt) : ''),
+        visIcon(p.visibility),
+        roleTag(p.role),
+      ),
     ),
+    thumbPreview(p),
   );
 }
 
@@ -80,8 +134,12 @@ function createSheet({ onCreated, remaining, cap }) {
   setTimeout(() => title.focus(), 50);
 }
 
-export async function mount(view, params = {}) {
+function startCreate({ remaining, cap, onCreated }) {
   if (!requireLogin()) return;
+  createSheet({ remaining, cap, onCreated });
+}
+
+export async function mount(view, params = {}) {
   setPageTitle('Projects');
   document.body.dataset.page = 'projects';
   view.className = 'main';
@@ -100,7 +158,7 @@ export async function mount(view, params = {}) {
     class: 'btn primary proj-new',
     type: 'button',
     html: icon('plus', { size: 16 }) + ' New project',
-    onclick: () => createSheet({ remaining, cap, onCreated: () => load() }),
+    onclick: () => startCreate({ remaining, cap, onCreated: () => load() }),
   });
   const filters = filterBar({
     fields: [
@@ -108,7 +166,13 @@ export async function mount(view, params = {}) {
       { key: 'sort', title: 'Recently updated', icon: 'history', options: SORTS, alwaysSet: true },
     ],
     values,
-    onChange: () => sync(),
+    onChange: () => {
+      if (!state.user && (values.filter === 'mine' || values.filter === 'shared')) {
+        goLogin('/projects?filter=' + values.filter);
+        return;
+      }
+      sync();
+    },
   });
 
   view.replaceChildren(
@@ -148,11 +212,12 @@ export async function mount(view, params = {}) {
       const list = r.projects || [];
       if (!list.length) {
         const searched = !!q || values.filter !== 'all';
+        const guest = !state.user;
         results.replaceChildren(empty(
           'fileText',
-          searched ? (q ? `Nothing matches “${q}”` : 'No projects here') : 'No projects yet',
-          searched ? 'Try another search or filter.' : 'Start a document, invite editors, and share it in a meeting.',
-          searched ? null : h('button', { class: 'btn primary', type: 'button', onclick: () => createSheet({ remaining, cap, onCreated: () => load() }) }, 'Create a project'),
+          searched ? (q ? `Nothing matches “${q}”` : 'No projects here') : (guest ? 'No public projects yet' : 'No projects yet'),
+          searched ? 'Try another search or filter.' : (guest ? 'Public projects will show up here. Sign in to create your own.' : 'Start a document, invite editors, and share it in a meeting.'),
+          searched ? null : h('button', { class: 'btn primary', type: 'button', onclick: () => startCreate({ remaining, cap, onCreated: () => load() }) }, guest ? 'Sign in to create' : 'Create a project'),
         ));
       } else {
         results.replaceChildren(h('div', { class: 'proj-grid' }, ...list.map(card)));
@@ -160,7 +225,7 @@ export async function mount(view, params = {}) {
     } catch (e) {
       if (my !== seq) return;
       toastErr(e);
-      results.replaceChildren(h('p', { class: 'muted' }, 'Could not load your projects.'));
+      results.replaceChildren(h('p', { class: 'muted' }, 'Could not load projects.'));
     }
   }
 

@@ -343,7 +343,8 @@ function attachRibbonGroups(wrap, bar, desk, sub, groups) {
     sub.replaceChildren();
   }
   function toggleGroup(key) {
-    if (!isEditorMobile()) return;
+    const g0 = groups[key];
+    if (!isEditorMobile() && !(g0 && g0.anyWidth)) return;
     if (openKey === key) { closeGroup(); return; }
     closeGroup();
     const g = groups[key];
@@ -360,7 +361,11 @@ function attachRibbonGroups(wrap, bar, desk, sub, groups) {
     if (g.btn) g.btn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); toggleGroup(key); });
   });
   const mq = window.matchMedia(EDITOR_MOBILE_MQ);
-  const onMq = () => { if (!mq.matches) closeGroup(); };
+  const onMq = () => {
+    if (mq.matches) return;
+    if (openKey && groups[openKey] && groups[openKey].anyWidth) return;
+    closeGroup();
+  };
   if (mq.addEventListener) mq.addEventListener('change', onMq);
   else if (mq.addListener) mq.addListener(onMq);
   wrap.closeGroups = closeGroup;
@@ -447,10 +452,10 @@ function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak,
 
   const presentBtn = slide ? h('button', {
     type: 'button',
-    class: 'btn primary sm proj-present-btn',
+    class: 'icon-btn proj-present-btn',
     'data-tip': 'Present',
     'aria-label': 'Present',
-    html: icon('presentation', { size: 16 }) + '<span>Present</span>',
+    html: icon('presentation', { size: 16 }),
     onclick: () => slide.onPresent && slide.onPresent(),
   }) : null;
 
@@ -482,7 +487,7 @@ function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak,
   ) : null;
 
   const mobileGroups = h('div', { class: 'rib-mobile' },
-    templatesBtn, textBtn, formatBtn, paraBtn, insertBtn, reviewBtn,
+    textBtn, formatBtn, paraBtn, insertBtn, reviewBtn,
     ...(slide ? [ribGroupBtn('presentation', 'Slide', () => {})] : []),
   );
   const slideBtn = slide ? mobileGroups.querySelector('[data-tip="Slide"]') : null;
@@ -500,12 +505,12 @@ function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak,
     reviewSlot, reviewTools,
   );
 
-  const bar = h('div', { class: 'proj-ribbon' }, undo, redo, mobileGroups, desk);
+  const bar = h('div', { class: 'proj-ribbon' }, undo, redo, templatesBtn, mobileGroups, desk);
   const sub = h('div', { class: 'proj-rib-sub', hidden: true, role: 'toolbar', 'aria-label': 'Tools' });
   const wrap = h('div', { class: 'proj-ribbon-wrap' }, bar, sub);
 
   const groups = {
-    templates: { btn: templatesBtn, label: 'Templates', content: buildTemplateStrip(kind, async (tpl) => {
+    templates: { btn: templatesBtn, label: 'Templates', anyWidth: true, content: buildTemplateStrip(kind, async (tpl) => {
       const mode = await templateApplyDialog(tpl, kind);
       if (mode && onTemplate) onTemplate(tpl, mode);
     }) },
@@ -650,7 +655,7 @@ function buildSheetRibbon(getApi, { canEdit, onTemplate }) {
   const formatBtn = ribGroupBtn('bold', 'Format', () => {});
   const alignBtn = ribGroupBtn('alignLeft', 'Align', () => {});
   const cellsBtn = ribGroupBtn('table', 'Cells', () => {});
-  const mobileGroups = h('div', { class: 'rib-mobile' }, templatesBtn, textBtn, formatBtn, alignBtn, cellsBtn);
+  const mobileGroups = h('div', { class: 'rib-mobile' }, textBtn, formatBtn, alignBtn, cellsBtn);
 
   const textSlot = h('span', { class: 'rib-slot', 'aria-hidden': 'true' });
   const formatSlot = h('span', { class: 'rib-slot', 'aria-hidden': 'true' });
@@ -663,7 +668,7 @@ function buildSheetRibbon(getApi, { canEdit, onTemplate }) {
     cellSlot, cellTools,
   );
 
-  const bar = h('div', { class: 'proj-ribbon' }, undo, redo, mobileGroups, desk);
+  const bar = h('div', { class: 'proj-ribbon' }, undo, redo, templatesBtn, mobileGroups, desk);
   const sub = h('div', { class: 'proj-rib-sub', hidden: true, role: 'toolbar', 'aria-label': 'Tools' });
   const fxName = h('span', { class: 'proj-fx-name', title: 'Active cell', 'aria-label': 'Active cell' }, 'A1');
   const fxMirror = h('div', { class: 'proj-fx-mirror', 'aria-hidden': 'true' });
@@ -673,7 +678,7 @@ function buildSheetRibbon(getApi, { canEdit, onTemplate }) {
   wrap.fx = { name: fxName, field: fxField, mirror: fxMirror };
 
   attachRibbonGroups(wrap, bar, desk, sub, {
-    templates: { btn: templatesBtn, label: 'Templates', content: buildTemplateStrip('sheet', async (tpl) => {
+    templates: { btn: templatesBtn, label: 'Templates', anyWidth: true, content: buildTemplateStrip('sheet', async (tpl) => {
       const mode = await templateApplyDialog(tpl, 'sheet');
       if (mode && onTemplate) onTemplate(tpl, mode);
     }) },
@@ -747,7 +752,7 @@ export async function mount(view, params) {
   document.body.classList.add('proj-open');
   let canEdit = !!data.canEdit;
   let canManage = !!data.canManage;
-  let uncommitted = data.uncommitted || { changes: 0 };
+  let uncommitted = canEdit ? (data.uncommitted || { changes: 0 }) : null;
   let members = data.members || [];
   let snapshot = { html: project.latestSnapshotHtml || (data.latestCommit && data.latestCommit.html) || '', text: project.latestSnapshotText || (data.latestCommit && data.latestCommit.text) || '' };
   let saveState = 'Saved';
@@ -828,7 +833,7 @@ export async function mount(view, params) {
     if (!canEdit) return;
     try {
       const r = await q('/snapshot', { method: 'POST', body: snapshot });
-      uncommitted = r.uncommitted || uncommitted;
+      if (canEdit && r.uncommitted) uncommitted = r.uncommitted;
       saveState = 'Saved';
       paintChrome();
     } catch (e) {
@@ -843,7 +848,16 @@ export async function mount(view, params) {
 
   function paintChrome() {
     chromeStatus.classList.toggle('err', saveState.startsWith('Could'));
-    chromeStatus.textContent = saveState;
+    chromeStatus.textContent = canEdit ? saveState : '';
+    if (!canEdit) {
+      uncommittedSlot.replaceChildren();
+      if (titleRow) titleRow.dataset.mode = 'saved';
+      titleStatus.replaceChildren();
+      titleStatus.className = 'proj-title-status';
+      titleStatus.removeAttribute('data-tip');
+      titleStatus.removeAttribute('aria-label');
+      return;
+    }
     uncommittedSlot.replaceChildren(uncommittedBtn(uncommitted, () => openCommitDialog()) || '');
     const n = uncommitted && uncommitted.changes;
     const isErr = saveState.startsWith('Could');
@@ -1693,16 +1707,20 @@ export async function mount(view, params) {
       layout.className = 'proj-select';
       theme.className = 'proj-select';
     }
+    if (!canEdit) {
+      slideBar.replaceChildren();
+      slideBar.hidden = true;
+      return;
+    }
     slideBar.replaceChildren(
-      canEdit ? ribBtn('plus', 'Add slide', () => edApi && edApi.insertSlide && edApi.insertSlide('title-body')) : null,
-      canEdit ? layout : null,
-      canEdit ? theme : null,
-      h('button', { class: 'icon-btn proj-present-btn' + (presenting ? '' : ' primary'), type: 'button', 'data-tip': presenting ? 'Exit present' : 'Present', 'aria-label': presenting ? 'Exit present' : 'Present', onclick: () => setPresenting(!presenting), html: icon(presenting ? 'x' : 'play', { size: 16 }) }),
+      ribBtn('plus', 'Add slide', () => edApi && edApi.insertSlide && edApi.insertSlide('title-body')),
+      layout,
+      theme,
+      h('button', { class: 'icon-btn proj-present-btn', type: 'button', 'data-tip': presenting ? 'Exit present' : 'Present', 'aria-label': presenting ? 'Exit present' : 'Present', onclick: () => setPresenting(!presenting), html: icon(presenting ? 'x' : 'play', { size: 16 }) }),
     );
     const mobTheme = ribbon && ribbon.querySelector && ribbon.querySelector('.proj-slide-theme');
     if (mobTheme) mobTheme.value = currentFile.theme || 'light';
     if (ribbon && ribbon.presentBtn) {
-      ribbon.presentBtn.classList.toggle('primary', !presenting);
       ribbon.presentBtn.setAttribute('data-tip', presenting ? 'Exit present' : 'Present');
       ribbon.presentBtn.setAttribute('aria-label', presenting ? 'Exit present' : 'Present');
     }
@@ -1728,7 +1746,7 @@ export async function mount(view, params) {
       currentFile = r.file;
       fileList = r.files || fileList;
       comments = r.comments || [];
-      uncommitted = r.uncommitted || { changes: 0 };
+      if (canEdit) uncommitted = r.uncommitted || { changes: 0 };
       snapshot = { html: (currentFile && currentFile.html) || '', text: (currentFile && currentFile.text) || '', json: (currentFile && currentFile.json) || '' };
     } catch (e) { toastErr(e); return; }
     app.dataset.kind = (currentFile && currentFile.kind) || 'doc';
@@ -1841,12 +1859,12 @@ export async function mount(view, params) {
     body.replaceChildren(h('p', { class: 'tiny muted' }, 'Loading…'));
     try {
       const r = await q('/commits?limit=500');
-      uncommitted = r.uncommitted || uncommitted;
+      if (canEdit && r.uncommitted) uncommitted = r.uncommitted;
       paintChrome();
-      const head = h('div', { class: 'proj-compare-bar' },
+      const head = canEdit ? h('div', { class: 'proj-compare-bar' },
         uncommittedBtn(uncommitted, () => openCommitDialog()) || h('span', { class: 'tiny muted' }, 'Working tree is clean'),
-        canEdit ? h('button', { class: 'btn sm primary', type: 'button', onclick: () => openCommitDialog() }, 'Commit') : null,
-      );
+        h('button', { class: 'btn sm primary', type: 'button', onclick: () => openCommitDialog() }, 'Commit'),
+      ) : null;
       if (openCommit && openCommit.compare) {
         const d = openCommit.compare;
         body.replaceChildren(
@@ -1887,7 +1905,7 @@ export async function mount(view, params) {
         return;
       }
       const commits = r.commits || [];
-      const specials = specialCompareOptions({ commits, uncommitted: r.uncommitted, user: state.user });
+      const specials = specialCompareOptions({ commits, uncommitted: canEdit ? r.uncommitted : null, user: state.user });
       const searchRemote = commits.length >= 500
         ? async (query) => {
             const res = await q(`/commits?limit=500&q=${encodeURIComponent(query)}`);
@@ -1969,7 +1987,7 @@ export async function mount(view, params) {
           ));
         }
       }
-      body.replaceChildren(head, compareBar, timeline);
+      body.replaceChildren(...[head, compareBar, timeline].filter(Boolean));
     } catch (e) { toastErr(e); }
   }
 
