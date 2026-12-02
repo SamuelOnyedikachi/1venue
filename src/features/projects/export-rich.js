@@ -430,9 +430,15 @@ async function svgPng(svg) {
 }
 const b64 = (buf, type = 'png') => `image/${type};base64,` + Buffer.from(buf).toString('base64');
 
+/** An absolutely positioned element (a free-layout slide box), at any nesting depth. */
+const isAbs = (n) => !!(n && n.attrs && (n.attrs['data-type'] === 'slide-box' || /position\s*:\s*absolute/i.test(n.attrs.style || '')));
+const BLOCKISH = new Set(['p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'blockquote', 'section', 'article', 'header', 'footer', 'figure', 'figcaption', 'dl', 'dt', 'dd', 'pre']);
+const hasText = (n) => n.text != null ? !!n.text.trim() : (n.children || []).some((c) => !isAbs(c) && hasText(c));
+
 function pptRuns(nodes, f) {
   const out = [];
   for (const n of nodes || []) {
+    if (n.text == null && isAbs(n)) continue;
     if (n.text != null) {
       const t = n.text.replace(/\s+/g, ' ');
       if (!t) continue;
@@ -455,6 +461,38 @@ function pptRuns(nodes, f) {
   return out;
 }
 
+/** Box content -> runs, with a paragraph break after each block child (div / p / li ...) so nothing runs together. */
+function boxRuns(nodes, f, bullet) {
+  const out = [];
+  const endPara = () => { if (out.length && !out[out.length - 1].options.breakLine) out[out.length - 1].options = { ...out[out.length - 1].options, breakLine: true }; };
+  for (const n of nodes || []) {
+    if (n.text == null && isAbs(n)) continue;
+    if (n.text == null && (n.name === 'ul' || n.name === 'ol')) {
+      const items = (n.children || []).filter((c) => c.name === 'li');
+      items.forEach((li, i) => {
+        const sub = boxRuns(li.children, runFmt(f, li), n.name === 'ol' ? `${i + 1}. ` : '• ');
+        if (sub.length) { endPara(); out.push(...sub); endPara(); }
+      });
+      continue;
+    }
+    if (n.text == null && n.name && BLOCKISH.has(n.name)) {
+      const sub = boxRuns(n.children, runFmt(f, n), '');
+      if (!sub.length) continue;
+      endPara();
+      out.push(...sub); endPara();
+      continue;
+    }
+    out.push(...pptRuns([n], f));
+  }
+  // Whitespace between block elements isn't content: drop it at paragraph starts and ends.
+  for (let i = out.length - 1; i >= 0; i--) {
+    const r = out[i];
+    if (r.text.trim() === '' && !r.options.breakLine && (i === 0 || out[i - 1].options.breakLine || i === out.length - 1)) out.splice(i, 1);
+  }
+  if (bullet && out.length) out.unshift({ text: bullet, options: { ...(out[0].options || {}), bold: false } });
+  return out;
+}
+
 async function slideFromSection(pres, sec, theme) {
   const slide = pres.addSlide();
   const a = sec.attrs || {};
@@ -470,11 +508,18 @@ async function slideFromSection(pres, sec, theme) {
     slide.background = { color: bgHex };
   } else slide.background = { color: T.bg };
   const layout = a['data-layout'] || 'title-body';
-  const boxes = sec.children.filter((c) => c.attrs && c.attrs['data-type'] === 'slide-box');
-  const baseColor = T.fg;
+  // Free-layout boxes can sit at any depth (wrapper divs, groups): collect every absolutely positioned element.
+  const boxes = [];
+  const gather = (nodes) => { for (const c of nodes || []) { if (c.text != null) continue; if (isAbs(c)) boxes.push(c); else gather(c.children); } };
+  gather(sec.children);
+  const secColor = solidHex(styleMap(a.style).color);
+  const baseColor = secColor || T.fg;
   if (layout === 'free' || boxes.length) {
-    for (const b of boxes) await addBox(pres, slide, b, baseColor);
-    return slide;
+    for (const b of boxes) await addBox(pres, slide, b, baseColor, { x: 0, y: 0, w: SLIDE.wPx, h: SLIDE.hPx, px: 16 });
+    // Loose text beside the boxes (not positioned) still belongs on the slide.
+    const loose = sec.children.filter((c) => !isAbs(c) && hasText(c) && !(c.children || []).some(isAbs));
+    if (!loose.length) return slide;
+    sec = { ...sec, children: loose };
   }
   // Flow layouts (title / title-body / two-col): same metrics as the editor slide at 960px.
   const padX = 52, padY = 48;
@@ -511,13 +556,17 @@ async function slideFromSection(pres, sec, theme) {
   return slide;
 }
 
-async function addBox(pres, slide, b, baseColor) {
+async function addBox(pres, slide, b, baseColor, parent = { x: 0, y: 0, w: SLIDE.wPx, h: SLIDE.hPx, px: 16 }) {
   const st = styleMap(b.attrs.style);
-  const ctxW = { w: SLIDE.wPx, h: SLIDE.hPx, pct: SLIDE.wPx };
-  const ctxH = { w: SLIDE.wPx, h: SLIDE.hPx, pct: SLIDE.hPx };
-  const x = lenPx(st.left, ctxW) || 0, y = lenPx(st.top, ctxH) || 0;
-  const w = lenPx(st.width, ctxW) || 200, h = lenPx(st.height, ctxH) || 60;
+  // cqw/cqh are relative to the slide; % and em relative to the parent box and its font size.
+  const ctxW = { w: SLIDE.wPx, h: SLIDE.hPx, pct: parent.w, em: parent.px };
+  const ctxH = { w: SLIDE.wPx, h: SLIDE.hPx, pct: parent.h, em: parent.px };
+  const x = parent.x + (lenPx(st.left, ctxW) || 0), y = parent.y + (lenPx(st.top, ctxH) || 0);
+  const w = lenPx(st.width, ctxW) || (parent.w - (x - parent.x) > 40 ? Math.min(parent.w - (x - parent.x), 400) : 200), h = lenPx(st.height, ctxH) || 60;
   const geo = { x: pxIn(x), y: pxIn(y), w: pxIn(w), h: pxIn(h) };
+  const ownPx = lenPx(st['font-size'], ctxW) || (/^h[1-6]$/.test(b.name) ? { h1: 40, h2: 32, h3: 24, h4: 20, h5: 17, h6: 16 }[b.name] : parent.px);
+  const self = { x, y, w, h, px: ownPx };
+  const nested = () => (async () => { for (const c of (function find(nodes) { const o = []; for (const n of nodes || []) { if (n.text != null) continue; if (isAbs(n)) o.push(n); else o.push(...find(n.children)); } return o; })(b.children)) await addBox(pres, slide, c, solidHex(st.color) || baseColor, self); })();
   const radius = lenPx(String(st['border-radius'] || '').split(/\s+/)[0], ctxW) || 0;
   if (b.name === 'img') {
     const norm = await normImage(await imageBytes(b.attrs.src));
@@ -531,18 +580,20 @@ async function addBox(pres, slide, b, baseColor) {
   const bgCss = st.background || st['background-color'] || '';
   const border = /^([\d.]+)(px|cqw)?\s+(solid|dashed|dotted)\s+(.+)$/i.exec(String(st.border || '').trim());
   const line = border ? { color: solidHex(border[4]) || 'CBD5E1', width: Math.max(0.5, (lenPx(border[1] + (border[2] || 'px'), ctxW) || 1) * 0.75), dashType: border[3] === 'dashed' ? 'dash' : border[3] === 'dotted' ? 'sysDot' : 'solid' } : null;
-  const runs = pptRuns(b.children, {
+  const runs = boxRuns(b.children, {
     color: solidHex(st.color) || baseColor,
-    px: lenPx(st['font-size'], ctxW) || 16,
+    px: ownPx,
     bold: isBold(st['font-weight']) || /^h[1-6]$/.test(b.name),
     italics: /italic/.test(st['font-style'] || ''),
-  });
+    font: st['font-family'] ? st['font-family'].split(',')[0].replace(/["']/g, '').trim() : undefined,
+  }, '');
+  if (runs.length) delete runs[runs.length - 1].options.breakLine;
   const textOpts = {
     ...geo, margin: 0, valign: 'top', fontFace: 'Inter',
     align: ({ center: 'center', right: 'right', justify: 'justify' })[st['text-align']] || 'left',
     lineSpacingMultiple: Number(st['line-height']) > 0 && Number(st['line-height']) < 4 ? Number(st['line-height']) : 1.2,
   };
-  if (st['letter-spacing']) { const ls = lenPx(st['letter-spacing'], { em: lenPx(st['font-size'], ctxW) || 16 }); if (ls) textOpts.charSpacing = Math.round(ls * 0.75 * 10) / 10; }
+  if (st['letter-spacing']) { const ls = lenPx(st['letter-spacing'], { em: ownPx }); if (ls) textOpts.charSpacing = Math.round(ls * 0.75 * 10) / 10; }
   if (st['text-transform'] === 'uppercase') runs.forEach((r) => { r.text = r.text.toUpperCase(); });
   if (/gradient/i.test(bgCss)) {
     const svg = gradientSvg(bgCss, Math.max(2, Math.round(w * 2)), Math.max(2, Math.round(h * 2)), { rx: radius * 2 });
@@ -557,6 +608,7 @@ async function addBox(pres, slide, b, baseColor) {
     slide.addShape(shape, opts);
   }
   if (runs.length) slide.addText(runs, textOpts);
+  await nested();
 }
 
 async function richPptx(project) {
@@ -571,7 +623,23 @@ async function richPptx(project) {
   collect(tree);
   if (!sections.length) sections.push({ name: 'section', attrs: { 'data-layout': 'title-body' }, children: tree.children });
   for (const sec of sections) await slideFromSection(pres, sec, project.theme || 'light');
-  return Buffer.from(await pres.write({ outputType: 'nodebuffer' }));
+  return fixRunParagraphProps(Buffer.from(await pres.write({ outputType: 'nodebuffer' })));
+}
+
+/** pptxgenjs repeats <a:pPr> before every run of a multi-run paragraph; the schema allows it only first, and PowerPoint
+ *  may offer to "repair" such files. Keep the first one per paragraph and drop the rest. */
+async function fixRunParagraphProps(buf) {
+  const JSZip = require('jszip');
+  const zip = await JSZip.loadAsync(buf);
+  const re = /(<\/a:r>)<a:pPr\b(?:[^>]*\/>|[^>]*>[\s\S]*?<\/a:pPr>)/g;
+  let changed = false;
+  for (const name of Object.keys(zip.files)) {
+    if (!/^ppt\/slides\/slide\d+\.xml$/.test(name)) continue;
+    const xml = await zip.file(name).async('string');
+    const fixed = xml.replace(re, '$1');
+    if (fixed !== xml) { zip.file(name, fixed); changed = true; }
+  }
+  return changed ? Buffer.from(await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })) : buf;
 }
 
 /* ======================================================================= PDF */

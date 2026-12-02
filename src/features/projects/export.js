@@ -735,6 +735,8 @@ async function toProjectZip(project) {
 
 async function exportProject(project, format) {
   const fmt = String(format || 'pdf').toLowerCase();
+  // Only the zip bundles several files; every other format writes the one file it was given.
+  if (fmt !== 'zip' && project.files && project.files.length) project = { ...project, singleFile: true };
   try {
     if (fmt === 'csv') {
       const json = project.json != null ? project.json : '';

@@ -262,7 +262,7 @@ function ribGroupBtn(name, label, onClick) {
 function buildTemplateStrip(kind, onPick) {
   const row = h('div', { class: 'proj-rib-templates' });
   for (const tpl of (TEMPLATES_BY_KIND[kind] || [])) {
-    const thumb = `/img/templates/${encodeURIComponent(tpl.id)}.webp?v=108`;
+    const thumb = `/img/templates/${encodeURIComponent(tpl.id)}.webp?v=109`;
     row.append(h('button', {
       type: 'button',
       class: 'proj-rib-tpl',
@@ -964,7 +964,7 @@ export async function mount(view, params) {
           : { html: snapshot.html, text: edApi.exportCsv ? edApi.exportCsv() : snapshot.text, json: edApi.getJson ? JSON.stringify(edApi.getJson()) : snapshot.json };
         await q('/snapshot', { method: 'POST', body: snapshot }).catch(() => {});
       }
-      const res = await fetch(`/api/projects/${project.id}/export?format=${format}${target ? `&file=${target.id}` : ''}`);
+      const res = await fetch(`/api/projects/${project.id}/export?format=${format}${target && format !== 'zip' ? `&file=${target.id}` : ''}`);
       if (!res.ok) {
         let msg = `Couldn't export this project as ${format === 'docx' ? 'Word' : format.toUpperCase()}.`;
         try {
@@ -1087,8 +1087,10 @@ export async function mount(view, params) {
           { label: 'PDF', icon: 'fileText', run: () => doExport('pdf', target) },
           { label: 'Markdown (.md)', icon: 'fileText', run: () => doExport('md', target) },
         ];
-    if (!file) items.push({ label: 'All files (.zip)', icon: 'download', run: () => doExport('zip') });
-    menu(anchor, items);
+    // Every format above exports only this file; the zip is a separate, clearly labelled bundle of the whole project.
+    if (fileList.length > 1 || !target) items.push('-', { label: 'Export all files (.zip)', icon: 'download', hint: `${fileList.length || 1} files`, run: () => doExport('zip') });
+    const head = target ? h('div', { class: 'menu-head tiny muted', style: { padding: '.45rem .8rem .2rem', maxWidth: '16rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `Export “${target.title || 'Untitled'}”`) : null;
+    menu(anchor, items, { header: head });
   }
 
   function adminMoreItems() {
@@ -1454,7 +1456,7 @@ export async function mount(view, params) {
     if (tpl && tpl.id) {
       preview.append(h('img', {
         class: 'proj-template-thumb',
-        src: '/img/templates/' + tpl.id + '.webp?v=108',
+        src: '/img/templates/' + tpl.id + '.webp?v=109',
         alt: '',
         width: '480',
         height: '300',

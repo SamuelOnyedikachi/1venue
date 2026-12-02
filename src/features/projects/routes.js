@@ -727,8 +727,11 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
       const wantZip = String(format).toLowerCase() === 'zip';
       const file = wantZip ? null : await currentFile(ctx, ctxp);
       const snap = snapOf(file, ctxp.row);
+      // Per-format exports are for the selected file only. Sibling files are loaded just for the zip, or to resolve
+      // a sheet embedded in this document; they are never exported themselves.
       let packFiles = [];
-      if (wantZip || /^(docx|doc|word|pptx|ppt|pdf|zip)$/i.test(String(format))) {
+      const needsSiblings = wantZip || (file && file.kind === 'doc' && /data-type="sheet-embed"/.test(file.html || ''));
+      if (needsSiblings) {
         const list = await files.listFiles(ctxp.project.id);
         for (const f of list) {
           const full = await files.getFile(ctxp.project.id, f.id, { includeSnapshot: true });
@@ -744,6 +747,7 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
         kind: (file && file.kind) || 'doc',
         theme: file && file.theme,
         files: packFiles,
+        singleFile: !wantZip,
       }, format);
       const inline = ctx.url.searchParams.get('download') === '0';
       return fileResponse(out.raw, out.type, out.filename, inline);

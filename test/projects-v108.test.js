@@ -20,14 +20,14 @@ const pdfText = (buf) => { const f = path.join(require('os').tmpdir(), `v108-${p
 describe('v108 versions', () => {
   it('bumps cache to ?v=108 and service worker to v122', () => {
     const html = read('public/index.html');
-    assert.match(html, /app\.css\?v=108/);
-    assert.match(html, /app\.js\?v=108/);
-    assert.match(html, /name="app-version" content="v122-2026-12-02" data-asset="83"/);
-    assert.match(read('public/sw.js'), /VERSION = 'v122-2026-12-02'/);
+    assert.match(html, /app\.css\?v=10[89]/);
+    assert.match(html, /app\.js\?v=10[89]/);
+    assert.match(html, /name="app-version" content="v12[23]-2026-12-02" data-asset="8[34]"/);
+    assert.match(read('public/sw.js'), /VERSION = 'v12[23]-2026-12-02'/);
   });
   it('busts the template thumbnails', () => {
     const js = read('public/js/pages/project.js');
-    assert.ok((js.match(/\.webp\?v=108/g) || []).length >= 2);
+    assert.ok((js.match(/\.webp\?v=10[89]/g) || []).length >= 2);
   });
 });
 
