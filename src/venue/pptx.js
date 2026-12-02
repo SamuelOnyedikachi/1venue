@@ -52,7 +52,7 @@ async function officeToPdf(inputPath, outDir) {
       maxBuffer: 4 * 1024 * 1024,
       env: { ...process.env, HOME: outDir, TMPDIR: outDir },
     });
-    if (stderr && /error|fail/i.test(String(stderr))) console.warn('[pptx] lo stderr:', String(stderr).slice(0, 500));
+    if (stderr && /error|fail/i.test(String(stderr).replace(/[^\n]*javaldx[^\n]*/g, ''))) console.warn('[pptx] lo stderr:', String(stderr).slice(0, 500));
   } catch (e) {
     if (e.code === 'ENOENT') throw fail(503, 'PPTX conversion needs LibreOffice (soffice) on the server. Rebuild the app image.');
     if (e.killed) throw fail(422, 'This presentation took too long to convert. Try a smaller deck.');
@@ -99,20 +99,20 @@ async function pdfToJpegs(pdfPath, outDir, maxPages) {
  * Convert a PPTX buffer into uploaded slide image URLs.
  * @returns {{ pages: string[], total: number, truncated: boolean, title: string }}
  */
-async function convertPptxToSlides(buf, { ownerUserId = null, ownerKey = null, roomCode = null, title = 'Slides' } = {}) {
+async function convertPptxToSlides(buf, { ownerUserId = null, ownerKey = null, roomCode = null, title = 'Slides', ext = '' } = {}) {
   if (!buf.length) throw fail(400, 'The presentation is empty');
   if (buf.length > MAX_BYTES) throw fail(413, 'PPTX must be 50 MB or smaller');
   const isZip = buf.length >= 4 && buf.readUInt32LE(0) === 0x04034b50;
   const isOle = buf.length >= 8 && buf.readUInt32BE(0) === 0xd0cf11e0; // legacy .ppt (OLE compound file)
   if (!isZip && !isOle) {
-    throw fail(415, 'This is not a PowerPoint file. Save the presentation as .pptx and try again.');
+    throw fail(415, ext ? 'This file could not be read as an Office document.' : 'This is not a PowerPoint file. Save the presentation as .pptx and try again.');
   }
   if (active >= 2) throw fail(503, 'Presentation conversion is busy. Please try again shortly.');
   active++;
   let tmp;
   try {
     tmp = await fs.mkdtemp(path.join(os.tmpdir(), '1venue-pptx-'));
-    const input = path.join(tmp, isOle ? 'slides.ppt' : 'slides.pptx');
+    const input = ext ? path.join(tmp, `document.${ext}`) : path.join(tmp, isOle ? 'slides.ppt' : 'slides.pptx');
     await fs.writeFile(input, buf);
 
     const pdfPath = await officeToPdf(input, tmp);
@@ -158,6 +158,24 @@ async function convertPptxToSlides(buf, { ownerUserId = null, ownerKey = null, r
   }
 }
 
+/** Any office file (docx/xlsx/pptx/odt…) -> PDF bytes, used by project exports. */
+async function officeBufferToPdf(buf, ext) {
+  if (!buf || !buf.length) throw fail(400, 'Nothing to convert');
+  if (active >= 3) throw fail(503, 'Conversion is busy. Please try again shortly.');
+  active++;
+  let tmp;
+  try {
+    tmp = await fs.mkdtemp(path.join(os.tmpdir(), '1venue-office-'));
+    const input = path.join(tmp, `export.${String(ext || 'docx').replace(/[^a-z]/gi, '')}`);
+    await fs.writeFile(input, buf);
+    const pdfPath = await officeToPdf(input, tmp);
+    return await fs.readFile(pdfPath);
+  } finally {
+    if (tmp) await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});
+    active--;
+  }
+}
+
 /** PDF-only step (tests / diagnostics). */
 async function convertPptx(buf) {
   if (!buf.length) throw fail(400, 'The presentation is empty');
@@ -184,4 +202,4 @@ async function convertPptx(buf) {
   }
 }
 
-module.exports = { convertPptxToSlides, convertPptx, officeBin, MAX_BYTES, MAX_PAGES, MIMES };
+module.exports = { convertPptxToSlides, convertPptx, officeBufferToPdf, officeBin, MAX_BYTES, MAX_PAGES, MIMES };

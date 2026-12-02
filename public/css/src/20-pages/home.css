@@ -364,3 +364,20 @@ body[data-page="home"] .main {
     border-radius: clamp(12px, 4vw, 20px);
   }
 }
+
+/* v108 — meeting-code input: no inner border/ring; the pill carries a subtle focus state */
+.join-box input.input,
+.join-box input.input:hover,
+.join-box input.input:focus,
+.join-box input.input:focus-visible {
+  border: 0 !important;
+  outline: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  border-radius: 0;
+}
+.join-box { transition: box-shadow .18s ease, border-color .18s ease; }
+.join-box:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--s1));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent), 0 20px 60px color-mix(in srgb, var(--accent) 24%, transparent);
+}

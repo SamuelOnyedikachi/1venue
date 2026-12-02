@@ -424,6 +424,32 @@ function toMarkdown(project) {
     filter: (n) => (n.classList && n.classList.contains('proj-page-break')) || (n.getAttribute && n.getAttribute('data-type') === 'page-break'),
     replacement: () => '\n\n---\n\n',
   });
+  // GitHub-flavoured extras so formatting survives: strike, underline, highlight, task lists, tables.
+  td.addRule('strike', { filter: ['s', 'del', 'strike'], replacement: (c) => (c.trim() ? `~~${c}~~` : c) });
+  td.addRule('underline', { filter: ['u'], replacement: (c) => (c.trim() ? `<u>${c}</u>` : c) });
+  td.addRule('mark', { filter: ['mark'], replacement: (c) => (c.trim() ? `<mark>${c}</mark>` : c) });
+  td.addRule('colour', {
+    filter: (n) => n.nodeName === 'SPAN' && /color\s*:/i.test(n.getAttribute('style') || ''),
+    replacement: (c, n) => (c.trim() ? `<span style="${String(n.getAttribute('style')).replace(/"/g, "'")}">${c}</span>` : c),
+  });
+  td.addRule('taskItem', {
+    filter: (n) => n.nodeName === 'LI' && n.hasAttribute && n.hasAttribute('data-checked'),
+    replacement: (c, n) => `- [${n.getAttribute('data-checked') === 'true' ? 'x' : ' '}] ${c.replace(/^\s+|\s+$/g, '').replace(/\n+/g, ' ')}\n`,
+  });
+  td.addRule('table', {
+    filter: ['table'],
+    replacement: (_c, n) => {
+      const rows = Array.from(n.querySelectorAll('tr')).map((tr) => Array.from(tr.children).flatMap((cell) => {
+        const text = td.turndown(cell.innerHTML || '').replace(/\n+/g, ' ').replace(/\|/g, '\\|').trim();
+        const span = Math.max(1, Number(cell.getAttribute('colspan')) || 1);
+        return [text, ...Array(span - 1).fill('')];
+      }));
+      if (!rows.length) return '';
+      const cols = Math.max(...rows.map((r) => r.length));
+      const line = (r) => '| ' + Array.from({ length: cols }, (_, i) => r[i] || '').join(' | ') + ' |';
+      return '\n\n' + [line(rows[0]), '| ' + Array(cols).fill('---').join(' | ') + ' |', ...rows.slice(1).map(line)].join('\n') + '\n\n';
+    },
+  });
   const body = td.turndown(project.latestSnapshotHtml || project.html || '') || (project.latestSnapshotText || '');
   const title = project.title || 'Untitled';
   return `# ${title}\n\n${body}\n`;
@@ -632,6 +658,26 @@ async function toPptx(project) {
   return Buffer.from(out);
 }
 
+const rich = require('./export-rich');
+const richLog = (what, e) => { try { console.warn('[projects] rich export fallback', what, e && (e.message || e)); } catch (_) {} };
+
+/** Formatting-preserving exports, each with the older plain exporter as a fallback. */
+async function docxOf(project) {
+  try { return await rich.richDocx(project, { resolveEmbed: (b) => resolveEmbedBlock(project, b) }); } catch (e) { richLog('docx', e); return toDocx(project); }
+}
+async function docPdfOf(project) {
+  try { return await rich.officePdf(await rich.richDocx(project, { resolveEmbed: (b) => resolveEmbedBlock(project, b) }), 'docx'); } catch (e) { richLog('doc pdf', e); return toPdf(project); }
+}
+async function pptxOf(project) {
+  try { return await rich.richPptx(project); } catch (e) { richLog('pptx', e); return toPptx(project); }
+}
+async function slidesPdfOf(project) {
+  try { return await rich.officePdf(await rich.richPptx(project), 'pptx'); } catch (e) { richLog('slides pdf', e); return toSlidesPdf(project); }
+}
+async function sheetPdfOf(project) {
+  try { return await rich.officePdf(await sheetXlsx.toXlsx(project.json != null ? project.json : '', project.title), 'xlsx'); } catch (e) { richLog('sheet pdf', e); return toPdf(project); }
+}
+
 async function exportOneFile(file, projectTitle, siblings) {
   const pack = {
     title: file.title || projectTitle,
@@ -651,13 +697,13 @@ async function exportOneFile(file, projectTitle, siblings) {
     ];
   }
   if (file.kind === 'slides') {
-    const parts = [{ name: slugName(pack.title, 'pdf'), raw: await toSlidesPdf(pack) }];
-    try { parts.push({ name: slugName(pack.title, 'pptx'), raw: await toPptx(pack) }); } catch (_) {}
+    const parts = [{ name: slugName(pack.title, 'pdf'), raw: await slidesPdfOf(pack) }];
+    try { parts.push({ name: slugName(pack.title, 'pptx'), raw: await pptxOf(pack) }); } catch (_) {}
     return parts;
   }
   const parts = [
-    { name: slugName(pack.title, 'pdf'), raw: await toPdf(pack) },
-    { name: slugName(pack.title, 'docx'), raw: await toDocx(pack) },
+    { name: slugName(pack.title, 'pdf'), raw: await docPdfOf(pack) },
+    { name: slugName(pack.title, 'docx'), raw: await docxOf(pack) },
   ];
   return parts;
 }
@@ -700,7 +746,7 @@ async function exportProject(project, format) {
       return { raw, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', filename: slugName(project.title, 'xlsx') };
     }
     if (fmt === 'pptx' || fmt === 'ppt') {
-      const raw = await toPptx(project);
+      const raw = await pptxOf(project);
       return { raw, type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', filename: slugName(project.title, 'pptx') };
     }
     if (fmt === 'zip') {
@@ -712,14 +758,18 @@ async function exportProject(project, format) {
       return { raw, type: 'text/markdown; charset=utf-8', filename: slugName(project.title, 'md') };
     }
     if (fmt === 'docx' || fmt === 'doc' || fmt === 'word') {
-      const raw = await toDocx(project);
+      const raw = await docxOf(project);
       return { raw, type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', filename: slugName(project.title, 'docx') };
     }
     if ((fmt === 'pdf' || fmt === 'slides') && project.kind === 'slides') {
-      const raw = await toSlidesPdf(project);
+      const raw = await slidesPdfOf(project);
       return { raw, type: 'application/pdf', filename: slugName(project.title, 'pdf') };
     }
-    const raw = await toPdf(project);
+    if (fmt === 'pdf' && project.kind === 'sheet') {
+      const raw = await sheetPdfOf(project);
+      return { raw, type: 'application/pdf', filename: slugName(project.title, 'pdf') };
+    }
+    const raw = await docPdfOf(project);
     return { raw, type: 'application/pdf', filename: slugName(project.title, 'pdf') };
   } catch (e) {
     const err = new Error(`Couldn't export this project as ${fmt === 'docx' || fmt === 'doc' || fmt === 'word' ? 'Word' : fmt}. ${e && e.message ? e.message : 'Please try again.'}`);
@@ -730,4 +780,4 @@ async function exportProject(project, format) {
   }
 }
 
-module.exports = { exportProject, toMarkdown, toPdf, toSlidesPdf, toPptx, toDocx, toProjectZip, blocksFromHtml };
+module.exports = { exportProject, toMarkdown, toPdf, toSlidesPdf, toPptx, toDocx, toProjectZip, blocksFromHtml, docxOf, docPdfOf, pptxOf, slidesPdfOf, sheetPdfOf };

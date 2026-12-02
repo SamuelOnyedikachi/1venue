@@ -531,6 +531,8 @@ async function seedOrRepair(ydoc, { html, text, commitHtml, commitText } = {}) {
 }
 
 module.exports = {
+  parseHtmlTree,
+  styleMap,
   FRAGMENT,
   normalizeText,
   meaningfulHtml,

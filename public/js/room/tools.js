@@ -135,11 +135,67 @@ export async function shareContentFile(R, f) {
     } else throw new Error(`“${f.name}” isn’t a PDF, PPTX, Word, spreadsheet or image${f.type ? ` (${f.type})` : ''}`);
   } catch (e) { reportClientError('present', e, { step, file: f.name, mime: f.type || '(none)', size: f.size }); } finally { setBusy(''); }
 }
+/** Present a document, sheet or deck from a project: public projects, or private ones you own or edit. */
+async function pickProjectFile(R) {
+  if (!R.ownsProjectShare() && R.projectShare) return toast('Someone is already presenting a project', { icon: 'alert' });
+  const s = sheet({ title: 'Present a project file', icon: 'fileText' });
+  const search = h('input', { class: 'input', type: 'search', placeholder: 'Search projects…', 'aria-label': 'Search projects' });
+  const list = h('div', { class: 'col pp-list', style: { gap: '.35rem', maxHeight: '52vh', overflow: 'auto', marginTop: '.6rem' } });
+  s.body.append(h('p', { class: 'tiny muted' }, 'Public projects, or private ones you own or edit. Everyone in the meeting follows along.'), search, list);
+  const kindIcon = { doc: 'fileText', sheet: 'grid', slides: 'image' };
+  let seq = 0;
+  const load = async () => {
+    const my = ++seq;
+    list.replaceChildren(h('p', { class: 'tiny muted' }, 'Loading…'));
+    try {
+      const r = await api(`/api/meeting/${R.code}/presentable-projects?q=${encodeURIComponent(search.value.trim())}`);
+      if (my !== seq) return;
+      const items = r.projects || [];
+      if (!items.length) return list.replaceChildren(h('p', { class: 'tiny muted' }, search.value.trim() ? 'No projects match.' : 'No projects you can present yet.'));
+      list.replaceChildren(...items.map((p) => h('button', { class: 'pp-item', type: 'button', onclick: () => showFiles(p) },
+        h('span', { html: icon('folder', { size: 16 }) }),
+        h('span', { class: 'grow ellipsis' }, p.title || 'Untitled'),
+        h('span', { class: 'tiny muted' }, p.visibility === 'public' ? 'Public' : p.role === 'owner' ? 'Yours' : 'Editor'))));
+    } catch (e) { if (my === seq) list.replaceChildren(h('p', { class: 'tiny muted' }, e.message || 'Could not load projects')); }
+  };
+  async function showFiles(p) {
+    list.replaceChildren(h('p', { class: 'tiny muted' }, 'Loading files…'));
+    try {
+      const r = await api(`/api/projects/${encodeURIComponent(p.slug || p.id)}/files`);
+      const files = r.files || [];
+      list.replaceChildren(
+        h('button', { class: 'pp-item pp-back', type: 'button', onclick: load }, h('span', { html: icon('chevronLeft', { size: 16 }) }), h('b', { class: 'grow ellipsis' }, p.title || 'Project')),
+        ...(files.length ? files.map((f) => h('button', { class: 'pp-item', type: 'button', onclick: () => present(p, f) },
+          h('span', { html: icon(kindIcon[f.kind] || 'fileText', { size: 16 }) }),
+          h('span', { class: 'grow ellipsis' }, f.title || 'Untitled'),
+          h('span', { class: 'tiny muted' }, f.kind === 'sheet' ? 'Sheet' : f.kind === 'slides' ? 'Slides' : 'Doc'))) : [h('p', { class: 'tiny muted' }, 'This project has no files.')]));
+    } catch (e) { list.replaceChildren(h('p', { class: 'tiny muted' }, e.message || 'Could not load files')); }
+  }
+  async function present(p, f) {
+    try {
+      const r = await api(`/api/meeting/${R.code}/project-share`, { method: 'POST', body: { projectId: p.id, fileId: f.id, mode: 'readonly' } });
+      R.projectShare = r.share;
+      R.send('project-share', { projectId: p.id, mode: 'readonly', fileId: f.id });
+      s.close();
+      if (R.renderProjectShare) R.renderProjectShare({ open: true });
+      toast(`Presenting “${f.title || 'file'}”`, { icon: 'fileText', group: 'content' });
+    } catch (e) { toastErr(e); }
+  }
+  let t = null; search.addEventListener('input', () => { clearTimeout(t); t = setTimeout(load, 220); });
+  load();
+  setTimeout(() => search.focus(), 30);
+}
 /** Word / CSV / Excel: the server extracts it into a paged doc; then present it like slides. */
 async function shareDocUrl(R, { url, name, mime, title }) {
   const res = await fetch('/api/convert/doc', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', ...R.headers() }, body: JSON.stringify({ url, name, mime, title }) });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `Could not prepare the document (${res.status})`);
+  if (data.contentType === 'slides' && Array.isArray(data.pages) && data.pages.length) {
+    // Word documents come back as rendered page images: full formatting, and page turns sync like slides.
+    startContent(R, { contentType: 'slides', pages: data.pages, title: data.title || title || 'Document', fileMeta: data.fileMeta });
+    if (data.truncated) toast(`Only the first ${data.pages.length} of ${data.total} pages were shared`, { icon: 'alert' });
+    return;
+  }
   startContent(R, { contentType: 'doc', url: data.url, docKind: data.docKind, pageCount: data.pageCount, title: data.title || title || 'Document', fileMeta: data.fileMeta });
 }
 async function shareContentImages(R, files, { append = false } = {}) {
@@ -505,6 +561,8 @@ export function buildTools(R) {
         h('div', { class: 'row gap-s' }, h('div', { class: 'grow' }, yurl), btn('youtube', 'Play', goYT, { group: 'content' })),
         h('div', { class: 'sec-sub', style: { marginTop: '1rem' } }, 'Slides, documents & images'),
         h('div', { class: 'row gap-s wrap' }, btn('upload', 'Upload PDF, slides, Word, Excel or images', () => pickContentFile(R), { group: 'content', disabled: !!presentBusy })),
+        h('div', { class: 'sec-sub', style: { marginTop: '1rem' } }, 'Projects'),
+        h('div', { class: 'row gap-s wrap' }, btn('fileText', 'Present a project file', () => pickProjectFile(R), { group: 'content' })),
         h('div', { class: 'sec-sub', style: { marginTop: '1rem' } }, 'Materials'),
         h('div', { class: 'tiny muted', style: { marginBottom: '.4rem' } }, 'Preloaded decks and links - present instantly without re-uploading.'),
         h('div', { class: 'materials-inline', 'data-materials': '1' }),
@@ -662,7 +720,7 @@ export function buildTools(R) {
           h('div', { class: 'row gap-s' }, h('b', { class: 'grow' }, share.title || 'Project'), h('span', { class: 'tiny muted' }, share.mode === 'editable' ? 'Editable' : 'Read only')),
           h('div', { class: 'row gap-s wrap', style: { marginTop: '.5rem' } },
             btn('fileText', 'Open', () => { if (R.renderProjectShare) R.renderProjectShare({ open: true }); }, { group: 'content', cls: 'primary' }),
-            R.isMod() ? btn('x', 'Stop sharing', async () => {
+            R.ownsProjectShare() ? btn('x', 'Stop sharing', async () => {
               try { await api(`/api/meeting/${R.code}/project-share`, { method: 'DELETE' }); } catch (e) { toastErr(e); }
               R.send('project-share-end', {});
             }, { group: 'admin' }) : null,

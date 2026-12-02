@@ -262,7 +262,7 @@ function ribGroupBtn(name, label, onClick) {
 function buildTemplateStrip(kind, onPick) {
   const row = h('div', { class: 'proj-rib-templates' });
   for (const tpl of (TEMPLATES_BY_KIND[kind] || [])) {
-    const thumb = `/img/templates/${encodeURIComponent(tpl.id)}.webp`;
+    const thumb = `/img/templates/${encodeURIComponent(tpl.id)}.webp?v=108`;
     row.append(h('button', {
       type: 'button',
       class: 'proj-rib-tpl',
@@ -1454,7 +1454,7 @@ export async function mount(view, params) {
     if (tpl && tpl.id) {
       preview.append(h('img', {
         class: 'proj-template-thumb',
-        src: '/img/templates/' + tpl.id + '.webp',
+        src: '/img/templates/' + tpl.id + '.webp?v=108',
         alt: '',
         width: '480',
         height: '300',

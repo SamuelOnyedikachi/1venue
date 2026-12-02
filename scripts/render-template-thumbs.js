@@ -262,8 +262,8 @@ function screenshot(id) {
 async function toWebp(id, png) {
   const out = path.join(OUT, id + '.webp');
   await sharp(png)
-    .resize({ width: 480, withoutEnlargement: false })
-    .webp({ quality: 72, effort: 5 })
+    .resize({ width: Number(process.env.THUMB_W) || 480, withoutEnlargement: false })
+    .webp({ quality: Number(process.env.THUMB_Q) || 72, effort: 5 })
     .toFile(out);
   const st = fs.statSync(out);
   console.log(id, Math.round(st.size / 1024) + 'KB');

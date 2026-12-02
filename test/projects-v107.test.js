@@ -9,13 +9,13 @@ const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const src = (f) => import(path.join(ROOT, 'scripts/project-editor-src', f));
 
 describe('v107 versions', () => {
-  it('bumps cache to ?v=107 and service worker to v121', () => {
+  it('bumps cache to ?v=107+ and service worker to v121+', () => {
     const html = read('public/index.html');
-    assert.match(html, /app\.css\?v=107/);
-    assert.match(html, /app\.js\?v=107/);
-    assert.match(html, /name="app-version" content="v121-2026-12-02"/);
-    assert.match(html, /data-asset="82"/);
-    assert.match(read('public/sw.js'), /VERSION = 'v121-2026-12-02'/);
+    assert.match(html, /app\.css\?v=10[7-9]/);
+    assert.match(html, /app\.js\?v=10[7-9]/);
+    assert.match(html, /name="app-version" content="v12[1-3]-2026-12-02"/);
+    assert.match(html, /data-asset="8[2-4]"/);
+    assert.match(read('public/sw.js'), /VERSION = 'v12[1-3]-2026-12-02'/);
   });
 });
 

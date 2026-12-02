@@ -72,11 +72,38 @@ module.exports = function routes(route, kit) {
     const type = fileType({ name, mime: b.mime || row.mime, buf });
     if (!DOC_TYPES.has(type)) throw httpError(415, 'Choose a Word document, CSV or Excel file');
     const title = String(b.title || name.replace(/\.[^.]+$/, '') || 'Document').trim().slice(0, 80);
-    const doc = buildDoc(await extract({ buf, name, mime: b.mime || row.mime }), title);
+    const fileMeta = { name, size: buf.length, mime: b.mime || row.mime || '' };
+    if (type === 'docx' || type === 'doc') {
+      // Word: render the real pages (fonts, colours, alignment, tables, images) with LibreOffice, shown
+      // like slides so page turns sync for everyone. Without LibreOffice, fall back to formatted HTML pages.
+      try {
+        const out = await require('../../venue/pptx').convertPptxToSlides(buf, {
+          ext: type, title, ownerUserId: u ? u.id : null, ownerKey: rp ? who : null, roomCode: rp ? rp.code : null,
+        });
+        log.info('content', 'doc pages ready', { who, type, pages: out.pages.length });
+        return { contentType: 'slides', pages: out.pages, title, total: out.total, truncated: out.truncated, docKind: 'pages', fileMeta };
+      } catch (e) {
+        log.warn('content', 'doc page render failed, using formatted HTML', { who, error: e.message });
+      }
+    }
+    let colWidths = null;
+    if (type === 'xlsx') {
+      try {
+        const ExcelJS = require('exceljs');
+        const wb = new ExcelJS.Workbook();
+        await wb.xlsx.load(buf);
+        const ws = wb.worksheets[0];
+        if (ws) colWidths = (ws.columns || []).map((c) => (c && c.width) || null);
+      } catch (_) {}
+    }
+    const { docxHtmlDoc } = require('./doc');
+    const doc = type === 'docx'
+      ? await docxHtmlDoc(buf, title).catch(async () => buildDoc(await extract({ buf, name, mime: b.mime || row.mime }), title))
+      : buildDoc(await extract({ buf, name, mime: b.mime || row.mime }), title, { colWidths });
     const storage = require('../../venue/storage');
     const saved = await storage.save(Buffer.from(JSON.stringify(doc)), { filename: `${title.replace(/[^\w.\- ]+/g, '_').slice(0, 40) || 'doc'}.json`, mime: 'application/json', ownerUserId: u ? u.id : null, ownerKey: rp ? who : null, purpose: 'content', roomCode: rp ? rp.code : null });
     log.info('content', 'doc ready', { who, type, kind: doc.kind, pages: doc.pageCount });
-    return { contentType: 'doc', url: saved.url, docKind: doc.kind, pageCount: doc.pageCount, title, fileMeta: { name, size: buf.length, mime: b.mime || row.mime || '' } };
+    return { contentType: 'doc', url: saved.url, docKind: doc.kind, pageCount: doc.pageCount, title, fileMeta };
   });
   route('GET', '/api/convert/doc', async (ctx) => {
     const rp = roomParticipant(ctx.req);

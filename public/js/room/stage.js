@@ -165,7 +165,7 @@ export function createStage(R) {
       iframe.addEventListener('load', () => {
         try { iframe.contentWindow.postMessage({ type: 'project-present-goto', index: share.presentIndex || 0 }, location.origin); } catch (_) {}
       });
-      const stop = R.isMod() ? closeBtn('Stop sharing', async () => {
+      const stop = R.ownsProjectShare() ? closeBtn('Stop sharing', async () => {
         try { await api(`/api/meeting/${R.code}/project-share`, { method: 'DELETE' }); } catch (_) {}
         R.send('project-share-end', {});
       }) : null;

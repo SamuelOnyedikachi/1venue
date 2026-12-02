@@ -37,7 +37,7 @@ function sanitizeContent(msg) {
   if (type === 'doc') {
     const url = normalizeStoredFileUrl(msg.url);
     if (!url) return null;
-    const docKind = msg.docKind === 'table' ? 'table' : 'text';
+    const docKind = msg.docKind === 'table' ? 'table' : msg.docKind === 'html' ? 'html' : 'text';
     const pageCount = Math.max(1, Math.min(200, Math.round(Number(msg.pageCount)) || 1));
     return { type, url, pages: null, docKind, pageCount, title: title || 'Document', fileMeta: sanitizeMeta(msg.fileMeta) };
   }

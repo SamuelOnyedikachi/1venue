@@ -4,17 +4,23 @@ module.exports = {
   id: 'projects',
   register(ctx) {
     const { broadcast } = ctx;
+    const isMod = (a) => !!a && (a.role === 'host' || a.role === 'cohost' || !!a.isHost);
+    // Present / stop: hosts, or whoever is presenting the project right now.
+    const mayControl = (a, meeting) => isMod(a) || (!!a && a.userId && meeting.projectShare && Number(meeting.projectShare.sharedBy) === Number(a.userId));
 
     ctx.onWs('project-share', async ({ msg, participantId, meeting, meetingCode }) => {
       const actor = meeting.participants.get(participantId);
-      if (!actor || (actor.role !== 'host' && actor.role !== 'cohost' && !actor.isHost)) return;
+      if (!actor) return;
+      if (!isMod(actor) && !require('../../lib/permissions').can(meeting, actor, 'screenShare')) return;
+      if (!isMod(actor) && meeting.projectShare && Number(meeting.projectShare.sharedBy) !== Number(actor.userId)) return;
       const projectId = Number(msg.projectId || msg.id);
       if (!projectId) return;
       const project = await data.getBySlugOrId(projectId);
       if (!project) return;
       const member = actor.userId ? await data.membership(project.id, actor.userId) : null;
-      if (!data.canRead(project, member, {})) return;
-      const mode = msg.mode === 'editable' ? 'editable' : 'readonly';
+      // Public projects, or private ones this person owns or edits.
+      if (!(project.visibility === 'public' || data.canEdit(member))) return;
+      const mode = msg.mode === 'editable' && data.canEdit(member) ? 'editable' : 'readonly';
       const files = require('./files');
       const file = await files.pickPresentationFile(project.id, msg.fileId || msg.file);
       const row = await data.shareInMeeting({
@@ -45,8 +51,7 @@ module.exports = {
 
     ctx.onWs('project-share-present', async ({ msg, participantId, meeting, meetingCode }) => {
       const actor = meeting.participants.get(participantId);
-      if (!actor || (actor.role !== 'host' && actor.role !== 'cohost' && !actor.isHost)) return;
-      if (!meeting.projectShare) return;
+      if (!meeting.projectShare || !mayControl(actor, meeting)) return;
       const row = await data.updateSharePresent(meetingCode, msg.index ?? msg.presentIndex);
       const presentIndex = Number((row && row.present_index) || msg.index || 0) || 0;
       meeting.projectShare = { ...meeting.projectShare, presentIndex };
@@ -55,7 +60,7 @@ module.exports = {
 
     ctx.onWs('project-share-end', async ({ participantId, meeting, meetingCode }) => {
       const actor = meeting.participants.get(participantId);
-      if (!actor || (actor.role !== 'host' && actor.role !== 'cohost' && !actor.isHost)) return;
+      if (!mayControl(actor, meeting)) return;
       await data.endShare(meetingCode);
       meeting.projectShare = null;
       broadcast(meetingCode, { type: 'project-share-end' });

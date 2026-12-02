@@ -2505,6 +2505,28 @@ a.ev-tile:focus-visible {
 .doc-controls { display: flex; justify-content: center; flex-wrap: wrap; gap: .5rem; align-items: center; padding: .5rem .75rem; border-top: 1px solid var(--line); background: var(--s1); flex: none; }
 .doc-kind { display: inline-flex; align-items: center; gap: .3rem; font-size: .76rem; font-weight: 600; padding: .2rem .55rem; border-radius: var(--r-pill); color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .doc-kind span { display: inline-flex; }
+
+/* v108: spreadsheets show every column in full (wrap long text, scroll sideways) and Word pages keep formatting. */
+.doc-body-table .doc-scroll { padding: clamp(.6rem, 1.6vw, 1.2rem); }
+.doc-table-full { width: max-content; min-width: 100%; table-layout: auto; }
+.doc-table-full th, .doc-table-full td { white-space: normal; max-width: 34rem; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; vertical-align: top; border-right: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+.doc-table-full .doc-rn-col { width: 3.2rem; }
+.doc-table-full th.doc-rn, .doc-table-full td.doc-rn { white-space: nowrap; position: sticky; left: 0; background: var(--s1, var(--bg)); z-index: 1; }
+.doc-table-full thead th.doc-rn { z-index: 2; background: var(--s2); }
+.doc-rich { line-height: 1.6; }
+.doc-rich h1, .doc-rich h2, .doc-rich h3 { line-height: 1.25; margin: 1.1em 0 .5em; font-weight: 700; }
+.doc-rich h1 { font-size: 1.8em; } .doc-rich h2 { font-size: 1.4em; } .doc-rich h3 { font-size: 1.15em; }
+.doc-rich ul, .doc-rich ol { padding-left: 1.6em; margin: 0 0 1em; }
+.doc-rich table { border-collapse: collapse; margin: 0 0 1em; max-width: 100%; }
+.doc-rich td, .doc-rich th { border: 1px solid var(--line); padding: .35rem .55rem; vertical-align: top; }
+.doc-rich img { max-width: 100%; height: auto; border-radius: 4px; }
+.doc-rich a { color: var(--accent); }
+.doc-rich .doc-title { font-size: 2em; } .doc-rich .doc-subtitle { color: var(--muted); font-size: 1.15em; }
+
+/* v108: project file picker in the meeting present menu */
+.pp-item { display: flex; align-items: center; gap: .6rem; width: 100%; padding: .55rem .7rem; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--s1, transparent); color: inherit; font: inherit; font-size: .9rem; text-align: left; cursor: pointer; transition: background .15s, border-color .15s; }
+.pp-item:hover, .pp-item:focus-visible { background: var(--s2); border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); outline: none; }
+.pp-item.pp-back { border-style: dashed; }
 /* --- src/10-components/form-rows.css --- */
 /* settings */
 .set-row {
@@ -8935,6 +8957,23 @@ body[data-page="home"] .main {
     height: 100%;
     border-radius: clamp(12px, 4vw, 20px);
   }
+}
+
+/* v108 — meeting-code input: no inner border/ring; the pill carries a subtle focus state */
+.join-box input.input,
+.join-box input.input:hover,
+.join-box input.input:focus,
+.join-box input.input:focus-visible {
+  border: 0 !important;
+  outline: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  border-radius: 0;
+}
+.join-box { transition: box-shadow .18s ease, border-color .18s ease; }
+.join-box:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--s1));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent), 0 20px 60px color-mix(in srgb, var(--accent) 24%, transparent);
 }
 /* --- src/20-pages/host.css --- */
 /* Host tools (/host) and Billing (/billing): section panels, striped tables that become card rows on phones,

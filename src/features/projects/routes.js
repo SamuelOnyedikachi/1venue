@@ -755,18 +755,37 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     }
   });
 
-  async function requireMeetingMod(ctx, code) {
+  // Presenting a project file: hosts/co-hosts, or anyone the host lets present (screen share permission).
+  async function requireMeetingPresenter(ctx, code) {
     const u = await requireUser(ctx.req, ctx.res);
     const { getMeeting } = require('../../rooms/store');
     const meeting = getMeeting(code);
     if (!meeting) throw httpError(404, 'That meeting is not live');
     const rp = roomParticipant(ctx.req, code);
     const actor = (rp && rp.participant) || [...meeting.participants.values()].find((p) => Number(p.userId) === Number(u.id));
-    if (!actor || (actor.role !== 'host' && actor.role !== 'cohost' && !actor.isHost)) {
-      throw httpError(403, 'Only the host or a co-host can share a project');
-    }
-    return { u, meeting };
+    if (!actor) throw httpError(403, 'Join the meeting to present');
+    const mod = actor.role === 'host' || actor.role === 'cohost' || !!actor.isHost;
+    if (!mod && !require('../../lib/permissions').can(meeting, actor, 'screenShare')) throw httpError(403, 'The host controls who can present');
+    return { u, meeting, actor, mod };
   }
+  /** Who can present a project in a meeting: public projects, or private ones you own or edit. */
+  const canPresentProject = (projectRow, member) => projectRow.visibility === 'public' || data.canEdit(member);
+  // Sharer or a host can turn pages / stop a project they presented.
+  async function requireShareControl(ctx, code) {
+    const r = await requireMeetingPresenter(ctx, code);
+    if (r.mod) return r;
+    const s = r.meeting.projectShare;
+    if (!s || Number(s.sharedBy) !== Number(r.u.id)) throw httpError(403, 'Only the host or whoever is presenting can do that');
+    return r;
+  }
+
+  route('GET', '/api/meeting/([A-Za-z0-9-]+)/presentable-projects', async (ctx, [code]) => {
+    const { u } = await requireMeetingPresenter(ctx, code);
+    const q = String(ctx.url.searchParams.get('q') || '').slice(0, 80);
+    const rows = await data.listProjects(u.id, { q, filter: 'all', sort: 'updated', limit: 60 });
+    const projects = rows.filter((p) => p.visibility === 'public' || p.role === 'owner' || p.role === 'editor');
+    return { projects };
+  });
 
 
   route('GET', '/api/projects/([^/]+)/files', async (ctx, [id]) => {
@@ -836,14 +855,17 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
   });
 
   route('POST', '/api/meeting/([A-Za-z0-9-]+)/project-share', async (ctx, [code]) => {
-    const { u, meeting } = await requireMeetingMod(ctx, code);
+    const { u, meeting, mod } = await requireMeetingPresenter(ctx, code);
     const b = (await ctx.body().catch(() => ({}))) || {};
     const projectRow = await data.getBySlugOrId(b.projectId || b.slug);
     if (!projectRow) throw httpError(404, 'Project not found');
     const member = await data.membership(projectRow.id, u.id);
-    if (!data.canRead(projectRow, member, {})) throw httpError(403, 'You cannot share a project you cannot open');
+    if (!canPresentProject(projectRow, member)) throw httpError(403, 'You can present public projects, or private ones you own or edit');
+    if (!mod && meeting.projectShare && Number(meeting.projectShare.sharedBy) !== Number(u.id)) throw httpError(409, 'Someone else is presenting a project. Ask the host to stop it first');
     const file = await files.pickPresentationFile(projectRow.id, b.fileId || b.file);
-    const mode = b.mode === 'editable' ? 'editable' : 'readonly';
+    if (b.fileId && (!file || Number(file.id) !== Number(b.fileId))) throw httpError(404, 'File not found in that project');
+    // Editable sharing lets the room edit, so it needs edit rights; everyone else presents read only.
+    const mode = b.mode === 'editable' && data.canEdit(member) ? 'editable' : 'readonly';
     const row = await data.shareInMeeting({ code, historyId: meeting.historyId || null, projectId: projectRow.id, mode, sharedBy: u.id, fileId: file && file.id, presentIndex: b.presentIndex });
     const share = shapeShare({ ...row, slug: projectRow.slug, title: projectRow.title }, file, { project: projectRow, sharedBy: u.id });
     meeting.projectShare = share;
@@ -852,7 +874,7 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
   });
 
   route('POST', '/api/meeting/([A-Za-z0-9-]+)/project-share/present', async (ctx, [code]) => {
-    const { meeting } = await requireMeetingMod(ctx, code);
+    const { meeting } = await requireShareControl(ctx, code);
     const b = (await ctx.body().catch(() => ({}))) || {};
     const row = await data.updateSharePresent(code, b.index ?? b.presentIndex);
     if (!row) throw httpError(404, 'No project is being shared');
@@ -864,7 +886,7 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
   });
 
   route('DELETE', '/api/meeting/([A-Za-z0-9-]+)/project-share', async (ctx, [code]) => {
-    const { meeting } = await requireMeetingMod(ctx, code);
+    const { meeting } = await requireShareControl(ctx, code);
     await data.endShare(code);
     meeting.projectShare = null;
     try { require('../../rooms/store').broadcast(code, { type: 'project-share-end' }); } catch (_) {}

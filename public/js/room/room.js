@@ -286,7 +286,9 @@ class Room {
     name.addEventListener('input', () => pv.querySelector('.pj-av').replaceChildren(avatar(name.value || 'You', state.user?.avatarUrl, 'xl')));
     const rawCode = fmtCode(this.code || this.intent?.code || ev?.code || '');
     const codeTxt = rawCode.length === 6 ? rawCode.slice(0, 3) + '-' + rawCode.slice(3) : rawCode;
-    const title = creating ? (this.intent.name || 'New room') : ev ? ev.title : (this.roomName || (rawCode ? rawCode : 'Meeting'));
+    const infoName = String((this.meetingInfo && this.meetingInfo.name) || '').trim();
+    const namedTitle = infoName && fmtCode(infoName) !== rawCode ? infoName : '';
+    const title = creating ? (this.intent.name || 'New room') : ev ? ev.title : (namedTitle || this.roomName || (rawCode ? rawCode : 'Meeting'));
     const joinB = h('button', { class: 'btn primary lg block pulse-btn pj-join', type: 'submit', disabled: !audience, html: icon(creating ? 'zap' : 'login', { size: 18 }) + `<span>${audience ? joinLabel : 'Checking devices…'}</span>` });
     warnAgain.onclick = () => { skipMissing = false; runProbe(); };
     warnGo.onclick = () => {
@@ -544,7 +546,7 @@ Object.assign(Room.prototype, {
         if (e.origin && e.origin !== location.origin) return;
         const d = e.data;
         if (!d || d.type !== 'project-present' || !this.projectShare) return;
-        if (!this.isMod || !this.isMod()) return;
+        if (!this.ownsProjectShare || !this.ownsProjectShare()) return;
         const idx = Number(d.index) || 0;
         if (this.projectShare.presentIndex === idx) return;
         this.projectShare.presentIndex = idx;
@@ -589,6 +591,8 @@ Object.assign(Room.prototype, {
   p(id) { return this.peopleMap.get(id) || (id === this.me?.id ? this.me : null); },
   meP() { return this.peopleMap.get(this.me.id); },
   isMod() { const r = this.meP()?.role || this.me.role; return r === 'host' || r === 'cohost'; },
+  /** Hosts, or whoever is presenting the shared project, can turn its pages and stop it. */
+  ownsProjectShare() { const s = this.projectShare; if (!s) return false; if (this.isMod()) return true; const uid = this.meP()?.userId; return !!uid && Number(s.sharedBy) === Number(uid); },
   isSpeaker(id) { if (!this.stage.enabled) return true; const p = this.p(id); if (p && (p.role === 'host' || p.role === 'cohost')) return true; return (this.stage.speakers || []).some((s) => (s.id || s) === id); },
   perm(k) { const p = this.meP(); return !p || !p.permissions || p.permissions[k] !== false; },
   mediaState(id) {
@@ -1367,6 +1371,12 @@ Object.assign(Room.prototype, {
     if (!this.canControlContent() || (c.type !== 'slides' && c.type !== 'doc')) return;
     page = Math.max(1, Math.min(c.type === 'doc' ? c.pageCount || 1 : c.pages.length, Math.round(Number(page)) || 1));
     this.send('content-update', { page });
+    // The server doesn't echo doc updates back to the presenter (scroll would bounce), so turn the page here.
+    if (c.type === 'doc' && page !== c.page) {
+      this.content = { ...c, page, scroll: null };
+      if (this.applyPage) this.applyPage(page);
+      if (this.panel && this.panel.refresh) this.panel.refresh('tools');
+    }
   },
   /** Replace slide pages live (add/remove/reorder) without stopping the share. */
   setContentPages(pages, { page } = {}) {
