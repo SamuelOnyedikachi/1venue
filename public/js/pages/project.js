@@ -6,6 +6,7 @@ import { navigate, requireLogin, setPageTitle, state, loginUrl } from '../app.js
 import { saveRoomSeat, resolveMeetingConflict } from '../meet-conflict.js';
 import { loadMoney, moneyConfig } from '../money.js';
 import { createCommitCombobox, specialCompareOptions } from './project-compare.js';
+import { projectChat } from './project-chat.js';
 
 const FONTS = [
   ['Inter, var(--font), sans-serif', 'Inter'],
@@ -262,7 +263,7 @@ function ribGroupBtn(name, label, onClick) {
 function buildTemplateStrip(kind, onPick) {
   const row = h('div', { class: 'proj-rib-templates' });
   for (const tpl of (TEMPLATES_BY_KIND[kind] || [])) {
-    const thumb = `/img/templates/${encodeURIComponent(tpl.id)}.webp?v=109`;
+    const thumb = `/img/templates/${encodeURIComponent(tpl.id)}.webp?v=111`;
     row.append(h('button', {
       type: 'button',
       class: 'proj-rib-tpl',
@@ -843,6 +844,11 @@ export async function mount(view, params) {
     return api(`/api/projects/${project.id}${path}${join}${extra.join('&')}`, opts);
   };
 
+  // v111: team chat + team calls for people on the project (owner, editors, invited viewers). Not for
+  // public visitors or meeting-share viewers; the server refuses them too.
+  const isMember = () => !!(state.user && (members || []).some((m) => Number(m.userId) === Number(state.user.id)));
+  const pchat = !embed && isMember() ? projectChat({ project, me: state.user }) : null;
+  if (pchat) pchat.refresh();
   const chromeStatus = h('span', { class: 'proj-status' }, saveState);
   const presence = h('div', { class: 'proj-presence' });
   const uncommittedSlot = h('span');
@@ -1216,6 +1222,7 @@ export async function mount(view, params) {
     backBtn,
     titleRow,
     presence,
+    pchat ? h('div', { class: 'pchat-chrome' }, pchat.callButton('proj-team-call'), pchat.chatButton('proj-team-chat')) : null,
     moreBtnMobile,
   );
   const chromeLine2 = h('div', { class: 'proj-chrome-line2' },
@@ -1227,6 +1234,7 @@ export async function mount(view, params) {
 
   let ribbon = h('div');
   const sticky = h('div', { class: 'proj-sticky' }, chrome, ribbon);
+  if (pchat) sticky.insertBefore(pchat.banner, ribbon);
   col.append(sticky, desk, foot);
 
   const filesRail = h('nav', { class: 'proj-files', 'aria-label': 'Project files' });
@@ -1382,6 +1390,7 @@ export async function mount(view, params) {
     const head = h('div', { class: 'proj-files-head' },
       toggle,
       h('span', { class: 'grow' }, 'Files'),
+      pchat ? pchat.chatButton('proj-files-chat') : null,
       trashBtn,
       canEdit ? h('button', { class: 'icon-btn', type: 'button', 'data-tip': 'New file', 'aria-label': 'New file', html: icon('plus', { size: 16 }), onclick: (e) => {
         e.stopPropagation();
@@ -1456,7 +1465,7 @@ export async function mount(view, params) {
     if (tpl && tpl.id) {
       preview.append(h('img', {
         class: 'proj-template-thumb',
-        src: '/img/templates/' + tpl.id + '.webp?v=109',
+        src: '/img/templates/' + tpl.id + '.webp?v=111',
         alt: '',
         width: '480',
         height: '300',
@@ -2131,6 +2140,9 @@ export async function mount(view, params) {
   async function startMemberCall(userId, name, kind = 'audio') {
     if (needLogin()) return;
     if (state.user && Number(state.user.id) === Number(userId)) return toast('That’s you', { icon: 'info' });
+    // v111: on a project you're part of, a 1:1 call happens in the project chat, so it can grow into a
+    // group call (others join, or you add them) without anyone reconnecting.
+    if (pchat && kind === 'audio') return pchat.callMember(userId, name);
     try {
       const r = await api('/api/messages/dm', { method: 'POST', body: { userId: Number(userId) } });
       const cm = await import('../messages/call.js');
@@ -2265,7 +2277,7 @@ export async function mount(view, params) {
             : h('span', { class: 'tiny muted' }, m.role)
         ),
         state.user && Number(m.userId) !== Number(state.user.id) ? h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Message', 'aria-label': 'Message ' + m.name, onclick: () => openDraftMessage(m.userId, m.name), html: icon('messages', { size: 14 }) }) : null,
-        canEdit && state.user && Number(m.userId) !== Number(state.user.id) ? h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Call', 'aria-label': 'Call ' + m.name, onclick: () => startMemberCall(m.userId, m.name, 'audio'), html: icon('phone', { size: 14 }) }) : null,
+        (canEdit || pchat) && state.user && Number(m.userId) !== Number(state.user.id) ? h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Call', 'aria-label': 'Call ' + m.name, onclick: () => startMemberCall(m.userId, m.name, 'audio'), html: icon('phone', { size: 14 }) }) : null,
         canManage && m.role !== 'owner' ? h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Remove', onclick: async () => {
           if (!(await confirmDlg(`Remove ${m.name} from this project?`, { ok: 'Remove', danger: true }))) return;
           try { await q(`/members/${m.userId}`, { method: 'DELETE' }); members = members.filter((x) => x.userId !== m.userId); paintShare(); } catch (e) { toastErr(e); }
@@ -2278,6 +2290,12 @@ export async function mount(view, params) {
       actions.push(h('button', { class: 'btn sm', type: 'button', html: icon('messages', { size: 14 }) + 'Message', onclick: () => openDraftMessage(owner.userId, owner.name) }));
     } else if (owner && !state.user) {
       actions.push(h('button', { class: 'btn sm', type: 'button', html: icon('messages', { size: 14 }) + 'Message', onclick: () => needLogin() }));
+    }
+    if (pchat) {
+      actions.push(
+        h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Group call', 'aria-label': 'Group call', onclick: () => pchat.groupCall(), html: icon('phone', { size: 16 }) }),
+        h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Team chat', 'aria-label': 'Team chat', onclick: () => pchat.openPanel(), html: icon('messages', { size: 16 }) }),
+      );
     }
     if (canEdit) {
       actions.push(
@@ -2741,6 +2759,7 @@ export async function mount(view, params) {
 
   return {
     unmount() {
+      try { if (pchat) pchat.destroy(); } catch (_) {}
       try { destroyCompareCombos(); } catch (_) {}
       try { closeMobileSheet(); } catch (_) {}
       try { if (edApi) edApi.destroy(); } catch (_) {}

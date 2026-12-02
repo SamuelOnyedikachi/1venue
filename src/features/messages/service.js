@@ -49,9 +49,9 @@ function src(c) {
   return { kind: 'chat', table: 'chat_messages', col: 'conversation_id', key: c.id, extra: '' };
 }
 const usesRetention = (c) => c.type === 'dm' || (c.type === 'group' && !c.group_id);
-const isStanding = (c) => c.type === 'group' && !c.group_id && !c.org_id;
+const isStanding = (c) => c.type === 'group' && !c.group_id && !c.org_id && !c.project_id;
 const isMeetingScoped = (c) => c.type === 'meeting' || !!c.group_id;
-function subtype(c) { return c.type === 'group' ? (c.org_id ? 'org' : c.group_id ? 'meeting-group' : 'standing') : null; }
+function subtype(c) { return c.type === 'group' ? (c.org_id ? 'org' : c.project_id ? 'project' : c.group_id ? 'meeting-group' : 'standing') : null; }
 
 function parseLegacy(body) {
   const s = String(body || ''); const i = s.indexOf('\n__attach__');
@@ -86,8 +86,9 @@ function preview({ text, attachment, kind, payload }) {
 // ---------------------------------------------------------------- conversation rows
 const CONV_SELECT = `SELECT c.*, m.role, m.last_read_message_id, m.muted, m.archived, m.pinned, m.cleared_before, m.left_at,
     m.starred, m.follow_up, m.closed, m.snoozed_until, m.labels,
-    t.user_a_id, t.user_b_id, mh.code AS mh_code, mh.ended_at AS mh_ended_at, g.meeting_code AS g_code
+    t.user_a_id, t.user_b_id, mh.code AS mh_code, mh.ended_at AS mh_ended_at, g.meeting_code AS g_code, pr.slug AS project_slug
   FROM conversation_members m JOIN conversations c ON c.id=m.conversation_id
+  LEFT JOIN projects pr ON pr.id=c.project_id
   LEFT JOIN dm_threads t ON t.id=c.dm_thread_id
   LEFT JOIN meeting_history mh ON mh.id=c.meeting_history_id
   LEFT JOIN chat_groups g ON g.id=c.group_id`;
@@ -95,6 +96,11 @@ async function convRow(me, id) {
   const c = await one(`${CONV_SELECT} WHERE m.user_id=$1 AND c.id=$2 AND m.left_at IS NULL`, [me, id]);
   if (!c) throw fail(404, 'Conversation not found');
   c.id = Number(c.id);
+  // Project chats: the project's member list is the source of truth (belt and braces against a missed sync).
+  if (c.project_id && !(await one('SELECT 1 AS x FROM project_members WHERE project_id=$1 AND user_id=$2', [c.project_id, me]))) {
+    await q('UPDATE conversation_members SET left_at=NOW() WHERE conversation_id=$1 AND user_id=$2 AND left_at IS NULL', [c.id, me]).catch(() => {});
+    throw fail(404, 'Conversation not found');
+  }
   return c;
 }
 const peerOf = (c, me) => (Number(c.user_a_id) === Number(me) ? num(c.user_b_id) : num(c.user_a_id));
@@ -163,7 +169,8 @@ async function decorate(rows, me, { unread = true } = {}) {
       memberCount: c.type === 'dm' ? 2 : counts.get(c.id) || 0,
       live, meetingCode: c.type === 'meeting' ? c.mh_code : c.group_id ? c.g_code : null,
       canSend: st.canSend, readOnly: st.readOnly, reason: st.reason || null,
-      editable: c.type === 'dm' || isStanding(c) || !!c.org_id,
+      editable: c.type === 'dm' || isStanding(c) || !!c.org_id || !!c.project_id,
+      projectId: c.project_id ? Number(c.project_id) : null, projectSlug: c.project_slug || null,
     });
   }
   return out;
@@ -207,6 +214,8 @@ async function syncProjections(me, { force = false } = {}) {
     if (c) await q(`INSERT INTO conversation_members (conversation_id, user_id, role) VALUES ($1,$2,$3)
       ON CONFLICT (conversation_id, user_id) DO UPDATE SET left_at=NULL, role=EXCLUDED.role`, [c.id, me, ['owner', 'admin'].includes(o.role) ? 'admin' : 'member']);
   }
+  // Project chats (v111): backfill chats for projects created before project chats existed.
+  await require('../projects/chat').syncForUser(me).catch(() => {});
   await q(`UPDATE conversation_members SET left_at=NOW() WHERE user_id=$1 AND left_at IS NULL AND conversation_id IN
     (SELECT id FROM conversations WHERE org_id IS NOT NULL AND org_id NOT IN (SELECT org_id FROM org_members WHERE user_id=$1))`, [me]).catch(() => {});
 }
@@ -583,6 +592,7 @@ async function createGroup(user, b = {}) {
 async function adminConv(me, convId) {
   const c = await convRow(me, convId);
   if (c.org_id) throw fail(400, 'Organisation team groups follow the organisation’s members');
+  if (c.project_id) throw fail(400, 'Project chats follow the project’s contributors. Add or remove people from the project instead.');
   if (!isStanding(c)) throw fail(400, 'Only group chats can be changed');
   return c;
 }
@@ -610,6 +620,7 @@ async function removeMember(user, convId, userId) {
   }
   if (c.type === 'dm') throw fail(400, 'Archive or clear a chat instead');
   if (c.org_id) throw fail(400, 'Leave the organisation to leave its team group');
+  if (c.project_id) throw fail(400, 'Project chats follow the project’s contributors. Leave the project to leave its chat, or mute it.');
   if (!self && c.role !== 'admin') throw fail(403, 'Only group admins can remove people');
   const u = await one('SELECT id, username, display_name FROM users WHERE id=$1', [userId]);
   const r = await q('UPDATE conversation_members SET left_at=NOW() WHERE conversation_id=$1 AND user_id=$2 AND left_at IS NULL', [c.id, userId]);

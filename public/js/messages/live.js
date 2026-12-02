@@ -41,6 +41,9 @@ function sendVisible() {
 export function setActiveConversation(id) { active = id || null; sendVisible(); }
 /** The app-wide PiP window's open thread (can differ from the main Messages page). */
 export function setPipConversation(id) { pipActive = id || null; sendVisible(); }
+/** v111: a page that can show a chat itself (the project sidebar) opens it from the "new message" toast. */
+let opener = null; // { id, open }
+export function setChatOpener(id, open) { opener = id && open ? { id: Number(id), open } : null; }
 export function typing(conversationId, state = 'typing') {
   if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: state === 'recording' ? 'recording' : 'typing', conversationId, state: state === 'recording' ? 'recording' : 'typing' }));
 }
@@ -69,7 +72,7 @@ function connect() {
         if (m.message.kind !== 'call' && m.message.kind !== 'system' && !m.muted) {
           if (document.visibilityState !== 'visible') import('./notify.js').then((n) => n.localNotify({ title: m.message.fromName, body: m.message.text || 'Sent an attachment', url: `/messages/${m.conversationId}`, tag: `conv-${m.conversationId}` })).catch(() => {});
         }
-        if (!location.pathname.startsWith('/messages') && !watching(m.conversationId) && m.message.kind !== 'call') toast(`${m.message.fromName}: ${m.message.text || 'sent an attachment'}`.slice(0, 120), { icon: 'chat', group: 'people', action: { label: 'Open', run: () => import('../app.js').then((a) => a.navigate(`/messages/${m.conversationId}`)) } });
+        if (!location.pathname.startsWith('/messages') && !watching(m.conversationId) && m.message.kind !== 'call') toast(`${m.message.fromName}: ${m.message.text || 'sent an attachment'}`.slice(0, 120), { icon: 'chat', group: 'people', action: { label: 'Open', run: () => (opener && opener.id === Number(m.conversationId) ? opener.open() : import('../app.js').then((a) => a.navigate(`/messages/${m.conversationId}`))) } });
       }
     } else if (m.type === 'unread' || m.type === 'read' || m.type === 'conversation-updated') refreshUnread();
     else if (m.type === 'call-ring') import('./call.js').then((c) => c.incoming(m.call)).catch(() => {});

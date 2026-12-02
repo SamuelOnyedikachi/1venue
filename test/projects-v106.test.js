@@ -11,11 +11,12 @@ const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 describe('v106 text-only cards, overlays, scrollbars, pinned scroll, deploy resilience', () => {
   it('bumps cache to ?v=106+ and service worker to v120+', () => {
     const html = read('public/index.html');
-    assert.match(html, /app\.css\?v=10[6-9]/);
-    assert.match(html, /app\.js\?v=10[6-9]/);
-    assert.match(html, /name="app-version" content="v12[0-3]-2026-12-02"/);
-    assert.match(html, /data-asset="8[1-4]"/);
-    assert.match(read('public/sw.js'), /VERSION = 'v12[0-3]-2026-12-02'/);
+    // Forward-compatible: later releases bump these again.
+    assert.ok(Number((html.match(/app\.css\?v=(\d+)/) || [])[1]) >= 106);
+    assert.ok(Number((html.match(/app\.js\?v=(\d+)/) || [])[1]) >= 106);
+    assert.ok(Number((html.match(/name="app-version" content="v(\d+)-/) || [])[1]) >= 120);
+    assert.ok(Number((html.match(/data-asset="(\d+)"/) || [])[1]) >= 81);
+    assert.ok(Number((read('public/sw.js').match(/VERSION = 'v(\d+)-/) || [])[1]) >= 120);
   });
 
   it('renders project cards without a thumbnail column', () => {

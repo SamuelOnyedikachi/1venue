@@ -1,6 +1,8 @@
 const crypto = require('node:crypto');
 const { q, one, many, tx } = require('../../core/db');
 const { diffLines } = require('./diff');
+/** v111: keep the project's Messages group in step with project_members (never throws). */
+const chatSync = (projectId) => require('./chat').sync(projectId);
 const { normalizeText, isRepeatOf } = require('./ydoc');
 
 const ROLES = ['owner', 'editor', 'viewer'];
@@ -366,6 +368,7 @@ async function create({ ownerId, title, description = '', visibility = 'private'
   await q(`INSERT INTO project_documents (project_id, data) VALUES ($1, NULL)`, [project.id]);
   await require('./files').createFile(project.id, { kind: 'doc', title: name });
   const owner = await one('SELECT display_name AS owner_name, username AS owner_username, avatar_url AS owner_avatar FROM users WHERE id=$1', [ownerId]);
+  await chatSync(project.id);
   return shapeProject({ ...project, ...owner }, { role: 'owner' });
 }
 
@@ -383,10 +386,14 @@ async function update(projectId, patch) {
   if (!sets.length) return getBySlugOrId(projectId);
   vals.push(projectId);
   await q(`UPDATE projects SET ${sets.join(', ')}, updated_at=NOW() WHERE id=$${vals.length}`, vals);
+  if (patch.title != null) await chatSync(projectId);
   return getBySlugOrId(projectId).then(shapeProject);
 }
 
 async function remove(projectId) {
+  // The project chat's messages live in chat_messages keyed by conversation_id (no FK), so clear them first.
+  await q('DELETE FROM chat_messages WHERE conversation_id IN (SELECT id FROM conversations WHERE project_id=$1)', [projectId]).catch(() => {});
+  await q('DELETE FROM conversations WHERE project_id=$1', [projectId]).catch(() => {});
   await q('DELETE FROM projects WHERE id=$1', [projectId]);
 }
 
@@ -408,6 +415,7 @@ async function addMember(projectId, userId, role = 'editor') {
      ON CONFLICT (project_id, user_id) DO UPDATE SET role=EXCLUDED.role`,
     [projectId, userId, r, colorFor(userId)]
   );
+  await chatSync(projectId);
   return membership(projectId, userId).then(shapeMember);
 }
 
@@ -425,6 +433,7 @@ async function removeMember(projectId, userId) {
   if (!mem) return;
   if (mem.role === 'owner') throw Object.assign(new Error('The owner cannot be removed'), { status: 400, expose: true });
   await q('DELETE FROM project_members WHERE project_id=$1 AND user_id=$2', [projectId, userId]);
+  await chatSync(projectId);
 }
 
 function inviteStatus(inv) {

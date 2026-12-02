@@ -328,6 +328,20 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     };
   });
 
+  // v111: the project's group chat + any call going on in it. Members only (owner, editors, viewers who
+  // were added); public visitors and meeting-share viewers are refused here and in Messages.
+  route('GET', '/api/projects/([^/]+)/chat', async (ctx, [id]) => {
+    const ctxp = await load(ctx, id, { auth: true });
+    if (!ctxp.member) throw httpError(403, 'Only people on this project can open its chat');
+    const chat = require('./chat');
+    const conversationId = await chat.ensure(ctxp.project.id);
+    if (!conversationId) throw httpError(500, 'Project chat could not be opened');
+    const svc = require('../messages/service');
+    const conversation = await svc.getConversation(ctxp.user.id, conversationId).then((r) => r.conversation || r).catch(() => null);
+    const call = await require('../messages/calls').openCall(conversationId);
+    return { conversationId, conversation, call, callMax: Math.max(2, Number(process.env.PROJECT_CALL_MAX) || 8) };
+  });
+
   route('GET', '/api/projects/([^/]+)/members', async (ctx, [id]) => {
     const ctxp = await load(ctx, id);
     return { members: await data.members(ctxp.project.id) };

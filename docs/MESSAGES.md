@@ -36,6 +36,7 @@ Env defaults: `PLAN_FREE_CALL_VIDEO`, `PLAN_FREE_GROUP_MEMBERS`, `PLAN_FREE_CALL
 | `VAPID_SUBJECT` | `mailto:admin@1venue.live` | contact for push services |
 | `CALL_RING_TIMEOUT_MS` | 40000 | unanswered calls become "missed" (min 5000) |
 | `CALL_MAX_MINUTES` | 240 | hard cap per call |
+| `PROJECT_CALL_MAX` | 8 | most people on one project team call (project calls are not plan-gated; min 2) |
 | `CALL_SWEEP` | on | `false` disables the stale-call sweeper |
 | `MESSAGES_SEND_PER_MIN` | 30 | per-user send rate |
 | `MESSAGES_NEW_DM_PER_HOUR_FREE` / `_PAID` | 5 / 30 | new chats started per hour |
@@ -79,3 +80,19 @@ move to the oldest thread) and add a unique pair index, then create `conversatio
   but the invite list is stored on the scheduled meeting the host owns).
 - The optional email digest of unread messages is not built yet.
 - New groups are picked from people you already have a direct chat with; org team groups are automatic.
+
+
+## Project chats and project calls (v111)
+
+- Every project has one group conversation (`conversations.project_id`, subtype `project`). Its members mirror
+  `project_members`: the owner is admin, editors and invited viewers are members. Adding someone to the project adds
+  them to the chat; removing them sets `left_at` (their messages stay). Membership can't be changed from Messages,
+  and nobody can leave the chat without leaving the project. Projects created before v111 get their chat lazily the
+  first time a member opens the project, the Messages list or `GET /api/projects/:id/chat`.
+- The project page shows the chat in a docked panel (desktop) or a sheet (phone) using the same thread UI as
+  Messages (`mountThread`), so pins, files, replies, reactions, edits, typing and read receipts all work.
+- Project calls are Messages calls in that conversation (audio, LiveKit). The phone button on a contributor rings just
+  them; everyone else on the project sees "Call in progress · Join" and can join. `POST /api/messages/calls/:id/invite
+  { userIds }` rings more contributors into a call that is already going (same LiveKit room, nobody reconnects).
+  Only project members can open the chat, join or be invited; the server checks every request.
+- LiveKit: client SDK 2.23 needs a LiveKit server of 1.9 or newer (1.8 times out on negotiation).

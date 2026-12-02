@@ -11,11 +11,12 @@ const src = (f) => import(path.join(ROOT, 'scripts/project-editor-src', f));
 describe('v107 versions', () => {
   it('bumps cache to ?v=107+ and service worker to v121+', () => {
     const html = read('public/index.html');
-    assert.match(html, /app\.css\?v=10[7-9]/);
-    assert.match(html, /app\.js\?v=10[7-9]/);
-    assert.match(html, /name="app-version" content="v12[1-3]-2026-12-02"/);
-    assert.match(html, /data-asset="8[2-4]"/);
-    assert.match(read('public/sw.js'), /VERSION = 'v12[1-3]-2026-12-02'/);
+    // Forward-compatible: later releases bump these again.
+    assert.ok(Number((html.match(/app\.css\?v=(\d+)/) || [])[1]) >= 107);
+    assert.ok(Number((html.match(/app\.js\?v=(\d+)/) || [])[1]) >= 107);
+    assert.ok(Number((html.match(/name="app-version" content="v(\d+)-/) || [])[1]) >= 121);
+    assert.ok(Number((html.match(/data-asset="(\d+)"/) || [])[1]) >= 82);
+    assert.ok(Number((read('public/sw.js').match(/VERSION = 'v(\d+)-/) || [])[1]) >= 121);
   });
 });
 

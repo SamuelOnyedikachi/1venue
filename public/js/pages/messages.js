@@ -53,10 +53,22 @@ export function brandMark(size = 40) {
   return h('span', { class: 'msg-brand', style: { width: size + 'px', height: size + 'px' }, html: `<svg viewBox="0 0 48 48" width="${size}" height="${size}" aria-hidden="true"><defs><linearGradient id="mbg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--accent)"/><stop offset="1" stop-color="color-mix(in srgb, var(--accent) 70%, #000)"/></linearGradient></defs><path d="M24 5c10.5 0 19 7.4 19 16.6S34.5 38.2 24 38.2c-2.2 0-4.3-.3-6.3-.9L9 41.5l2.4-7.4C7.4 31 5 26.6 5 21.6 5 12.4 13.5 5 24 5Z" fill="url(#mbg)"/><rect x="14" y="16.5" width="20" height="3.2" rx="1.6" fill="#fff"/><rect x="14" y="23" width="13" height="3.2" rx="1.6" fill="#fff" opacity=".85"/><circle cx="38" cy="36" r="8.5" fill="var(--s1, #fff)"/><path d="m34.2 36.3 7.3-3.4-2.4 7.5-1.6-2.8z" fill="var(--accent)"/></svg>` });
 }
 
+/**
+ * v111: the same thread UI (pins, files, replies, reactions, edits, typing, read receipts, mentions,
+ * link previews, voice notes, calls) mounted inside another page, e.g. the project sidebar chat.
+ * No chat list, no page chrome changes; `onClose` replaces the back button.
+ */
+export function mountThread(host, conversationId, { onClose, onCall } = {}) {
+  return mount(host, { id: Number(conversationId), embed: { onClose, onCall } });
+}
+
 export async function mount(view, params) {
   if (!state.user) { const e = new Error('Sign in'); e.status = 401; throw e; }
-  document.body.dataset.page = 'messages';
-  barVisible(false);
+  const EMB = params.embed || null;
+  if (!EMB) {
+    document.body.dataset.page = 'messages';
+    barVisible(false);
+  }
   if (params.id === 'new') {
     try {
       const r = await api('/api/messages/dm', { method: 'POST', body: { userId: Number(params.user) } });
@@ -67,7 +79,7 @@ export async function mount(view, params) {
     return { unmount: () => { barVisible(true); } };
   }
   const S = { tab: 'inbox', type: 'all', q: '', list: [], conv: null, msgs: [], hasMore: false, loadingOlder: false, typing: new Map(), editing: null,
-    replyTo: null, pins: [], pinIdx: 0, panel: !isMobile() && localStorage.getItem('venue.msg.panel') !== '0', quick: null, found: null, sFrom: '', sHas: '' };
+    replyTo: null, pins: [], pinIdx: 0, panel: !EMB && !isMobile() && localStorage.getItem('venue.msg.panel') !== '0', quick: null, found: null, sFrom: '', sHas: '' };
   const listEl = h('div', { class: 'msg-items', role: 'list' });
   const search = h('input', { class: 'msg-search-in', type: 'search', placeholder: 'Search chats and messages', 'aria-label': 'Search chats and messages', oninput: debounce(() => { S.q = search.value.trim().toLowerCase(); paintList(); searchMessages(); }, 220) });
   const filterBtn = h('button', { class: 'msg-search-filter', type: 'button', 'aria-label': 'Search filters', 'data-tip': 'Search filters', html: icon('sliders', { size: 18 }), onclick: (e) => searchFilters(e.currentTarget) });
@@ -80,7 +92,7 @@ export async function mount(view, params) {
     searchBox, h('div', { class: 'msg-tabs-row' }, chips, typeSel), listEl);
   const threadPane = h('section', { class: 'msg-pane-thread', 'aria-label': 'Conversation' });
   const sidePane = h('aside', { class: 'msg-pane-side', 'aria-label': 'Contact details', hidden: true });
-  const root = h('div', { class: 'page-messages' }, listPane, threadPane, sidePane);
+  const root = h('div', { class: 'page-messages' + (EMB ? ' msg-embed is-thread' : '') }, EMB ? null : listPane, threadPane, sidePane);
   add(view, root);
 
   // ------------------------------------------------------------- list
@@ -90,15 +102,16 @@ export async function mount(view, params) {
       h('span', { class: 'i', html: icon(ic, { size: 15 }) }), l, k === 'unread' && S.tab !== 'unread' && counts.unread ? h('em', null, String(counts.unread)) : null)));
   }
   async function loadList() {
+    if (EMB) return; // embedded thread: no chat list
     paintChips();
     const qs = S.tab === 'archived' ? `filter=all&archived=1&type=${S.type}` : `filter=${S.tab}&type=${S.type}`;
     try { S.list = (await api(`/api/messages/conversations?${qs}`)).conversations; } catch (e) { toastErr(e); }
     paintList(); paintChips();
   }
   function rowEl(c) {
-    const sub = c.type === 'meeting' ? (c.live ? 'Live now' : 'Meeting') : c.type === 'group' ? `${c.memberCount} members` : '';
-    const ic = c.type === 'meeting' ? 'video' : c.type === 'group' ? 'users' : null;
-    const av = c.type === 'dm' ? avatar(c.title, c.avatarUrl, 'md') : h('span', { class: `av md msg-av-ic ${c.type}`, html: icon(ic, { size: 20 }) });
+    const sub = c.type === 'meeting' ? (c.live ? 'Live now' : 'Meeting') : c.subtype === 'project' ? `Project · ${c.memberCount} members` : c.type === 'group' ? `${c.memberCount} members` : '';
+    const ic = c.type === 'meeting' ? 'video' : c.subtype === 'project' ? 'folder' : c.type === 'group' ? 'users' : null;
+    const av = c.type === 'dm' ? avatar(c.title, c.avatarUrl, 'md') : h('span', { class: `av md msg-av-ic ${c.type}${c.subtype === 'project' ? ' project' : ''}`, html: icon(ic, { size: 20 }) });
     return h('a', { class: `msg-item${S.conv && S.conv.id === c.id ? ' on' : ''}${c.unread ? ' unread' : ''}`, href: `/messages/${c.id}`, 'data-link': '', role: 'listitem' },
       av,
       h('span', { class: 'msg-item-main' },
@@ -175,10 +188,11 @@ export async function mount(view, params) {
   let openSeq = 0;
   async function open(id) {
     const seq = ++openSeq;
-    root.classList.toggle('is-thread', !!id);
-    document.querySelector('.bottomnav')?.classList.toggle('hidden', !!id && isMobile());
+    root.classList.toggle('is-thread', !!id || !!EMB);
+    if (!EMB) document.querySelector('.bottomnav')?.classList.toggle('hidden', !!id && isMobile());
+    const qs = EMB ? new URLSearchParams() : new URLSearchParams(location.search);
     if (!id) { S.conv = null; setActiveConversation(null); threadPane.classList.remove('is-loading'); empty(); highlightList(); return; }
-    if (S.conv && Number(S.conv.id) === Number(id) && !new URLSearchParams(location.search).get('m') && !new URLSearchParams(location.search).get('call')) {
+    if (S.conv && Number(S.conv.id) === Number(id) && !qs.get('m') && !qs.get('call')) {
       highlightList();
       return;
     }
@@ -198,18 +212,19 @@ export async function mount(view, params) {
     } catch (e) {
       if (seq !== openSeq) return;
       threadPane.classList.remove('is-loading');
+      if (EMB) { put(threadPane, h('div', { class: 'msg-empty' }, I('lock', 28), h('p', { class: 'muted' }, e.message || 'This chat could not be opened.'), EMB.onClose ? h('button', { class: 'btn sm', type: 'button', onclick: () => EMB.onClose() }, 'Close') : null)); return; }
       toastErr(e); navigate('/messages', { replace: true }); return;
     }
     setActiveConversation(S.conv.id);
     composer = null;
     paintThread(); highlightList(); markRead(); paintSide();
     threadPane.classList.remove('is-loading');
-    const jump = Number(new URLSearchParams(location.search).get('m')); if (jump) jumpTo(jump);
-    const callId = new URLSearchParams(location.search).get('call');
+    const jump = Number(qs.get('m')); if (jump) jumpTo(jump);
+    const callId = qs.get('call');
     if (callId) api('/api/messages/calls/current').then((r) => { const c2 = r.calls.find((x) => x.id === callId && x.state === 'ringing' && x.myState === 'invited'); if (c2) import('../messages/call.js').then((cm) => { const call = { ...c2, title: S.conv.title }; cm.incoming(call); if (new URLSearchParams(location.search).get('answer') === '1') cm.answerCall(call); }); }).catch(() => {});
   }
   function presenceText(c) {
-    if (c.type !== 'dm') return c.type === 'meeting' ? (c.live ? 'Meeting chat · live' : 'Meeting chat · ended') : `${c.memberCount} members`;
+    if (c.type !== 'dm') return c.type === 'meeting' ? (c.live ? 'Meeting chat · live' : 'Meeting chat · ended') : c.subtype === 'project' ? `Project chat · ${c.memberCount} member${c.memberCount === 1 ? '' : 's'}` : `${c.memberCount} members`;
     if (c.peer && c.peer.deleted) return 'Account deleted';
     if (!c.presence) return '';
     return c.presence.online ? 'Online' : c.presence.lastSeenAt ? `Last seen ${timeAgo(c.presence.lastSeenAt)}` : '';
@@ -236,8 +251,8 @@ export async function mount(view, params) {
   }
   function paintThread() {
     const c = S.conv;
-    const back = h('a', { class: 'icon-btn msg-back', href: '/messages', 'data-link': '', 'aria-label': 'Back to chats', html: icon('chevronLeft', { size: 22 }) });
-    const av = c.type === 'dm' ? avatar(c.title, c.avatarUrl, 'md') : h('span', { class: `av md msg-av-ic ${c.type}`, html: icon(c.type === 'meeting' ? 'video' : 'users', { size: 20 }) });
+    const back = EMB ? null : h('a', { class: 'icon-btn msg-back', href: '/messages', 'data-link': '', 'aria-label': 'Back to chats', html: icon('chevronLeft', { size: 22 }) });
+    const av = c.type === 'dm' ? avatar(c.title, c.avatarUrl, 'md') : h('span', { class: `av md msg-av-ic ${c.type}${c.subtype === 'project' ? ' project' : ''}`, html: icon(c.type === 'meeting' ? 'video' : c.subtype === 'project' ? 'folder' : 'users', { size: 20 }) });
     const titleEl = h('span', { class: 'who-name' },
       c.type === 'dm' && c.peer && c.peer.username ? h('a', { href: `/u/${c.peer.username}`, 'data-link': '', class: 'ellipsis' }, c.title) : h('span', { class: 'ellipsis' }, c.title),
       vMark(c.peer && c.peer.verified));
@@ -250,12 +265,15 @@ export async function mount(view, params) {
           if (mode === 'inline') toast('Always-on-top chat needs a browser with Picture-in-Picture support. This browser opened an in-page mini chat instead.', { icon: 'pip' });
         }).catch(toastErr);
       }, 'msg-pip-btn'),
-      canCall ? ib('phone', 'Audio call', () => call('audio')) : null,
+      canCall ? ib('phone', c.subtype === 'project' ? 'Group call' : 'Audio call', () => (EMB && EMB.onCall ? EMB.onCall() : call('audio'))) : null,
       canCall && c.type === 'dm' ? ib('video', 'Video call', () => call('video')) : null,
       c.canSend && c.editable ? ib('calendarPlus', 'Meet', (e) => meetMenu(e.currentTarget), 'msg-meet') : null,
       c.type === 'meeting' && c.live && c.meetingCode ? h('a', { class: 'btn sm primary', href: `/${c.meetingCode}`, 'data-link': '' }, 'Rejoin') : null,
-      ib('info', 'Contact details', () => toggleSide(), 'msg-info-btn'),
-      ib('moreV', 'More', (e) => moreMenu(e.currentTarget)));
+      !EMB && c.subtype === 'project' && c.projectSlug ? ib('folder', 'Open project', () => navigate(`/p/${c.projectSlug}`), 'msg-open-project') : null,
+      EMB ? ib('maximize', 'Open in Messages', () => navigate(`/messages/${c.id}`), 'msg-open-full') : null,
+      ib('info', c.type === 'dm' ? 'Contact details' : 'Members', () => toggleSide(), 'msg-info-btn'),
+      ib('moreV', 'More', (e) => moreMenu(e.currentTarget)),
+      EMB && EMB.onClose ? ib('x', 'Close chat', () => EMB.onClose(), 'msg-embed-close') : null);
     const foot = c.canSend ? h('div', { class: 'msg-foot' }, replyBar, composerEl()) : h('div', { class: 'msg-readonly' }, I(c.readOnly ? 'lock' : 'info', 16), h('span', null, c.reason || 'You can’t send messages here'));
     const callsOpt = h('div', { class: 'msg-calls-optin', hidden: true });
     put(threadPane, head, pinBar, msgsWrap, typingEl, callsOpt, foot);
@@ -663,7 +681,7 @@ export async function mount(view, params) {
     menu(anchor, [
       c.canSend && c.editable && isMobile() ? { label: 'Meet', icon: 'calendarPlus', run: () => meetMenu(anchor) } : null,
       group ? { label: 'Members', icon: 'users', run: membersSheet } : null,
-      group && admin && c.editable ? { label: 'Rename group', icon: 'pen', run: async () => { const t = await promptDlg('Group name', { value: c.title }); if (t) { await patch({ title: t }); S.conv.title = t; paintThread(); } } } : null,
+      group && admin && c.editable && c.subtype !== 'project' ? { label: 'Rename group', icon: 'pen', run: async () => { const t = await promptDlg('Group name', { value: c.title }); if (t) { await patch({ title: t }); S.conv.title = t; paintThread(); } } } : null,
       { label: c.pinned ? 'Unpin chat' : 'Pin chat to top', icon: 'pin', run: () => patch({ pinned: !c.pinned }) },
       { label: c.followUp ? 'Clear follow up' : 'Follow up', icon: 'flag', run: () => patch({ followUp: !c.followUp }, c.followUp ? 'Follow up cleared' : 'Marked for follow up') },
       { label: c.snoozedUntil ? 'Unsnooze' : 'Snooze…', icon: 'clock', run: () => (c.snoozedUntil ? patch({ snoozedUntil: null }, 'Back in your inbox') : snoozeMenu(anchor)) },
@@ -680,7 +698,7 @@ export async function mount(view, params) {
       '-',
       c.type === 'dm' && c.peer && c.peer.id ? { label: `Block ${c.title}`, icon: 'userX', group: 'admin', run: () => toggleBlock() } : null,
       { label: 'Report chat', icon: 'alert', group: 'admin', run: () => report(null) },
-      group && !c.subtype?.startsWith('org') ? { label: 'Leave group', icon: 'logout', group: 'admin', run: async () => { if (!(await confirmDlg('Leave this group?', { ok: 'Leave', danger: true }))) return; try { await api(`/api/messages/conversations/${c.id}/members/${state.user.id}`, { method: 'DELETE' }); navigate('/messages'); } catch (e) { toastErr(e); } } } : null,
+      group && !c.subtype?.startsWith('org') && c.subtype !== 'project' ? { label: 'Leave group', icon: 'logout', group: 'admin', run: async () => { if (!(await confirmDlg('Leave this group?', { ok: 'Leave', danger: true }))) return; try { await api(`/api/messages/conversations/${c.id}/members/${state.user.id}`, { method: 'DELETE' }); navigate('/messages'); } catch (e) { toastErr(e); } } } : null,
     ]);
   }
   async function toggleBlock() {
@@ -703,8 +721,9 @@ export async function mount(view, params) {
     const c = S.conv; const s = sheet({ title: `${c.title} · members`, icon: 'users' });
     const admin = c.role === 'admin' || c.role === 'owner';
     add(s.body, h('div', { class: 'msg-pick' }, (c.members || []).map((u) => h('div', { class: 'msg-pick-row' }, avatar(u.name, u.avatarUrl, 'sm'), h('span', { class: 'grow ellipsis' }, u.name), u.role !== 'member' ? h('span', { class: 'tiny muted' }, u.role) : null,
-      admin && c.editable && u.id !== state.user.id && !c.subtype?.startsWith('org') ? h('button', { class: 'btn sm ghost', type: 'button', onclick: async () => { try { await api(`/api/messages/conversations/${c.id}/members/${u.id}`, { method: 'DELETE' }); s.close(); open(c.id); } catch (e) { toastErr(e); } } }, 'Remove') : null))));
-    if (admin && c.editable && !c.subtype?.startsWith('org')) {
+      admin && c.editable && u.id !== state.user.id && !c.subtype?.startsWith('org') && c.subtype !== 'project' ? h('button', { class: 'btn sm ghost', type: 'button', onclick: async () => { try { await api(`/api/messages/conversations/${c.id}/members/${u.id}`, { method: 'DELETE' }); s.close(); open(c.id); } catch (e) { toastErr(e); } } }, 'Remove') : null))));
+    if (c.subtype === 'project') add(s.body, h('p', { class: 'small muted', style: { margin: '.75rem 0 0' } }, 'Everyone on the project is in this chat. Add or remove people from the project’s Contributors panel.'));
+    if (admin && c.editable && !c.subtype?.startsWith('org') && c.subtype !== 'project') {
       const picked = new Set();
       const ppl = await peopleICanAdd(new Set((c.members || []).map((u) => u.id)));
       add(s.body, h('h4', { class: 'msg-sub' }, 'Add people'), pickList(ppl, picked), ppl.length ? h('button', { class: 'btn primary', type: 'button', onclick: async () => {
@@ -974,7 +993,7 @@ export async function mount(view, params) {
   // ------------------------------------------------------------- contact side panel (Cooby-style)
   function toggleSide(force) {
     S.panel = force === undefined ? !(S.panel && !sidePane.hidden) : !!force;
-    localStorage.setItem('venue.msg.panel', S.panel ? '1' : '0');
+    if (!EMB) localStorage.setItem('venue.msg.panel', S.panel ? '1' : '0');
     paintSide();
   }
   let noteT = null;
@@ -1038,6 +1057,8 @@ export async function mount(view, params) {
   on('pins', (m) => { if (S.conv && m.conversationId === S.conv.id) { S.pins = m.pins || []; S.pinIdx = Math.min(S.pinIdx, Math.max(0, S.pins.length - 1)); paintPins(); paintMsgs(false); } });
   on('scheduled-sent', (m) => { if (S.conv && m.conversationId === S.conv.id) toast('Scheduled message sent', { icon: 'clock' }); });
   on('open', () => { if (S.conv) open(S.conv.id); else loadList(); });
+  // v111: removed from a project (so from its chat) while looking at it.
+  on('conversation-removed', (m) => { if (S.conv && Number(m.conversationId) === S.conv.id) { if (EMB) { if (EMB.onClose) EMB.onClose('removed'); } else { toast('You are no longer in this chat', { icon: 'info' }); navigate('/messages', { replace: true }); } } else reloadList(); });
   on('typing', (m) => {
     if (!S.conv || m.conversationId !== S.conv.id) return;
     S.typing.set(m.userId, { name: m.name, at: Date.now(), state: m.state === 'recording' ? 'recording' : 'typing' }); paintTyping();
@@ -1057,7 +1078,7 @@ export async function mount(view, params) {
   }
   const onVis = () => { if (document.visibilityState === 'visible' && S.conv) markRead(); };
   document.addEventListener('visibilitychange', onVis);
-  const onResize = debounce(() => document.querySelector('.bottomnav')?.classList.toggle('hidden', !!S.conv && isMobile()), 150);
+  const onResize = debounce(() => { if (!EMB) document.querySelector('.bottomnav')?.classList.toggle('hidden', !!S.conv && isMobile()); }, 150);
   window.addEventListener('resize', onResize);
 
   paintChips();
@@ -1072,9 +1093,9 @@ export async function mount(view, params) {
       await open(Number.isFinite(id) ? id : null);
     },
     unmount() {
-      offs.forEach((f) => f()); setActiveConversation(null); barVisible(true); clearInterval(pinTimer);
+      offs.forEach((f) => f()); setActiveConversation(null); clearInterval(pinTimer);
       document.removeEventListener('visibilitychange', onVis); window.removeEventListener('resize', onResize);
-      document.querySelector('.bottomnav')?.classList.remove('hidden');
+      if (!EMB) { barVisible(true); document.querySelector('.bottomnav')?.classList.remove('hidden'); }
     },
   };
 }
