@@ -34,49 +34,6 @@ function roleTag(role) {
   return null;
 }
 
-function linesFromPreview(text) {
-  return String(text || '')
-    .split(/\r?\n/)
-    .map((l) => l.replace(/\s+/g, ' ').trim())
-    .filter(Boolean)
-    .slice(0, 6);
-}
-
-function thumbPreview(p) {
-  const preview = p.preview || {};
-  const kind = preview.kind || 'doc';
-  const title = preview.title || p.title || '';
-  const raw = preview.text || p.excerpt || p.description || '';
-  const wrap = h('div', { class: 'proj-card-thumb kind-' + kind, 'aria-hidden': 'true' });
-  const surface = h('div', { class: 'proj-thumb-surface' });
-  if (kind === 'sheet') {
-    const rows = raw.split(/\r?\n/).filter((l) => l.trim()).slice(0, 5).map((line) => line.split(/\t|,/).slice(0, 4));
-    const table = h('div', { class: 'proj-thumb-grid' });
-    (rows.length ? rows : [['', ''], ['', '']]).forEach((row) => {
-      const tr = h('div', { class: 'proj-thumb-row' });
-      row.forEach((cell) => tr.append(h('span', null, String(cell || '').slice(0, 14))));
-      table.append(tr);
-    });
-    surface.append(table);
-  } else if (kind === 'slides') {
-    surface.append(
-      h('div', { class: 'proj-thumb-slide' },
-        title ? h('strong', null, title) : null,
-        raw ? h('span', null, String(raw).slice(0, 80)) : null,
-      ),
-    );
-  } else {
-    surface.append(
-      h('div', { class: 'proj-thumb-doc' },
-        title ? h('strong', null, title) : null,
-        ...linesFromPreview(raw).map((l) => h('span', null, l)),
-      ),
-    );
-  }
-  wrap.append(surface);
-  return wrap;
-}
-
 function card(p) {
   return h('button', {
     class: 'proj-card',
@@ -95,7 +52,6 @@ function card(p) {
         roleTag(p.role),
       ),
     ),
-    thumbPreview(p),
   );
 }
 

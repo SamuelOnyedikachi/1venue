@@ -61,33 +61,38 @@ function chartJsType(type) {
 
 function measureEdges(host) {
   if (!host) return null;
-  const cells = host.querySelectorAll('td[data-x][data-y]');
-  if (!cells.length) return null;
+  const topCells = host.querySelectorAll('tbody td[data-y="0"][data-x]');
+  const leftCells = host.querySelectorAll('tbody td[data-x="0"][data-y]');
+  if (!topCells.length || !leftCells.length) return null;
   const hostRect = host.getBoundingClientRect();
-  const colLeft = new Map();
-  const colRight = new Map();
-  const rowTop = new Map();
-  const rowBottom = new Map();
-  let maxCol = 0, maxRow = 0;
-  for (const td of cells) {
-    const c = Number(td.getAttribute('data-x'));
-    const r = Number(td.getAttribute('data-y'));
-    if (!Number.isFinite(c) || !Number.isFinite(r)) continue;
-    maxCol = Math.max(maxCol, c);
-    maxRow = Math.max(maxRow, r);
-    const rec = td.getBoundingClientRect();
-    const left = rec.left - hostRect.left;
-    const top = rec.top - hostRect.top;
-    if (!colLeft.has(c)) { colLeft.set(c, left); colRight.set(c, rec.right - hostRect.left); }
-    if (!rowTop.has(r)) { rowTop.set(r, top); rowBottom.set(r, rec.bottom - hostRect.top); }
-  }
   const colEdges = [];
-  for (let i = 0; i <= maxCol; i++) colEdges[i] = colLeft.has(i) ? colLeft.get(i) : (colEdges[i - 1] || 0);
-  colEdges[maxCol + 1] = colRight.has(maxCol) ? colRight.get(maxCol) : (colEdges[maxCol] || 0) + 80;
+  let lastRight = 0;
+  for (const td of topCells) {
+    const c = Number(td.getAttribute('data-x'));
+    if (!Number.isFinite(c)) continue;
+    const r = td.getBoundingClientRect();
+    colEdges[c] = r.left - hostRect.left;
+    lastRight = r.right - hostRect.left;
+  }
+  colEdges.push(lastRight);
   const rowEdges = [];
-  for (let i = 0; i <= maxRow; i++) rowEdges[i] = rowTop.has(i) ? rowTop.get(i) : (rowEdges[i - 1] || 0);
-  rowEdges[maxRow + 1] = rowBottom.has(maxRow) ? rowBottom.get(maxRow) : (rowEdges[maxRow] || 0) + 24;
-  return { colEdges, rowEdges };
+  let lastBottom = 0;
+  for (const td of leftCells) {
+    const rr = Number(td.getAttribute('data-y'));
+    if (!Number.isFinite(rr)) continue;
+    const r = td.getBoundingClientRect();
+    rowEdges[rr] = r.top - hostRect.top;
+    lastBottom = r.bottom - hostRect.top;
+  }
+  rowEdges.push(lastBottom);
+  for (let i = 0; i < colEdges.length; i++) if (colEdges[i] == null) colEdges[i] = colEdges[i - 1] || 0;
+  for (let i = 0; i < rowEdges.length; i++) if (rowEdges[i] == null) rowEdges[i] = rowEdges[i - 1] || 0;
+  // Frozen header row / index column: charts are clipped beneath them, never clamped.
+  const head = host.querySelector('thead td');
+  const idx = host.querySelector('tbody td.jexcel_row');
+  const clipTop = head ? Math.max(0, head.getBoundingClientRect().bottom - hostRect.top) : 0;
+  const clipLeft = idx ? Math.max(0, idx.getBoundingClientRect().right - hostRect.left) : 0;
+  return { colEdges, rowEdges, clipTop, clipLeft };
 }
 
 function pinAnchor(model) {
@@ -108,9 +113,17 @@ export function mountChartLayer(host, { getSheet, canEdit, onChange, overlayHost
   const charts = new Map();
   let scroller = null;
 
-  const onScrollOrResize = () => {
-    for (const rec of charts.values()) layout(rec);
+  let raf = 0;
+  const relayoutAll = () => {
+    raf = 0;
+    const edges = measureEdges(host);
+    if (edges) {
+      layer.style.setProperty('--chart-clip-top', edges.clipTop + 'px');
+      layer.style.setProperty('--chart-clip-left', edges.clipLeft + 'px');
+    }
+    for (const rec of charts.values()) layout(rec, edges);
   };
+  const onScrollOrResize = () => { if (!raf) raf = requestAnimationFrame(relayoutAll); };
 
   const bindScroll = () => {
     const next = host.querySelector('.jexcel_content') || host.querySelector('.jexcel_container') || null;
@@ -124,6 +137,11 @@ export function mountChartLayer(host, { getSheet, canEdit, onChange, overlayHost
     const sheet = getSheet() || { data: [], charts: [] };
     const seen = new Set();
     bindScroll();
+    const sharedEdges = measureEdges(host);
+    if (sharedEdges) {
+      layer.style.setProperty('--chart-clip-top', sharedEdges.clipTop + 'px');
+      layer.style.setProperty('--chart-clip-left', sharedEdges.clipLeft + 'px');
+    }
     for (const raw of sheet.charts || []) {
       const c = normalizeChart(raw);
       if (!c) continue;
@@ -135,7 +153,7 @@ export function mountChartLayer(host, { getSheet, canEdit, onChange, overlayHost
         layer.append(rec.el);
       }
       rec.model = { ...rec.model, ...c };
-      layout(rec);
+      layout(rec, sharedEdges);
       draw(rec, sheet);
     }
     for (const [id, rec] of charts) {
@@ -201,8 +219,8 @@ export function mountChartLayer(host, { getSheet, canEdit, onChange, overlayHost
         if (!drag) return;
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
         if (drag.kind === 'move') {
-          rec.model.x = Math.max(0, drag.ox + dx);
-          rec.model.y = Math.max(0, drag.oy + dy);
+          rec.model.x = rec.model.pin === 'float' ? Math.max(0, drag.ox + dx) : drag.ox + dx;
+          rec.model.y = rec.model.pin === 'float' ? Math.max(0, drag.oy + dy) : drag.oy + dy;
         } else {
           rec.model.w = Math.max(180, drag.ow + dx);
           rec.model.h = Math.max(140, drag.oh + dy);
@@ -227,15 +245,17 @@ export function mountChartLayer(host, { getSheet, canEdit, onChange, overlayHost
     return rec;
   }
 
-  function layout(rec) {
-    const edges = rec.dragging ? null : measureEdges(host);
-    if (!rec.dragging && rec.model.pin !== 'float' && edges) {
-      if (rec.model.anchorCol == null || rec.model.anchorRow == null) {
-        applyAnchor(rec.model, anchorFromOffset(rec.model.x, rec.model.y, edges.colEdges, edges.rowEdges));
+  function layout(rec, shared) {
+    if (!rec.dragging && rec.model.pin !== 'float') {
+      const edges = shared === undefined ? measureEdges(host) : shared;
+      if (edges) {
+        if (rec.model.anchorCol == null || rec.model.anchorRow == null) {
+          applyAnchor(rec.model, anchorFromOffset(rec.model.x, rec.model.y, edges.colEdges, edges.rowEdges));
+        }
+        const pos = offsetFromAnchor(pinAnchor(rec.model), edges.colEdges, edges.rowEdges);
+        rec.model.x = pos.x;
+        rec.model.y = pos.y;
       }
-      const pos = offsetFromAnchor(pinAnchor(rec.model), edges.colEdges, edges.rowEdges);
-      rec.model.x = Math.max(0, pos.x);
-      rec.model.y = Math.max(0, pos.y);
     }
     rec.el.style.left = rec.model.x + 'px';
     rec.el.style.top = rec.model.y + 'px';
@@ -369,6 +389,7 @@ export function mountChartLayer(host, { getSheet, canEdit, onChange, overlayHost
   };
 
   const destroy = () => {
+    if (raf) cancelAnimationFrame(raf);
     window.removeEventListener('resize', onScrollOrResize);
     if (scroller) scroller.removeEventListener('scroll', onScrollOrResize);
     for (const rec of charts.values()) { try { rec.chart.destroy(); } catch (_) {} rec.el.remove(); }
@@ -379,6 +400,7 @@ export function mountChartLayer(host, { getSheet, canEdit, onChange, overlayHost
   window.addEventListener('resize', onScrollOrResize);
   bindScroll();
   sync();
+  setTimeout(onScrollOrResize, 0);
   return { sync, add, destroy, layer, relayout: onScrollOrResize };
 }
 

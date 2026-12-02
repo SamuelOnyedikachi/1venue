@@ -11,15 +11,6 @@ const skip = process.env.DB_DRIVER !== 'sqlite' && !process.env.DATABASE_URL ? '
 if (process.env.DB_DRIVER === 'sqlite') require('./helpers/server');
 
 describe('v105 templates, public projects, uncommitted privacy, chart pins', () => {
-  it('bumps cache to ?v=105 and service worker to v119-2026-12-02', () => {
-    const html = read('public/index.html');
-    assert.match(html, /app\.css\?v=105/);
-    assert.match(html, /app\.js\?v=105/);
-    assert.match(html, /name="app-version" content="v119-2026-12-02"/);
-    assert.match(html, /data-asset="80"/);
-    assert.match(read('public/sw.js'), /VERSION = 'v119-2026-12-02'/);
-  });
-
   it('shows the Templates group on wide screens and hides Present for view-only slides', () => {
     const page = read('public/js/pages/project.js');
     assert.match(page, /anyWidth: true/);
@@ -32,8 +23,6 @@ describe('v105 templates, public projects, uncommitted privacy, chart pins', () 
     assert.match(css, /\.proj-ribbon \.rib-group\.on \{[\s\S]*box-shadow: none/);
     assert.doesNotMatch(css, /rib-group\.on \{[\s\S]*inset 0 0 0 1\.5px/);
     assert.match(css, /\.proj-rib-sub:not\(\[hidden\]\)/);
-    assert.match(css, /grid-template-columns: minmax\(0, 1fr\) minmax\(104px, 38%\)/);
-    assert.match(css, /aspect-ratio: 16 \/ 10/);
   });
 
   it('hides uncommitted UI for non-editors and omits it from editor-only APIs', () => {
@@ -108,7 +97,6 @@ test('uncommitted data is hidden from viewers and guests only see public project
     assert.ok(shown);
     assert.notEqual(shown.role, 'owner');
     assert.notEqual(shown.role, 'editor');
-    assert.ok(shown.preview, 'preview payload is attached for thumbnails');
 
     const mine = await guest.get('/api/projects?filter=mine');
     assert.equal(mine.status, 200, JSON.stringify(mine.body));

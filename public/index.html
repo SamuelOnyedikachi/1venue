@@ -2,7 +2,7 @@
 <html lang="en" data-theme="light">
   <head>
     <meta charset="utf-8" />
-    <meta name="app-version" content="v119-2026-12-02" data-asset="80" />
+    <meta name="app-version" content="v120-2026-12-02" data-asset="81" />
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
@@ -49,7 +49,7 @@
         width: min(560px, calc(100% - 24px));
       }
     </style>
-    <link rel="stylesheet" href="/css/app.css?v=105" />
+    <link rel="stylesheet" href="/css/app.css?v=106" />
     <link rel="stylesheet" href="/css/room.css?v=23" />
     <link rel="stylesheet" href="/features/features.css" />
     <script>
@@ -67,10 +67,41 @@
         if (p.fontScale) r.style.setProperty("--font-scale", p.fontScale);
       } catch (e) {}
     </script>
-    <script type="importmap">
-      { "imports": { "/js/app.js": "/js/app.js?v=105" } }
+    <script>
+      // Redeploy safety net: if the stylesheet failed to load (origin restarting, stale cache),
+      // clear SW + caches and reload once. sessionStorage guards against loops.
+      (function () {
+        var KEY = "venue.cssHeal";
+        function styled() {
+          try {
+            return !!getComputedStyle(document.documentElement).getPropertyValue("--s1").trim();
+          } catch (e) { return true; }
+        }
+        function heal() {
+          if (sessionStorage.getItem(KEY)) return;
+          try { sessionStorage.setItem(KEY, "1"); } catch (e) { return; }
+          var done = function () { location.reload(); };
+          var jobs = [];
+          if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+            jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); }));
+          }
+          if (window.caches) jobs.push(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }));
+          Promise.all(jobs).then(done, done);
+        }
+        window.addEventListener("load", function () {
+          if (styled()) { try { sessionStorage.removeItem(KEY); } catch (e) {} return; }
+          setTimeout(function () { if (!styled()) heal(); }, 400);
+        });
+        document.addEventListener("error", function (ev) {
+          var n = ev.target;
+          if (n && n.tagName === "LINK" && n.rel === "stylesheet") setTimeout(function () { if (!styled()) heal(); }, 300);
+        }, true);
+      })();
     </script>
-    <script type="module" src="/js/app.js?v=105"></script>
+    <script type="importmap">
+      { "imports": { "/js/app.js": "/js/app.js?v=106" } }
+    </script>
+    <script type="module" src="/js/app.js?v=106"></script>
   </head>
   <body>
     <div id="app">

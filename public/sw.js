@@ -1,7 +1,7 @@
 /* 1venue service worker: offline app shell, stale-while-revalidate for static assets, network-only for API/WS/media. */
-const VERSION = 'v119-2026-12-02';
+const VERSION = 'v120-2026-12-02';
 const SHELL = `shell-${VERSION}`;
-const ASSETS = `assets-${VERSION}`;
+const ASSETS = 'assets-shared'; // not versioned: older CSS/JS stay available as a fallback while a deploy is rolling out
 const PRECACHE = ['/', '/offline.html', '/css/app.css', '/css/room.css', '/js/app.js', '/js/ui.js', '/js/money.js', '/js/menu-pos.js', '/js/icons.js', '/js/commands.js', '/js/pwa.js', '/js/quran-cmd.js', '/brand/logo.svg', '/brand/mark-white.svg', '/manifest.webmanifest', '/icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
@@ -17,12 +17,27 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/files/') || url.pathname.startsWith('/auth/') || url.pathname === '/health') return;
   if (req.mode === 'navigate') {
-    e.respondWith(fetch(req).then((res) => { const copy = res.clone(); caches.open(SHELL).then((c) => c.put('/', copy)); return res; })
-      .catch(() => caches.match('/').then((r) => r || caches.match('/offline.html'))));
+    e.respondWith(fetch(req).then((res) => {
+      if (!res.ok) throw new Error('bad shell ' + res.status);
+      const copy = res.clone(); caches.open(SHELL).then((c) => c.put('/', copy)); return res;
+    }).catch(() => caches.match('/', { ignoreSearch: true }).then((r) => r || caches.match('/offline.html'))));
     return;
   }
-  if (/\.(js|css)$/.test(url.pathname)) { // network-first so new builds show immediately
-    e.respondWith(caches.open(ASSETS).then((c) => fetch(req, { cache: 'no-cache' }).then((res) => { if (res.ok) c.put(req, res.clone()); return res; }).catch(() => c.match(req))));
+  if (/\.(js|css)$/.test(url.pathname)) {
+    // Network-first so new builds show immediately. During a redeploy the origin can be briefly down
+    // or answer 5xx: never hand the page an error as CSS/JS, fall back to ANY cached copy (any ?v=).
+    e.respondWith((async () => {
+      const c = await caches.open(ASSETS);
+      try {
+        const res = await fetch(req, { cache: 'no-cache' });
+        if (res.ok) { c.put(url.pathname + '?sw', res.clone()).catch(() => {}); c.put(req, res.clone()).catch(() => {}); return res; }
+        throw new Error('bad asset ' + res.status);
+      } catch (err) {
+        const hit = (await c.match(req)) || (await c.match(url.pathname + '?sw')) || (await caches.match(req, { ignoreSearch: true }));
+        if (hit) return hit;
+        throw err;
+      }
+    })());
     return;
   }
   if (/\.(svg|png|webmanifest|woff2?)$/.test(url.pathname)) {

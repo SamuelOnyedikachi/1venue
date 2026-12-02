@@ -255,37 +255,6 @@ function canManage(member) {
 }
 
 
-async function attachPreviews(projects) {
-  if (!projects.length) return projects;
-  const ids = projects.map((p) => p.id);
-  const ph = ids.map((_, i) => `$${i + 1}`).join(',');
-  const rows = await many(
-    `SELECT f.project_id, f.kind AS preview_kind, f.title AS preview_title, f.theme AS preview_theme,
-            substr(COALESCE(f.latest_snapshot_text, ''), 1, 500) AS preview_text
-       FROM project_files f
-      WHERE f.deleted_at IS NULL
-        AND f.project_id IN (${ph})
-        AND f.id = (
-          SELECT f2.id FROM project_files f2
-           WHERE f2.project_id = f.project_id AND f2.deleted_at IS NULL
-           ORDER BY f2.position, f2.id LIMIT 1
-        )`,
-    ids
-  );
-  const byId = new Map(rows.map((r) => [Number(r.project_id), r]));
-  for (const p of projects) {
-    const r = byId.get(p.id);
-    const text = String((r && r.preview_text) || p.excerpt || p.description || '').replace(/\s+/g, ' ').trim().slice(0, 400);
-    p.preview = {
-      kind: (r && r.preview_kind) || 'doc',
-      title: (r && r.preview_title) || p.title || '',
-      text,
-      theme: (r && r.preview_theme) || 'light',
-    };
-  }
-  return projects;
-}
-
 async function listProjects(userId, { q = '', filter = 'all', sort = 'updated', limit = 80 } = {}) {
   const f = ['all', 'mine', 'shared', 'public'].includes(filter) ? filter : 'all';
   const order = sort === 'newest' ? 'p.created_at DESC, p.id DESC' : 'p.updated_at DESC, p.id DESC';
@@ -312,7 +281,7 @@ async function listProjects(userId, { q = '', filter = 'all', sort = 'updated', 
     for (const r of rows) {
       out.push(shapeProject(await ensureCanonicalSlug(r), { role: null }));
     }
-    return attachPreviews(out);
+    return out;
   }
   const params = [userId];
   const where = [];
@@ -338,7 +307,7 @@ async function listProjects(userId, { q = '', filter = 'all', sort = 'updated', 
   for (const r of rows) {
     out.push(shapeProject(await ensureCanonicalSlug(r), { role: r.role || (r.visibility === 'public' ? 'viewer' : null) }));
   }
-  return attachPreviews(out);
+  return out;
 }
 
 async function listForUser(userId) {

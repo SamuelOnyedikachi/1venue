@@ -2,15 +2,17 @@
 .proj-list { display: flex; flex-direction: column; gap: 1.25rem; padding-bottom: 3rem; }
 .proj-list-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
 .proj-grid { display: grid; grid-template-columns: 1fr; gap: .75rem; }
-@media (min-width: 900px) {
-  .proj-grid { grid-template-columns: 1fr 1fr; }
+@media (min-width: 700px) {
+  .proj-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1180px) {
+  .proj-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 .proj-card {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(104px, 38%);
-  gap: .7rem .85rem;
-  align-items: center;
-  padding: .75rem .8rem;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: .8rem .9rem;
   background: var(--s1, #fff);
   border: 1px solid var(--line);
   border-radius: var(--r-md);
@@ -21,31 +23,15 @@
   transition: box-shadow .15s var(--ease), transform .15s var(--ease);
 }
 .proj-card:hover { box-shadow: 0 8px 24px rgba(15,23,42,.08); transform: translateY(-1px); }
-.proj-card-body { display: flex; flex-direction: column; gap: .28rem; min-width: 0; align-self: stretch; }
+.proj-card-body { display: flex; flex-direction: column; gap: .3rem; min-width: 0; flex: 1; }
 .proj-card h3 { margin: 0; font-size: 1rem; line-height: 1.3; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .proj-card p { margin: 0; color: var(--muted); font-size: .82rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.proj-card-meta { display: flex; align-items: center; gap: .35rem; margin-top: auto; color: var(--faint); font-size: .72rem; flex-wrap: wrap; }
+.proj-card-meta { display: flex; align-items: center; gap: .35rem; margin-top: .35rem; color: var(--faint); font-size: .72rem; flex-wrap: wrap; }
 .proj-card-owner { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 9rem; }
 .proj-card-dot { opacity: .7; }
 .proj-vis-icon { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; color: var(--muted); flex: 0 0 auto; }
 .proj-vis-icon svg { width: 14px; height: 14px; }
 .proj-card-edit { display: inline-flex; align-items: center; padding: 0 .35rem; height: 16px; border-radius: 4px; font-size: .65rem; font-weight: 650; letter-spacing: .01em; color: var(--accent, #2563eb); background: color-mix(in srgb, var(--accent, #2563eb) 12%, transparent); }
-.proj-card-thumb { aspect-ratio: 16 / 10; width: 100%; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); background: var(--s2, #f1f5f9); }
-.proj-thumb-surface { width: 100%; height: 100%; padding: 6px 7px; overflow: hidden; }
-.proj-thumb-doc, .proj-thumb-slide { display: flex; flex-direction: column; gap: 3px; height: 100%; }
-.proj-thumb-doc strong, .proj-thumb-slide strong { font-size: .62rem; line-height: 1.2; color: var(--text); display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
-.proj-thumb-doc span, .proj-thumb-slide span { display: block; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--text) 14%, transparent); overflow: hidden; text-indent: -999px; }
-.proj-thumb-doc span:nth-child(2) { width: 92%; }
-.proj-thumb-doc span:nth-child(3) { width: 78%; }
-.proj-thumb-doc span:nth-child(4) { width: 86%; }
-.proj-card-thumb.kind-slides { background: #0f172a; }
-.proj-card-thumb.kind-slides .proj-thumb-surface { padding: 8px 9px; }
-.proj-card-thumb.kind-slides strong { color: #f8fafc; }
-.proj-card-thumb.kind-slides span { background: rgba(255,255,255,.22); }
-.proj-thumb-grid { display: flex; flex-direction: column; gap: 2px; height: 100%; }
-.proj-thumb-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; flex: 1; }
-.proj-thumb-row span { display: block; min-height: 8px; border-radius: 2px; background: #fff; border: 1px solid color-mix(in srgb, var(--line) 80%, #94a3b8); font-size: .42rem; line-height: 8px; overflow: hidden; white-space: nowrap; padding: 0 2px; color: var(--muted); }
-.proj-card-thumb.kind-sheet { background: #e8eef6; }
 .proj-vis {
   width: 32px; height: 32px; padding: 0; border: 0; border-radius: 10px;
   display: inline-grid; place-items: center;
@@ -853,12 +839,12 @@ tr.proj-page-thead-repeat td {
 .proj-sheet-tab { border: 0; background: transparent; font: inherit; font-size: .75rem; font-weight: 600; padding: .28rem .65rem; border-radius: 6px 6px 0 0; color: var(--muted); cursor: pointer; white-space: nowrap; }
 .proj-sheet-tab:hover { background: var(--s2, #f4f4f5); color: inherit; }
 .proj-sheet-tab.on { background: var(--s2, #eef2ff); color: var(--ink, #0f172a); }
-.proj-sheet-tab-menu { position: fixed; z-index: 80; min-width: 160px; background: var(--s1, #fff); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(15,23,42,.12); padding: .25rem; display: flex; flex-direction: column; }
+.proj-sheet-tab-menu { position: fixed; z-index: 2010; min-width: 160px; background: var(--s1, #fff); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(15,23,42,.12); padding: .25rem; display: flex; flex-direction: column; }
 .proj-sheet-tab-menu button { border: 0; background: transparent; text-align: left; font: inherit; font-size: .8rem; padding: .35rem .55rem; border-radius: 6px; cursor: pointer; }
 .proj-sheet-tab-menu button:hover { background: var(--s2, #f4f4f5); }
 .proj-sheet-tab-menu button:disabled { opacity: .4; cursor: default; }
 
-.proj-chart-layer { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+.proj-chart-layer { position: absolute; inset: 0; pointer-events: none; z-index: 3; clip-path: inset(var(--chart-clip-top, 0px) 0 0 var(--chart-clip-left, 0px)); }
 .proj-chart { position: absolute; pointer-events: auto; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(15,23,42,.12); display: flex; flex-direction: column; overflow: hidden; min-width: 180px; min-height: 140px; }
 .proj-chart-head { display: flex; align-items: center; gap: .35rem; padding: .3rem .45rem; border-bottom: 1px solid var(--line); cursor: move; font-size: .75rem; font-weight: 650; }
 .proj-chart-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -868,7 +854,8 @@ tr.proj-page-thead-repeat td {
 .proj-chart.is-readonly .proj-chart-head { cursor: default; }
 .proj-chart.is-readonly .proj-chart-actions,
 .proj-chart.is-readonly .proj-chart-resize { display: none !important; }
-.proj-chart-settings { position: fixed; z-index: 90; left: 50%; top: 50%; transform: translate(-50%,-50%); }
+/* inherits .sheet (z-index above .scrim, centred on desktop, bottom sheet on mobile) */
+.proj-chart-settings { max-height: min(86dvh, 640px); overflow: auto; }
 
 .proj-fx-ac { position: absolute; z-index: 60; left: 0; right: 0; top: 100%; margin-top: 2px; background: var(--s1, #fff); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(15,23,42,.12); max-height: 240px; overflow: auto; padding: .2rem; }
 .proj-fx-input { position: relative; }
@@ -1215,4 +1202,33 @@ body.proj-presenting .command-bar { display: none !important; }
     color: inherit;
     border: 0;
   }
+}
+
+
+/* v106 — thin, premium scrollbars for the sheet grid (light/dark, wider on touch) */
+.proj-sheet-host .jexcel_content {
+  --sb-size: 10px;
+  --sb-thumb: color-mix(in srgb, var(--text, #0f172a) 24%, transparent);
+  --sb-thumb-hover: color-mix(in srgb, var(--text, #0f172a) 42%, transparent);
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+@supports not selector(::-webkit-scrollbar) {
+  .proj-sheet-host .jexcel_content { scrollbar-width: thin; scrollbar-color: var(--sb-thumb) transparent; }
+}
+.proj-sheet-host .jexcel_content::-webkit-scrollbar { width: var(--sb-size); height: var(--sb-size); background: transparent; }
+.proj-sheet-host .jexcel_content::-webkit-scrollbar-track,
+.proj-sheet-host .jexcel_content::-webkit-scrollbar-corner { background: transparent; }
+.proj-sheet-host .jexcel_content::-webkit-scrollbar-thumb {
+  background: var(--sb-thumb);
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+  min-height: 36px;
+  min-width: 36px;
+}
+.proj-sheet-host .jexcel_content::-webkit-scrollbar-thumb:hover,
+.proj-sheet-host .jexcel_content::-webkit-scrollbar-thumb:active { background: var(--sb-thumb-hover); background-clip: padding-box; }
+@media (pointer: coarse) {
+  .proj-sheet-host .jexcel_content { --sb-size: 14px; }
 }

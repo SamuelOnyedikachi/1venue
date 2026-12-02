@@ -240,8 +240,8 @@ export async function createProjectSheet(element, opts = {}) {
     },
     oninsertrow: function () { if (!boot && canEdit) clampAndEmit(); },
     oninsertcolumn: function () { if (!boot && canEdit) clampAndEmit(); },
-    onresizecolumn: function () { if (!boot && canEdit) persistMeta(); },
-    onresizerow: function () { if (!boot && canEdit) persistMeta(); },
+    onresizecolumn: function () { if (chartLayer) chartLayer.relayout(); if (!boot && canEdit) persistMeta(); },
+    onresizerow: function () { if (chartLayer) chartLayer.relayout(); if (!boot && canEdit) persistMeta(); },
     oneditionstart: function () { armEditor(); syncFx(); },
     oneditionend: function () { clearRefHighlights(); pendingPick = null; fxBarFocused = false; syncFx(); },
     onselection: function () {
