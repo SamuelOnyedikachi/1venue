@@ -228,10 +228,36 @@ function writeWorksheet(wb, sheet, title, setup) {
   return ws;
 }
 
+/** Sheet objects (shapes, text boxes) become pictures anchored to their top-left cell. */
+async function addShapeImages(wb, ws, sheet) {
+  const list = (sheet && sheet.shapes) || [];
+  if (!list.length || !ws) return;
+  const shapes = require('./shapes');
+  const sharp = require('sharp');
+  const colW = (c) => Number((sheet.colWidths || {})[c]) || 100;
+  const rowH = (r) => Number((sheet.rowHeights || {})[r]) || 25;
+  for (const raw of list.slice(0, 200)) {
+    const m = shapes.normalizeSheetShape(raw);
+    if (!m) continue;
+    let col = m.anchorCol || 0, row = m.anchorRow || 0, dx = m.anchorDx || 0, dy = m.anchorDy || 0;
+    while (dx >= colW(col)) { dx -= colW(col); col += 1; }
+    while (dy >= rowH(row)) { dy -= rowH(row); row += 1; }
+    dx = Math.max(0, dx); dy = Math.max(0, dy);
+    try {
+      const png = await sharp(Buffer.from(shapes.standaloneSvg(m, { scale: 2 })), { density: 96 }).png().toBuffer();
+      const id = wb.addImage({ buffer: png, extension: 'png' });
+      ws.addImage(id, { tl: { col: col + dx / colW(col), row: row + dy / rowH(row) }, ext: { width: Math.max(2, m.w), height: Math.max(2, m.h || 2) }, editAs: 'oneCell' });
+    } catch (_) { /* a broken object never blocks the workbook */ }
+  }
+}
+
 async function toXlsx(json, title = 'Sheet', setup = null) {
   const wb = new ExcelJS.Workbook();
   const book = asWorkbook(json);
-  for (const sheet of book.sheets) writeWorksheet(wb, sheet, title, setup);
+  for (const sheet of book.sheets) {
+    const ws = writeWorksheet(wb, sheet, title, setup);
+    await addShapeImages(wb, ws, sheet);
+  }
   if (!wb.worksheets.length) writeWorksheet(wb, book, title, setup);
   const buf = await wb.xlsx.writeBuffer();
   return Buffer.from(buf);

@@ -118,7 +118,7 @@ test('client: Calibri default, page setup dropdown, footer views and zoom, Word-
   assert.match(mod, /\['cm', 'in'\]/);
   assert.match(mod, /menu\(anchor, \[\], \{ header: panel, cls: 'proj-pgs-menu' \}\)/);
   assert.match(page, /kind === 'doc' && onPageSetup \? pageSetupBtn\(onPageSetup\)/);
-  assert.match(page, /chart, onPageSetup \? pageSetupBtn\(onPageSetup\) : null/);
+  assert.match(page, /chart, (?:onObject \? objectBtn\(onObject\) : null, )?onPageSetup \? pageSetupBtn\(onPageSetup\) : null/);
   assert.match(page, /'data-tip': 'Page setup: size, orientation, margins'/);
   assert.match(page, /body: \{ pageSetup: next \}/);
   assert.match(page, /label: 'Undo', run: \(\) => setPageSetup\(prev/);
@@ -136,8 +136,8 @@ test('client: Calibri default, page setup dropdown, footer views and zoom, Word-
   // Live: another contributor's page setup change re-lays the pages out.
   assert.match(page, /JSON\.stringify\(currentFile\.pageSetup \|\| null\) !== before\) applyPageSetup\(\)/);
   const html = read('public/index.html');
-  assert.equal((html.match(/app\.css\?v=(\d+)/) || [])[1], '115');
-  assert.match(read('public/sw.js'), /VERSION = 'v129-/);
+  assert.ok(Number((html.match(/app\.css\?v=(\d+)/) || [])[1]) >= 115);
+  assert.ok(Number((read('public/sw.js').match(/VERSION = 'v(\d+)-/) || [])[1]) >= 129);
 });
 
 test('exports: docx page size/margins/Calibri defaults; xlsx pageSetup, margins and print titles', async () => {

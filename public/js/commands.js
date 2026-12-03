@@ -173,8 +173,14 @@ export function mountCommandBar(host) {
   });
   document.addEventListener('keydown', (e) => {
     const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
-    if ((e.key === '/' && !typing) || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k')) { e.preventDefault(); input.focus(); }
+    if ((e.key === '/' && !typing) || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k')) {
+      e.preventDefault();
+      // Pages may hide the bar (editor fullscreen); summon it on top until focus leaves it.
+      bar.classList.add('is-summoned');
+      input.focus();
+    }
   });
+  bar.addEventListener('focusout', () => { setTimeout(() => { if (!bar.contains(document.activeElement)) bar.classList.remove('is-summoned'); }, 0); });
   listeners.add(render);
   return bar;
 }

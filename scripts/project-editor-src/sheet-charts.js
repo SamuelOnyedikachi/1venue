@@ -69,7 +69,7 @@ export function chartSignature(model, cfg) {
 
 export const CHART_SETTLE_MS = 700;
 
-function measureEdges(host) {
+export function measureEdges(host) {
   if (!host) return null;
   const topCells = host.querySelectorAll('tbody td[data-y="0"][data-x]');
   const leftCells = host.querySelectorAll('tbody td[data-x="0"][data-y]');

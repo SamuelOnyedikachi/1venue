@@ -1,4 +1,5 @@
 'use strict';
+const { normalizeSheetShape } = require('./shapes');
 const { MIN_ROWS, MAX_ROWS, MAX_COLS, capGrid, sheetToJson } = require('./sheet-csv');
 
 function newSheetId() {
@@ -25,6 +26,7 @@ function normalizeSheet(raw = {}, fallbackName = 'Sheet1') {
   while (data.length < rows) data.push(Array(cols).fill(''));
   for (const row of data) while (row.length < cols) row.push('');
   const charts = Array.isArray(raw.charts) ? raw.charts.map(normalizeChart).filter(Boolean) : [];
+  const shapes = Array.isArray(raw.shapes) ? raw.shapes.map(normalizeSheetShape).filter(Boolean).slice(0, 200) : [];
   return {
     id: String(raw.id || newSheetId()),
     name: String(raw.name || fallbackName).trim().slice(0, 31) || fallbackName,
@@ -33,6 +35,7 @@ function normalizeSheet(raw = {}, fallbackName = 'Sheet1') {
     data,
     ...extras(raw),
     charts,
+    ...(shapes.length ? { shapes } : {}),
   };
 }
 
@@ -95,6 +98,7 @@ function packWorkbook(sheets, active = 0) {
     colWidths: cur.colWidths,
     rowHeights: cur.rowHeights,
     charts: cur.charts,
+    shapes: cur.shapes,
   };
 }
 
@@ -114,6 +118,7 @@ function workbookToJson(wb) {
     colWidths: book.colWidths,
     rowHeights: book.rowHeights,
     charts: book.charts,
+    shapes: book.shapes,
   });
 }
 
@@ -217,7 +222,7 @@ function readWorkbookFromY(ydoc) {
       id: 's1', name: 'Sheet1', rows, cols, data,
       styles: pick('styles'), merge: pick('merge'), formats: pick('formats'),
       wrap: pick('wrap'), borders: pick('borders'), colWidths: pick('colWidths'),
-      rowHeights: pick('rowHeights'), charts: pick('charts') || [],
+      rowHeights: pick('rowHeights'), charts: pick('charts') || [], shapes: pick('shapes') || [],
     }, 'Sheet1')], 0);
   }
   return asWorkbook({});
@@ -234,7 +239,7 @@ function writeWorkbookToY(ydoc, wb) {
       rows: s.rows, cols: s.cols,
       styles: s.styles, merge: s.merge, formats: s.formats,
       wrap: s.wrap, borders: s.borders, colWidths: s.colWidths,
-      rowHeights: s.rowHeights, charts: s.charts,
+      rowHeights: s.rowHeights, charts: s.charts, shapes: s.shapes,
     };
     const cells = ydoc.getMap('cells:' + s.id);
     const keep = new Set();
@@ -264,6 +269,7 @@ function workbookHasContent(input) {
   const book = asWorkbook(input || {});
   for (const s of book.sheets || []) {
     if (s.charts && s.charts.length) return true;
+    if (s.shapes && s.shapes.length) return true;
     for (const row of s.data || []) {
       for (const cell of row || []) {
         if (cell != null && String(cell).trim() !== '') return true;

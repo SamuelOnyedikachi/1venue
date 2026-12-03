@@ -258,6 +258,28 @@ async function docxBlock(D, n, ctx) {
   if (attrs['data-type'] === 'page-break' || /\bproj-page-break\b/.test(attrs.class || '')) {
     return [new D.Paragraph({ children: [new D.PageBreak()] })];
   }
+  if (attrs['data-type'] === 'shape') {
+    // Objects float in front of the text, anchored to this point: a floating picture in an empty, zero-height paragraph.
+    const box = findShapeBox(n);
+    if (!box) return [];
+    const m = shapeModelOf(box);
+    const png = await shapePng(m, '111827');
+    const emu = (px) => Math.round(px * 9525);
+    const img = new D.ImageRun({
+      type: 'png', data: png,
+      transformation: { width: Math.max(1, Math.round(m.w)), height: Math.max(1, Math.round(m.h || 2)) },
+      floating: {
+        horizontalPosition: { relative: D.HorizontalPositionRelativeFrom.COLUMN, offset: emu(m.x) },
+        verticalPosition: { relative: D.VerticalPositionRelativeFrom.PARAGRAPH, offset: emu(m.y) },
+        wrap: { type: D.TextWrappingType.NONE },
+        allowOverlap: true,
+        behindDocument: false,
+        zIndex: 10 + (m.z || 0),
+      },
+      altText: { name: m.kind, title: m.kind, description: m.text || m.kind },
+    });
+    return [new D.Paragraph({ children: [img], spacing: { before: 0, after: 0, line: 20, lineRule: 'exact' } })];
+  }
   if (attrs['data-type'] === 'sheet-embed' && ctx.resolveEmbed) {
     const b = await ctx.resolveEmbed({
       kind: 'sheet-embed', fileId: attrs['data-file-id'], sheetId: attrs['data-sheet-id'], range: attrs['data-range'] || 'A1',
@@ -452,6 +474,18 @@ function gradientSvg(css, w, h, { rx = 0 } = {}) {
 async function svgPng(svg) {
   return require('sharp')(Buffer.from(svg), { density: 96 }).png().toBuffer();
 }
+const shapesCore = require('./shapes');
+/** The object model stored on a shape box (data-* attributes + its text with <br> line breaks). */
+function shapeModelOf(box) {
+  const textNode = (box.children || []).find((c) => c.attrs && /\bproj-shape-text\b/.test(c.attrs.class || ''));
+  const textOfShape = (n) => (n.text != null ? n.text : n.name === 'br' ? '\n' : (n.children || []).map(textOfShape).join(''));
+  return shapesCore.fromDataAttrs((k) => (box.attrs || {})[k], textNode ? textOfShape(textNode) : '');
+}
+const isShapeBox = (n) => !!(n && n.attrs && n.attrs['data-kind'] && /\bproj-shape\b/.test(n.attrs.class || ''));
+const findShapeBox = (n) => (isShapeBox(n) ? n : ((n && n.children) || []).map(findShapeBox).find(Boolean) || null);
+async function shapePng(m, textColor) {
+  return require('sharp')(Buffer.from(shapesCore.standaloneSvg(m, { scale: 2, textColor })), { density: 96 }).png().toBuffer();
+}
 const b64 = (buf, type = 'png') => `image/${type};base64,` + Buffer.from(buf).toString('base64');
 
 /** An absolutely positioned element (a free-layout slide box), at any nesting depth. */
@@ -581,6 +615,7 @@ async function slideFromSection(pres, sec, theme) {
 }
 
 async function addBox(pres, slide, b, baseColor, parent = { x: 0, y: 0, w: SLIDE.wPx, h: SLIDE.hPx, px: 16 }) {
+  if (isShapeBox(b)) return addShapeObject(pres, slide, shapeModelOf(b), baseColor);
   const st = styleMap(b.attrs.style);
   // cqw/cqh are relative to the slide; % and em relative to the parent box and its font size.
   const ctxW = { w: SLIDE.wPx, h: SLIDE.hPx, pct: parent.w, em: parent.px };
@@ -633,6 +668,36 @@ async function addBox(pres, slide, b, baseColor, parent = { x: 0, y: 0, w: SLIDE
   }
   if (runs.length) slide.addText(runs, textOpts);
   await nested();
+}
+
+/** A slide object -> a native PowerPoint shape (text inside the shape where it has any). */
+function addShapeObject(pres, slide, m, baseColor) {
+  const k = shapesCore.KINDS.find((x) => x.id === m.kind) || {};
+  const hex = (c) => (c && c !== 'none' && c !== 'transparent' ? solidHex(c) : null);
+  let geo = { x: pxIn(m.x), y: pxIn(m.y), w: pxIn(m.w), h: pxIn(m.h) };
+  if (shapesCore.isLine(m.kind)) {
+    const color = hex(m.stroke) || '334155';
+    if (m.h < 24) geo = { ...geo, y: pxIn(m.y + m.h / 2), h: 0 };
+    else if (m.w < 24) geo = { ...geo, x: pxIn(m.x + m.w / 2), w: 0 };
+    const line = { color, width: Math.max(0.5, m.sw || 2) };
+    if (m.kind === 'arrow') line[m.flip && m.h < 24 ? 'beginArrowType' : 'endArrowType'] = 'triangle';
+    slide.addShape(pres.ShapeType.line, { ...geo, line, flipV: !!m.flip && m.h >= 24 && m.w >= 24 });
+    return;
+  }
+  const fill = hex(m.fill);
+  const stroke = m.sw > 0 ? hex(m.stroke) : null;
+  const opts = {
+    ...geo,
+    shape: k.ppt ? pres.ShapeType[k.ppt] : pres.ShapeType.rect,
+    fill: fill ? { color: fill } : { type: 'none' },
+    line: stroke ? { color: stroke, width: Math.max(0.25, m.sw) } : { type: 'none' },
+    fontFace: 'Inter', fontSize: Math.round(m.fs * 10) / 10, color: hex(m.color) || baseColor || '111111',
+    bold: !!m.bold, italic: !!m.italic, align: m.align, valign: m.valign === 'middle' ? 'middle' : m.valign,
+    margin: 4,
+  };
+  if (m.kind === 'round') opts.rectRadius = 0.18 * Math.min(geo.w, geo.h);
+  const text = m.text ? m.text.split('\n').map((t, i, a) => ({ text: t, options: i < a.length - 1 ? { breakLine: true } : {} })) : '';
+  slide.addText(text, opts);
 }
 
 async function richPptx(project) {

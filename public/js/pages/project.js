@@ -287,7 +287,7 @@ function ribGroupBtn(name, label, onClick) {
 function buildTemplateStrip(kind, onPick) {
   const row = h('div', { class: 'proj-rib-templates' });
   for (const tpl of (TEMPLATES_BY_KIND[kind] || [])) {
-    const thumb = `/img/templates/${encodeURIComponent(tpl.id)}.webp?v=115`;
+    const thumb = `/img/templates/${encodeURIComponent(tpl.id)}.webp?v=116`;
     row.append(h('button', {
       type: 'button',
       class: 'proj-rib-tpl',
@@ -418,7 +418,12 @@ function pageSetupBtn(onPageSetup) {
   return h('button', { type: 'button', class: 'icon-btn proj-pgs-btn', 'data-tip': 'Page setup: size, orientation, margins', 'aria-label': 'Page setup', 'aria-haspopup': 'menu', html: PAGE_ICONS.pageSetup, onclick: (e) => onPageSetup && onPageSetup(e.currentTarget) });
 }
 
-function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak, onSheetEmbed, kind = 'doc', onTemplate, slide, onPageSetup }) {
+const OBJECT_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="9" height="9" rx="1.5"/><circle cx="16.5" cy="7.5" r="4.5"/></svg>';
+function objectBtn(onObject) {
+  return h('button', { type: 'button', class: 'icon-btn proj-obj-btn-rib', 'data-tip': 'Insert object: shapes, lines, text box', 'aria-label': 'Insert object', 'aria-haspopup': 'menu', html: OBJECT_ICON, onclick: (e) => onObject && onObject(e.currentTarget) });
+}
+
+function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak, onSheetEmbed, kind = 'doc', onTemplate, slide, onPageSetup, onObject }) {
   if (!canEdit) return h('div', { class: 'proj-ribbon' }, h('span', { class: 'rib-lab' }, 'View only'));
   const style = h('select', { class: 'proj-select', 'aria-label': 'Style', onchange: () => {
     const ed = getEditor(); if (!ed) return;
@@ -491,7 +496,7 @@ function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak,
   const paraTools = h('div', { class: 'rib-cluster' },
     alignL, alignC, alignR, bullet, ordered, check, indent, outdent,
   );
-  const insertTools = h('div', { class: 'rib-cluster' }, link, image, table, sheetEmbed, hr, pageBreak, kind === 'doc' && onPageSetup ? pageSetupBtn(onPageSetup) : null);
+  const insertTools = h('div', { class: 'rib-cluster' }, link, image, onObject ? objectBtn(onObject) : null, table, sheetEmbed, hr, pageBreak, kind === 'doc' && onPageSetup ? pageSetupBtn(onPageSetup) : null);
   const reviewTools = h('div', { class: 'rib-cluster' }, comment, clearFmt);
 
   const presentBtn = slide ? h('button', {
@@ -596,7 +601,7 @@ function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak,
 
 
 
-function buildSheetRibbon(getApi, { canEdit, onTemplate, onPageSetup }) {
+function buildSheetRibbon(getApi, { canEdit, onTemplate, onPageSetup, onObject }) {
   if (!canEdit) return h('div', { class: 'proj-ribbon' }, h('span', { class: 'rib-lab' }, 'View only'));
   const api = () => getApi && getApi();
   const font = h('select', { class: 'proj-select', 'aria-label': 'Font', onchange: () => api() && api().applyStyle && api().applyStyle({ 'font-family': font.value }) },
@@ -720,7 +725,7 @@ function buildSheetRibbon(getApi, { canEdit, onTemplate, onPageSetup }) {
   const textTools = h('div', { class: 'rib-cluster' }, font, size);
   const formatTools = h('div', { class: 'rib-cluster' }, bold, italic, underline, strike, color, fill);
   const alignTools = h('div', { class: 'rib-cluster' }, alignL, alignC, alignR);
-  const cellTools = h('div', { class: 'rib-cluster' }, borderBtn, format, currencyBtn, wrapBtn, merge, clear, chart, onPageSetup ? pageSetupBtn(onPageSetup) : null);
+  const cellTools = h('div', { class: 'rib-cluster' }, borderBtn, format, currencyBtn, wrapBtn, merge, clear, chart, onObject ? objectBtn(onObject) : null, onPageSetup ? pageSetupBtn(onPageSetup) : null);
 
   const templatesBtn = ribGroupBtn('layers', 'Templates', () => {});
   const textBtn = ribGroupBtn('type', 'Text', () => {});
@@ -1138,6 +1143,22 @@ export async function mount(view, params) {
   function openPageSetupMenu(anchor) {
     if (!pageMod || !currentFile) return;
     openPageSetup(anchor, { P: pageMod, get: fileSetup, set: (n) => setPageSetup(n), kindLabel: fileKind() === 'sheet' ? 'spreadsheet' : 'document' });
+  }
+  // Insert object: a text box, shapes and lines, placed on the slide, the doc page or over the sheet.
+  function openObjectMenu(anchor) {
+    if (!pageMod || !edApi || !edApi.insertShape) return;
+    const kinds = pageMod.SHAPE_KINDS || [];
+    const icons = pageMod.SHAPE_ICONS || {};
+    let m = null;
+    const pick = (id) => { if (m) m.remove(); try { edApi.insertShape(id); } catch (e) { toastErr(e); } };
+    const grid = (group) => h('div', { class: 'proj-obj-grid' }, ...kinds.filter((k) => k.group === group).map((k) =>
+      h('button', { type: 'button', class: 'proj-obj-btn', 'data-tip': k.label, 'aria-label': k.label, html: icons[k.id] || '', onclick: (e) => { e.stopPropagation(); pick(k.id); } })));
+    const head = h('div', { class: 'proj-obj-head', onclick: (e) => e.stopPropagation() },
+      h('button', { type: 'button', class: 'proj-obj-btn proj-obj-text', 'aria-label': 'Text box', html: (icons.text || '') + '<span>Text box</span>', onclick: (e) => { e.stopPropagation(); pick('text'); } }),
+      h('div', { class: 'proj-obj-lab' }, 'Shapes'), grid('basic'),
+      h('div', { class: 'proj-obj-lab' }, 'Lines'), grid('lines'),
+    );
+    m = menu(anchor, [], { header: head, cls: 'proj-obj-menu' });
   }
   function sheetTable() { return pageEl.querySelector('.jexcel_content > table') || pageEl.querySelector('.jexcel_content table'); }
   function applyZoom(z) {
@@ -1722,7 +1743,7 @@ export async function mount(view, params) {
     if (tpl && tpl.id) {
       preview.append(h('img', {
         class: 'proj-template-thumb',
-        src: '/img/templates/' + tpl.id + '.webp?v=115',
+        src: '/img/templates/' + tpl.id + '.webp?v=116',
         alt: '',
         width: '480',
         height: '300',
@@ -1932,11 +1953,18 @@ export async function mount(view, params) {
       return;
     }
     presentIndex = Math.max(0, Math.min(els.length - 1, Number(index) || 0));
-    els.forEach((el, i) => el.classList.toggle('is-current', i === presentIndex));
+    // Present is strictly read-only: never touch the editor's own slide DOM (no classes, no attributes).
+    // ProseMirror treats attribute mutations on its node DOM as edits and re-parses them, which
+    // mangled template slides (styled boxes became <strong>, slides nested) and synced the damage.
     const src = els[presentIndex];
     const clone = src.cloneNode(true);
     clone.classList.add('is-current', 'proj-present-slide');
     clone.removeAttribute('contenteditable');
+    clone.querySelectorAll('[contenteditable]').forEach((n) => n.removeAttribute('contenteditable'));
+    clone.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'));
+    clone.querySelectorAll('.ProseMirror-trailingBreak, .ProseMirror-separator').forEach((n) => n.remove());
+    clone.querySelectorAll('.proj-shape-ui').forEach((n) => n.remove());
+    clone.querySelectorAll('.proj-shape.is-selected, .proj-shape.is-editing').forEach((n) => n.classList.remove('is-selected', 'is-editing'));
     const canvas = h('div', { class: 'proj-page proj-present-canvas' }, h('div', { class: 'ProseMirror proj-doc' }, clone));
     presentFrame.replaceChildren(canvas);
     presentStage.dataset.slideTheme = (app && app.dataset && app.dataset.slideTheme) || (currentFile && currentFile.theme) || 'light';
@@ -1966,7 +1994,6 @@ export async function mount(view, params) {
         fsTarget.requestFullscreen().catch(() => {});
       }
     } else {
-      [...pageEl.querySelectorAll('.is-current')].forEach((el) => el.classList.remove('is-current'));
       presentFrame.replaceChildren();
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
       document.body.classList.remove('proj-focus');
@@ -2718,7 +2745,12 @@ export async function mount(view, params) {
     if (!el) { toast('The commented text is no longer in this file', { icon: 'info', ms: 1600 }); return; }
     if (isMobile()) closeMobileSheet();
     el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    pageEl.querySelectorAll(sel).forEach((n) => { n.classList.remove('is-flash'); void n.offsetWidth; n.classList.add('is-flash'); setTimeout(() => n.classList.remove('is-flash'), 1600); });
+    // Flash via a style rule, not a class on the mark: editor DOM must never be mutated directly.
+    let flash = document.getElementById('proj-comment-flash');
+    if (!flash) { flash = document.createElement('style'); flash.id = 'proj-comment-flash'; document.head.appendChild(flash); }
+    flash.textContent = `.proj-page .ProseMirror ${sel} { background-color: color-mix(in srgb, var(--accent, #2563eb) 18%, transparent); }`;
+    clearTimeout(jumpToComment.t);
+    jumpToComment.t = setTimeout(() => { flash.textContent = ''; }, 1600);
   }
   async function refreshComments() {
     try { comments = (await q('/comments')).comments || []; } catch (_) { return; }
@@ -2932,7 +2964,7 @@ export async function mount(view, params) {
       });
       allowSave = true;
       scheduleSheetPages();
-      const nextRibbon = buildSheetRibbon(() => edApi, { canEdit, onTemplate: (tpl, mode) => applyTemplateToEditor('sheet', tpl, mode, edApi), onPageSetup: openPageSetupMenu });
+      const nextRibbon = buildSheetRibbon(() => edApi, { canEdit, onTemplate: (tpl, mode) => applyTemplateToEditor('sheet', tpl, mode, edApi), onPageSetup: openPageSetupMenu, onObject: openObjectMenu });
       if (edApi && edApi.attachFormulaBar && nextRibbon.fx) edApi.attachFormulaBar(nextRibbon.fx);
       nextRibbon.sync && nextRibbon.sync();
       pageEl.addEventListener('mouseup', () => nextRibbon.sync && nextRibbon.sync());
@@ -3019,6 +3051,7 @@ export async function mount(view, params) {
       onBreak: () => edApi?.editor.chain().focus().setPageBreak().run(),
       onSheetEmbed: openInsertSheetEmbed,
       onPageSetup: openPageSetupMenu,
+      onObject: openObjectMenu,
       kind,
       onTemplate: (tpl, mode) => applyTemplateToEditor(kind, tpl, mode, edApi),
       slide: kind === 'slides' ? {

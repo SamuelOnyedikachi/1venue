@@ -5,6 +5,7 @@ import { createCollabProvider } from './collab-client.js';
 import { REF_COLORS, a1, rangeA1, parseRefs, insertRef, mirrorHtml } from './sheet-fx.js';
 import { asWorkbook, packWorkbook, uniqueSheetName, newSheetId, writeWorkbookToY, readWorkbookFromY, normalizeSheet, parseA1Range, colName as a1Name, workbookHasContent } from './sheet-book.js';
 import { installSheetFormulas, rewriteFormulas, attachFormulaAutocomplete } from './sheet-formulas.js';
+import { mountShapeLayer } from './sheet-shapes.js';
 import { mountChartLayer } from './sheet-charts.js';
 
 function loadCss(href) {
@@ -242,8 +243,8 @@ export async function createProjectSheet(element, opts = {}) {
     },
     oninsertrow: function () { if (!boot && canEdit) clampAndEmit(); },
     oninsertcolumn: function () { if (!boot && canEdit) clampAndEmit(); },
-    onresizecolumn: function () { if (chartLayer) chartLayer.relayout(); if (!boot && canEdit) persistMeta(); },
-    onresizerow: function () { if (chartLayer) chartLayer.relayout(); if (!boot && canEdit) persistMeta(); },
+    onresizecolumn: function () { if (chartLayer) chartLayer.relayout(); if (shapeLayer) shapeLayer.relayout(); if (!boot && canEdit) persistMeta(); },
+    onresizerow: function () { if (chartLayer) chartLayer.relayout(); if (shapeLayer) shapeLayer.relayout(); if (!boot && canEdit) persistMeta(); },
     oneditionstart: function () { armEditor(); syncFx(); },
     oneditionend: function () { clearRefHighlights(); pendingPick = null; fxBarFocused = false; syncFx(); },
     onselection: function () {
@@ -262,6 +263,7 @@ export async function createProjectSheet(element, opts = {}) {
   installSheetFormulas(() => inst);
 
   let chartLayer = null;
+  let shapeLayer = null;
   let paintingTabs = false;
 
   const formatStore = Object.assign({}, initial.formats || {});
@@ -874,6 +876,7 @@ export async function createProjectSheet(element, opts = {}) {
       cols: grid[0] ? grid[0].length : 0,
       data: grid,
       charts: (book.sheets[book.active] && book.sheets[book.active].charts) || [],
+      shapes: (book.sheets[book.active] && book.sheets[book.active].shapes) || [],
     };
     if (styles && Object.keys(styles).length) out.styles = styles;
     if (merge && Object.keys(merge).length) out.merge = merge;
@@ -949,6 +952,7 @@ export async function createProjectSheet(element, opts = {}) {
       try { inst.updateSelectionFromCoords(sel[0], sel[1], sel[2] != null ? sel[2] : sel[0], sel[3] != null ? sel[3] : sel[1]); } catch (_) {}
     }
     if (chartLayer) chartLayer.sync();
+    if (shapeLayer) shapeLayer.sync();
     paintTabs();
   }
 
@@ -981,6 +985,7 @@ export async function createProjectSheet(element, opts = {}) {
     clearRefHighlights();
     document.querySelectorAll('.proj-size-pop, .proj-fx-ac, .proj-chart-settings, .proj-sheet-tab-menu').forEach((n) => n.remove());
     try { if (chartLayer) chartLayer.destroy(); } catch (_) {}
+    try { if (shapeLayer) shapeLayer.destroy(); } catch (_) {}
     try { host.removeEventListener('keydown', onClearKey, true); } catch (_) {}
     try { if (inst && inst.destroy) inst.destroy(); } catch (_) {}
     try { if (provider) provider.destroy(); } catch (_) {}
@@ -1368,10 +1373,23 @@ export async function createProjectSheet(element, opts = {}) {
       persistY();
     },
   });
+  shapeLayer = mountShapeLayer(host, {
+    getSheet: () => book.sheets[book.active],
+    canEdit,
+    onChange: (list) => {
+      if (!book.sheets[book.active]) return;
+      book.sheets[book.active].shapes = list;
+      book = packWorkbook(book.sheets, book.active);
+      emit();
+      persistY();
+    },
+  });
+  function insertShape(kind) { return shapeLayer && canEdit ? shapeLayer.add(kind) : null; }
   paintTabs();
 
   return {
     kind: 'sheet',
+    insertShape,
     editor: null,
     sheet: inst,
     provider,
