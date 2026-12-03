@@ -817,9 +817,14 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
         title: (file && file.title) || ctxp.project.title,
         html: snap.latest_snapshot_html,
         text: snap.latest_snapshot_text,
+        // The exporters prefer latestSnapshot*; the project row's copy is the all-files rollup (refreshed by any
+        // file PATCH), so single-file exports must override it with this file's own content.
+        latestSnapshotHtml: snap.latest_snapshot_html,
+        latestSnapshotText: snap.latest_snapshot_text,
         json: file && file.json,
         kind: (file && file.kind) || 'doc',
         theme: file && file.theme,
+        pageSetup: file && file.pageSetup,
         files: packFiles,
         singleFile: !wantZip,
       }, format);
@@ -913,6 +918,11 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     if (b.title != null) patch.title = b.title;
     if (b.theme != null) patch.theme = b.theme;
     if (b.visibility != null) patch.visibility = b.visibility;
+    // Page setup (size, orientation, margins) is formatting, like the theme: any editor may change it.
+    if (b.pageSetup != null) {
+      if (!cur || (cur.kind !== 'doc' && cur.kind !== 'sheet')) throw httpError(400, 'Page setup is for documents and spreadsheets');
+      patch.pageSetup = b.pageSetup;
+    }
     const file = await files.updateFile(ctxp.project.id, Number(fid), patch);
     // Everyone on the project refetches the list (the server filters it), so a file that became private disappears for them.
     live.publish(ctxp.project.id, 'file-updated', { fileId: file.id, by: ctxp.user.id });

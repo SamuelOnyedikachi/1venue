@@ -12,6 +12,7 @@ ENV NODE_ENV=production PORT=3000 DATA_DIR=/data STORAGE_DIR=/data/uploads NODE_
 WORKDIR /app
 
 # LibreOffice headless (nogui) + poppler for pdftoppm - same recipe as teams.
+# fonts-crosextra-carlito: metric-compatible Calibri, so PDFs of Calibri documents keep Word's line breaks.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       tini \
       ca-certificates \
@@ -19,6 +20,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       poppler-utils \
       fonts-dejavu-core \
       fonts-liberation \
+      fonts-crosextra-carlito \
       libreoffice-impress-nogui \
       libreoffice-writer-nogui \
     && rm -rf /var/lib/apt/lists/* \

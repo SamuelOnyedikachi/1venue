@@ -8,8 +8,12 @@ import { loadMoney, moneyConfig } from '../money.js';
 import { createCommitCombobox, specialCompareOptions } from './project-compare.js';
 import { projectChat } from './project-chat.js';
 import { bus as liveBus } from '../messages/live.js';
+import { PAGE_ICONS, openPageSetup, viewStore, buildStatusFooter, paintSheetPages, clampZoom } from './project-page.js';
 
+// Calibri is the default face for docs, sheets and slides (Carlito, its metric twin, when Calibri isn't installed).
+const DOC_FONT = 'Calibri, Carlito, "Segoe UI", Arial, sans-serif';
 const FONTS = [
+  [DOC_FONT, 'Calibri'],
   ['Inter, var(--font), sans-serif', 'Inter'],
   ['Arial, Helvetica, sans-serif', 'Arial'],
   ['Georgia, "Times New Roman", serif', 'Georgia'],
@@ -283,7 +287,7 @@ function ribGroupBtn(name, label, onClick) {
 function buildTemplateStrip(kind, onPick) {
   const row = h('div', { class: 'proj-rib-templates' });
   for (const tpl of (TEMPLATES_BY_KIND[kind] || [])) {
-    const thumb = `/img/templates/${encodeURIComponent(tpl.id)}.webp?v=114`;
+    const thumb = `/img/templates/${encodeURIComponent(tpl.id)}.webp?v=115`;
     row.append(h('button', {
       type: 'button',
       class: 'proj-rib-tpl',
@@ -410,7 +414,11 @@ function attachRibbonGroups(wrap, bar, desk, sub, groups) {
   return wrap;
 }
 
-function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak, onSheetEmbed, kind = 'doc', onTemplate, slide }) {
+function pageSetupBtn(onPageSetup) {
+  return h('button', { type: 'button', class: 'icon-btn proj-pgs-btn', 'data-tip': 'Page setup: size, orientation, margins', 'aria-label': 'Page setup', 'aria-haspopup': 'menu', html: PAGE_ICONS.pageSetup, onclick: (e) => onPageSetup && onPageSetup(e.currentTarget) });
+}
+
+function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak, onSheetEmbed, kind = 'doc', onTemplate, slide, onPageSetup }) {
   if (!canEdit) return h('div', { class: 'proj-ribbon' }, h('span', { class: 'rib-lab' }, 'View only'));
   const style = h('select', { class: 'proj-select', 'aria-label': 'Style', onchange: () => {
     const ed = getEditor(); if (!ed) return;
@@ -483,7 +491,7 @@ function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak,
   const paraTools = h('div', { class: 'rib-cluster' },
     alignL, alignC, alignR, bullet, ordered, check, indent, outdent,
   );
-  const insertTools = h('div', { class: 'rib-cluster' }, link, image, table, sheetEmbed, hr, pageBreak);
+  const insertTools = h('div', { class: 'rib-cluster' }, link, image, table, sheetEmbed, hr, pageBreak, kind === 'doc' && onPageSetup ? pageSetupBtn(onPageSetup) : null);
   const reviewTools = h('div', { class: 'rib-cluster' }, comment, clearFmt);
 
   const presentBtn = slide ? h('button', {
@@ -588,7 +596,7 @@ function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak,
 
 
 
-function buildSheetRibbon(getApi, { canEdit, onTemplate }) {
+function buildSheetRibbon(getApi, { canEdit, onTemplate, onPageSetup }) {
   if (!canEdit) return h('div', { class: 'proj-ribbon' }, h('span', { class: 'rib-lab' }, 'View only'));
   const api = () => getApi && getApi();
   const font = h('select', { class: 'proj-select', 'aria-label': 'Font', onchange: () => api() && api().applyStyle && api().applyStyle({ 'font-family': font.value }) },
@@ -712,7 +720,7 @@ function buildSheetRibbon(getApi, { canEdit, onTemplate }) {
   const textTools = h('div', { class: 'rib-cluster' }, font, size);
   const formatTools = h('div', { class: 'rib-cluster' }, bold, italic, underline, strike, color, fill);
   const alignTools = h('div', { class: 'rib-cluster' }, alignL, alignC, alignR);
-  const cellTools = h('div', { class: 'rib-cluster' }, borderBtn, format, currencyBtn, wrapBtn, merge, clear, chart);
+  const cellTools = h('div', { class: 'rib-cluster' }, borderBtn, format, currencyBtn, wrapBtn, merge, clear, chart, onPageSetup ? pageSetupBtn(onPageSetup) : null);
 
   const templatesBtn = ribGroupBtn('layers', 'Templates', () => {});
   const textBtn = ribGroupBtn('type', 'Text', () => {});
@@ -1076,6 +1084,155 @@ export async function mount(view, params) {
   );
   const col = h('div', { class: 'proj-col' });
   const side = h('aside', { class: 'proj-side', hidden: true });
+
+  // v115: page setup (size, orientation, margins), view modes and zoom. Zoom and view are per user, per file.
+  let pageMod = null;
+  let viewCtl = null;
+  let vstore = null;
+  let sheetPages = 0;
+  let sheetT = 0;
+  const footViews = h('div', { class: 'pf-views-slot' });
+  const footPages = h('span', { class: 'pf-pages' });
+  const footZoom = h('div', { class: 'pf-zoom-slot' });
+  foot.prepend(footViews, footPages);
+  foot.append(footZoom);
+  const fileKind = () => (currentFile && currentFile.kind) || 'doc';
+  const DEFAULT_SETUP = { size: 'a4', orientation: 'portrait', margin: 'normal', unit: 'cm' };
+  function fileSetup() { return (currentFile && currentFile.pageSetup) || DEFAULT_SETUP; }
+  function applyPageSetup() {
+    const ps = fileSetup();
+    pageEl.dataset.pageSetup = JSON.stringify(ps);
+    pageEl.dataset.kind = fileKind();
+    if (fileKind() !== 'doc') {
+      pageEl.querySelectorAll(':scope > .proj-papers').forEach((n) => n.remove());
+      pageEl.style.minHeight = '';
+    }
+    if (pageMod) {
+      const d = pageMod.pageDims(ps);
+      const set = (k, v) => pageEl.style.setProperty(k, v + 'px');
+      set('--pg-w', d.px.w); set('--pg-h', d.px.h); set('--pg-ch', d.px.contentH); set('--pg-cw', d.px.contentW);
+      set('--pg-mt', d.px.top); set('--pg-mr', d.px.right); set('--pg-mb', d.px.bottom); set('--pg-ml', d.px.left);
+    }
+    pageEl.dispatchEvent(new CustomEvent('proj-relayout'));
+    if (fileKind() === 'sheet') scheduleSheetPages();
+  }
+  async function setPageSetup(next, { undoable = true } = {}) {
+    if (!currentFile) return;
+    const prev = fileSetup();
+    const fid = currentFile.id;
+    currentFile.pageSetup = next;
+    applyPageSetup();
+    try {
+      const r = await q(`/files/${fid}`, { method: 'PATCH', body: { pageSetup: next } });
+      if (!currentFile || currentFile.id !== fid) return;
+      if (r.file && r.file.pageSetup) currentFile.pageSetup = r.file.pageSetup;
+      const f = (fileList || []).find((x) => Number(x.id) === Number(fid));
+      if (f) f.pageSetup = currentFile.pageSetup;
+      applyPageSetup();
+      if (undoable && pageMod) toast(pageMod.describePageSetup(currentFile.pageSetup), { icon: 'check', ms: 2600, action: { label: 'Undo', run: () => setPageSetup(prev, { undoable: false }) } });
+    } catch (e) {
+      if (currentFile && currentFile.id === fid) { currentFile.pageSetup = prev; applyPageSetup(); }
+      toastErr(e);
+    }
+  }
+  function openPageSetupMenu(anchor) {
+    if (!pageMod || !currentFile) return;
+    openPageSetup(anchor, { P: pageMod, get: fileSetup, set: (n) => setPageSetup(n), kindLabel: fileKind() === 'sheet' ? 'spreadsheet' : 'document' });
+  }
+  function sheetTable() { return pageEl.querySelector('.jexcel_content > table') || pageEl.querySelector('.jexcel_content table'); }
+  function applyZoom(z) {
+    const k = fileKind();
+    const f = clampZoom(z) / 100;
+    if (k === 'doc') { pageEl.style.zoom = String(f); updatePageCount(); }
+    else pageEl.style.zoom = '';
+    if (k === 'sheet') { const t = sheetTable(); if (t) t.style.zoom = String(f); scheduleSheetPages(); }
+  }
+  function fitZoom(initial = false) {
+    const k = fileKind();
+    if (k === 'doc') {
+      const pw = pageMod ? pageMod.pageDims(fileSetup()).px.w : 794;
+      const avail = Math.max(120, desk.clientWidth - (desk.clientWidth <= 640 ? 16 : 48));
+      const z = Math.floor((avail / pw) * 100);
+      return clampZoom(initial ? Math.min(100, z) : z);
+    }
+    if (k === 'sheet') {
+      if (initial) return 100;
+      const t = sheetTable(); const c = pageEl.querySelector('.jexcel_content');
+      if (!t || !c || !t.offsetWidth) return 100;
+      return clampZoom(Math.floor((c.clientWidth / t.offsetWidth) * 100));
+    }
+    return 100;
+  }
+  function updatePageCount() {
+    const k = fileKind();
+    if (k === 'doc' && pageEl.dataset.layout !== 'web') {
+      const n = Number(pageEl.dataset.pages || 1) || 1;
+      const papers = [...pageEl.querySelectorAll(':scope > .proj-papers > .proj-paper')];
+      const r = desk.getBoundingClientRect();
+      const mid = r.top + Math.min(desk.clientHeight, r.height) / 2;
+      let cur = 1;
+      papers.forEach((pp, i) => { if (pp.getBoundingClientRect().top <= mid) cur = i + 1; });
+      footPages.textContent = `Page ${Math.min(cur, n)} of ${n}`;
+      footPages.setAttribute('data-tip', pageMod ? pageMod.describePageSetup(fileSetup()) : '');
+    } else if (k === 'sheet' && sheetPages) {
+      footPages.textContent = `${sheetPages} page${sheetPages === 1 ? '' : 's'} when printed`;
+      footPages.setAttribute('data-tip', pageMod ? pageMod.describePageSetup(fileSetup()) : '');
+    } else { footPages.textContent = ''; footPages.removeAttribute('data-tip'); }
+  }
+  function scheduleSheetPages() {
+    clearTimeout(sheetT);
+    sheetT = setTimeout(() => {
+      if (fileKind() !== 'sheet' || !pageMod) return;
+      const t = sheetTable();
+      if (t && viewCtl) t.style.zoom = String(viewCtl.zoom / 100);
+      const mode = vstore ? vstore.get('view', 'normal') : 'normal';
+      const ps = fileSetup();
+      sheetPages = paintSheetPages(pageEl, mode, pageMod.pageDims(ps), pageMod.describePageSetup(ps));
+      updatePageCount();
+    }, 120);
+  }
+  function paintStatus() {
+    const k = fileKind();
+    vstore = viewStore(state.user && (state.user.id || state.user.userId), currentFile && currentFile.id);
+    footViews.replaceChildren(); footZoom.replaceChildren(); footPages.textContent = '';
+    foot.dataset.kind = k;
+    viewCtl = null;
+    if (k === 'slides') { pageEl.style.zoom = ''; delete pageEl.dataset.layout; return; }
+    const views = k === 'doc'
+      ? [{ id: 'print', label: 'Print Layout', icon: 'print' }, { id: 'web', label: 'Web Layout', icon: 'web' }]
+      : [{ id: 'normal', label: 'Normal', icon: 'normal' }, { id: 'layout', label: 'Page Layout', icon: 'pageLayout' }, { id: 'breaks', label: 'Page Break Preview', icon: 'breaks' }];
+    let view = vstore.get('view', views[0].id);
+    if (!views.some((v) => v.id === view)) view = views[0].id;
+    const zoom = clampZoom(vstore.get('zoom', null) != null ? vstore.get('zoom') : fitZoom(true));
+    const ctl = buildStatusFooter({
+      views, view, zoom,
+      onView: (id) => {
+        vstore.set('view', id);
+        if (fileKind() === 'doc') { pageEl.dataset.layout = id; pageEl.dispatchEvent(new CustomEvent('proj-relayout')); updatePageCount(); }
+        else { if (id === 'normal') sheetPages = 0; scheduleSheetPages(); }
+      },
+      onZoom: (z) => { vstore.set('zoom', z); applyZoom(z); },
+      onFit: () => fitZoom(false),
+      onFullscreen: k === 'sheet' ? () => setProjectFullscreen(!isProjectFullscreen()) : null,
+    });
+    viewCtl = ctl;
+    if (ctl.views) footViews.append(ctl.views);
+    footZoom.append(ctl.zoomBox);
+    if (k === 'doc') pageEl.dataset.layout = view; else delete pageEl.dataset.layout;
+    applyZoom(zoom);
+    updatePageCount();
+  }
+  pageEl.addEventListener('proj-pages', () => updatePageCount());
+  let pageScrollT = 0;
+  desk.addEventListener('scroll', () => { if (!pageScrollT) pageScrollT = requestAnimationFrame(() => { pageScrollT = 0; updatePageCount(); }); }, { passive: true });
+  // Ctrl/Cmd + wheel zooms the page (not the browser).
+  desk.addEventListener('wheel', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || !viewCtl) return;
+    e.preventDefault();
+    viewCtl.change(viewCtl.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
+  }, { passive: false });
+  const onPageResize = () => { if (fileKind() === 'sheet') scheduleSheetPages(); else updatePageCount(); };
+  window.addEventListener('resize', onPageResize);
 
 
   async function changeVisibility() {
@@ -1565,7 +1722,7 @@ export async function mount(view, params) {
     if (tpl && tpl.id) {
       preview.append(h('img', {
         class: 'proj-template-thumb',
-        src: '/img/templates/' + tpl.id + '.webp?v=114',
+        src: '/img/templates/' + tpl.id + '.webp?v=115',
         alt: '',
         width: '480',
         height: '300',
@@ -2734,9 +2891,14 @@ export async function mount(view, params) {
 
   async function bootEditor() {
     const ver = (document.querySelector('script[src*="/js/app.js"]')?.getAttribute('src') || '').split('v=')[1] || '';
-    const { createProjectEditor } = await import(`/vendor/project-editor/index.js?v=${ver}`);
+    const edMod = await import(`/vendor/project-editor/index.js?v=${ver}`);
+    const { createProjectEditor } = edMod;
+    pageMod = edMod;
     const user = state.user || { displayName: 'Visitor' };
     const kind = (currentFile && currentFile.kind) || 'doc';
+    // Page size, margins, layout and zoom are in place before the editor lays the text out.
+    applyPageSetup();
+    paintStatus();
     if (kind === 'sheet') {
       const { createProjectSheet } = await import(`/vendor/project-editor/index.js?v=${ver}`);
       const user = state.user || { displayName: 'Visitor' };
@@ -2764,11 +2926,13 @@ export async function mount(view, params) {
         onUpdate: ({ text, json, words: w, chars: c, dirty }) => {
           words = w; chars = c;
           if (canEdit && allowSave && dirty !== false) pushSnapshot('', text, json, { local: true });
+          scheduleSheetPages();
           foot.querySelector('.words').textContent = `${w} cell${w === 1 ? '' : 's with values'} · ${c} characters`;
         },
       });
       allowSave = true;
-      const nextRibbon = buildSheetRibbon(() => edApi, { canEdit, onTemplate: (tpl, mode) => applyTemplateToEditor('sheet', tpl, mode, edApi) });
+      scheduleSheetPages();
+      const nextRibbon = buildSheetRibbon(() => edApi, { canEdit, onTemplate: (tpl, mode) => applyTemplateToEditor('sheet', tpl, mode, edApi), onPageSetup: openPageSetupMenu });
       if (edApi && edApi.attachFormulaBar && nextRibbon.fx) edApi.attachFormulaBar(nextRibbon.fx);
       nextRibbon.sync && nextRibbon.sync();
       pageEl.addEventListener('mouseup', () => nextRibbon.sync && nextRibbon.sync());
@@ -2854,6 +3018,7 @@ export async function mount(view, params) {
       onComment: addComment,
       onBreak: () => edApi?.editor.chain().focus().setPageBreak().run(),
       onSheetEmbed: openInsertSheetEmbed,
+      onPageSetup: openPageSetupMenu,
       kind,
       onTemplate: (tpl, mode) => applyTemplateToEditor(kind, tpl, mode, edApi),
       slide: kind === 'slides' ? {
@@ -2955,7 +3120,13 @@ export async function mount(view, params) {
           toast('That file was removed or made private', { icon: 'info', ms: 1800 });
           await openFile(fileList[0].id);
         } else {
-          if (currentFile) { const f = fileList.find((x) => Number(x.id) === Number(currentFile.id)); if (f) currentFile = { ...currentFile, ...f }; }
+          if (currentFile) {
+            const f = fileList.find((x) => Number(x.id) === Number(currentFile.id));
+            const before = JSON.stringify(currentFile.pageSetup || null);
+            if (f) currentFile = { ...currentFile, ...f };
+            // Someone changed the page size or margins: re-lay the pages out here too.
+            if (f && JSON.stringify(currentFile.pageSetup || null) !== before) applyPageSetup();
+          }
           paintFiles();
         }
       } catch (_) {}
@@ -2974,6 +3145,8 @@ export async function mount(view, params) {
       clearTimeout(liveT);
       try { commentStyle.remove(); } catch (_) {}
       document.removeEventListener('keydown', onSaveKey);
+      window.removeEventListener('resize', onPageResize);
+      clearTimeout(sheetT);
       try { if (pchat) pchat.destroy(); } catch (_) {}
       try { destroyCompareCombos(); } catch (_) {}
       try { closeMobileSheet(); } catch (_) {}

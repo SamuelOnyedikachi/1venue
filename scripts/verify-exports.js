@@ -130,6 +130,56 @@ const squash = (s) => String(s).toLowerCase().replace(/[\s\u00ad]+/g, ''); // PD
     const bySlug = (s) => names.some((n) => norm(n).includes(norm(s).replace(/[^a-z0-9]+/g, '-').slice(0, 10)) || norm(n).includes(norm(s).replace(/[^a-z0-9]+/g, '').slice(0, 10)));
     const absent = all.filter((f) => !bySlug(f.title)).map((f) => f.title);
     rec('zip (all files)', 'zip', z.status === 200 && !absent.length && names.length >= expectFiles, `entries=${names.length} files=${expectFiles}${absent.length ? ' missing ' + JSON.stringify(absent) : ''} :: ${names.slice(0, 40).join(', ')}`);
+
+    // Page setup: a long multi-page doc and sheet with a non-default paper/orientation/margins. The DOCX and XLSX must
+    // carry the size and margins, and the LibreOffice PDF must come out on that paper with several pages.
+    const para = (i) => `<p>Paragraph ${i}. ${'The responses were coded and analysed with descriptive statistics and chi-square tests. '.repeat(4)}</p>`;
+    const longHtml = '<h1>Page setup check</h1>' + Array.from({ length: 40 }, (_, i) => para(i + 1)).join('')
+      + '<table><tr><th>Item</th><th>Value</th></tr>' + Array.from({ length: 60 }, (_, i) => `<tr><td>Row ${i + 1}</td><td>${i}</td></tr>`).join('') + '</table>'
+      + '<p>https://example.com/a/very/long/link/without/any/spaces/that/must/wrap/inside/the/right/margin/abcdefghijklmnopqrstuvwxyz0123456789</p>';
+    const cases = [
+      { kind: 'doc', setup: { size: 'letter', orientation: 'landscape', margin: 'narrow' }, pts: [792, 612], twips: { w: 15840, h: 12240, m: 720 } },
+      { kind: 'doc', setup: { size: 'a5', orientation: 'portrait', margin: 'custom', margins: { top: 20, right: 15, bottom: 20, left: 15 } }, pts: [420, 595], twips: { w: 8391, h: 11906, m: 850 } },
+      { kind: 'sheet', setup: { size: 'a3', orientation: 'landscape', margin: 'wide' }, pts: [1191, 842], excel: { paper: '8', orient: 'landscape', left: '2' } },
+    ];
+    for (const c of cases) {
+      const label = `pagesetup:${c.kind}:${c.setup.size}-${c.setup.orientation}`;
+      const body = c.kind === 'doc'
+        ? { kind: 'doc', title: label, html: longHtml, text: 'x' }
+        : { kind: 'sheet', title: label, json: JSON.stringify({ data: [['Name', 'Amount'], ...Array.from({ length: 300 }, (_, i) => [`Item ${i + 1}`, String(i * 7)])] }) };
+      const f = (await call('POST', `/api/projects/${pid}/files`, body)).file;
+      const patched = (await call('PATCH', `/api/projects/${pid}/files/${f.id}`, { pageSetup: c.setup })).file;
+      rec(label, 'meta', patched.pageSetup && patched.pageSetup.size === c.setup.size && patched.pageSetup.orientation === c.setup.orientation, JSON.stringify(patched.pageSetup));
+      const office = c.kind === 'doc' ? 'docx' : 'xlsx';
+      const o = await call('GET', `/api/projects/${pid}/export?format=${office}&file=${f.id}`, null, true);
+      fs.writeFileSync(path.join(OUT, `${label.replace(/[^\w-]+/g, '_')}.${office}`), o.buf);
+      const zz = await JSZip.loadAsync(o.buf);
+      if (c.kind === 'doc') {
+        const xml = await zz.file('word/document.xml').async('string');
+        const sz = /<w:pgSz w:w="(\d+)" w:h="(\d+)"/.exec(xml) || [];
+        const mar = /<w:pgMar w:top="(\d+)" w:right="(\d+)"/.exec(xml) || [];
+        const ok = Math.abs(Number(sz[1]) - c.twips.w) <= 2 && Math.abs(Number(sz[2]) - c.twips.h) <= 2 && Math.abs(Number(mar[2]) - c.twips.m) <= 2;
+        const fonts = await zz.file('word/styles.xml').async('string');
+        rec(label, 'docx', ok && /w:ascii="Calibri"/.test(fonts), `pgSz=${sz[1]}x${sz[2]} pgMar.right=${mar[2]} calibri=${/w:ascii="Calibri"/.test(fonts)}`);
+      } else {
+        const xml = await zz.file('xl/worksheets/sheet1.xml').async('string');
+        const ps = /<pageSetup[^>]*>/.exec(xml) || [''];
+        const pm = /<pageMargins[^>]*>/.exec(xml) || [''];
+        const ok = ps[0].includes(`paperSize="${c.excel.paper}"`) && ps[0].includes(`orientation="${c.excel.orient}"`) && pm[0].includes(`left="${c.excel.left}"`) && /fitToWidth="1"/.test(ps[0]);
+        rec(label, 'xlsx', ok, `${ps[0]} ${pm[0]}`);
+      }
+      const pdf = await call('GET', `/api/projects/${pid}/export?format=pdf&file=${f.id}`, null, true);
+      const pf = path.join(OUT, `${label.replace(/[^\w-]+/g, '_')}.pdf`); fs.writeFileSync(pf, pdf.buf);
+      try {
+        const info = execFileSync('pdfinfo', [pf]).toString();
+        const m = /Page size:\s+([\d.]+) x ([\d.]+)/.exec(info) || [];
+        const pages = Number((/Pages:\s+(\d+)/.exec(info) || [])[1]);
+        const okSize = Math.abs(Number(m[1]) - c.pts[0]) < 3 && Math.abs(Number(m[2]) - c.pts[1]) < 3;
+        const T = norm(execFileSync('pdftotext', ['-raw', pf, '-']).toString());
+        const own = c.kind === 'doc' ? T.includes('page setup check') && T.includes('row 60') && !T.includes('proposal') : T.includes('item 300');
+        rec(label, 'pdf', okSize && pages >= 2 && own, `size=${m[1]}x${m[2]}pt pages=${pages} ownContent=${own}`);
+      } catch (e) { rec(label, 'pdf', false, e.message); }
+    }
   } finally {
     if (!KEEP) { try { await call('DELETE', `/api/projects/${pid}`); console.log('cleaned up project', pid); } catch (e) { console.log('cleanup failed', e.message); } }
   }

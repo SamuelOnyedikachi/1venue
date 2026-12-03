@@ -1,0 +1,9 @@
+Carlito (public/fonts/Carlito-*.woff2)
+Copyright 2013 The Carlito Project Authors (https://github.com/googlefonts/carlito)
+
+Carlito is metric-compatible with Calibri. 1venue declares the font family "Calibri" with
+local('Calibri') first, so machines that have the real Calibri use it; others fall back to these files.
+Subset to Latin, Latin Extended, Greek, Cyrillic, Vietnamese, punctuation and currency symbols.
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+License text and FAQ: https://openfontlicense.org

@@ -525,7 +525,15 @@ async function toDocx(project) {
       children.push(new Paragraph({ text: line }));
     }
   }
-  const doc = new Document({ sections: [{ properties: { page: { size: { width: 11906, height: 16838 } } }, children }] });
+  const pg = require('./page-setup').dims(project.pageSetup);
+  const land = pg.setup.orientation === 'landscape';
+  const doc = new Document({
+    styles: { default: { document: { run: { font: 'Calibri', size: 22 }, paragraph: { spacing: { after: 160, line: 276 } } } } },
+    sections: [{ properties: { page: {
+      size: { width: land ? pg.twips.h : pg.twips.w, height: land ? pg.twips.w : pg.twips.h, orientation: land ? 'landscape' : 'portrait' },
+      margin: { top: pg.twips.top, right: pg.twips.right, bottom: pg.twips.bottom, left: pg.twips.left },
+    } }, children }],
+  });
   return Buffer.from(await Packer.toBuffer(doc));
 }
 
@@ -675,7 +683,7 @@ async function slidesPdfOf(project) {
   try { return await rich.officePdf(await rich.richPptx(project), 'pptx'); } catch (e) { richLog('slides pdf', e); return toSlidesPdf(project); }
 }
 async function sheetPdfOf(project) {
-  try { return await rich.officePdf(await sheetXlsx.toXlsx(project.json != null ? project.json : '', project.title), 'xlsx'); } catch (e) { richLog('sheet pdf', e); return toPdf(project); }
+  try { return await rich.officePdf(await sheetXlsx.toXlsx(project.json != null ? project.json : '', project.title, project.pageSetup), 'xlsx'); } catch (e) { richLog('sheet pdf', e); return toPdf(project); }
 }
 
 async function exportOneFile(file, projectTitle, siblings) {
@@ -686,10 +694,11 @@ async function exportOneFile(file, projectTitle, siblings) {
     json: file.json || '',
     kind: file.kind,
     theme: file.theme,
+    pageSetup: file.pageSetup,
     files: siblings || [],
   };
   if (file.kind === 'sheet') {
-    const xlsx = await sheetXlsx.toXlsx(pack.json, pack.title);
+    const xlsx = await sheetXlsx.toXlsx(pack.json, pack.title, pack.pageSetup);
     const csv = Buffer.from(sheetCsv.sheetToText(pack.json), 'utf8');
     return [
       { name: slugName(pack.title, 'xlsx'), raw: xlsx },
@@ -744,7 +753,7 @@ async function exportProject(project, format) {
       return { raw, type: 'text/csv; charset=utf-8', filename: slugName(project.title, 'csv') };
     }
     if (fmt === 'xlsx' || fmt === 'xls') {
-      const raw = await sheetXlsx.toXlsx(project.json != null ? project.json : '', project.title);
+      const raw = await sheetXlsx.toXlsx(project.json != null ? project.json : '', project.title, project.pageSetup);
       return { raw, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', filename: slugName(project.title, 'xlsx') };
     }
     if (fmt === 'pptx' || fmt === 'ppt') {

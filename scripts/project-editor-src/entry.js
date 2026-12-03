@@ -143,7 +143,8 @@ export async function createProjectEditor(element, opts = {}) {
     SheetEmbed.configure({ embed: embed || {} }),
   );
   if (isSlides) extensions.push(Slide, SlideBoxAttrs);
-  // Docs are one continuous white sheet (no fake A4 page blocks): PagePagination stays exported, unused.
+  // Docs render as Word-like pages (print layout); the plugin turns itself off in web layout.
+  if (!isSlides) extensions.push(PagePagination);
   if (bindCollab && provider) {
     extensions.push(Collaboration.configure({ document: provider.document }));
     extensions.push(CollaborationCursor.configure({
@@ -251,6 +252,8 @@ export async function createProjectEditor(element, opts = {}) {
 }
 
 export { FontSize, PageBreak, CommentMark, Slide, SlideBoxAttrs, PagePagination, SheetEmbed };
+export { PAGE_GAP, hostPageDims, paginate } from './extensions.js';
+export { SIZES as PAGE_SIZES, SIZE_ORDER as PAGE_SIZE_ORDER, MARGINS as PAGE_MARGINS, MARGIN_ORDER as PAGE_MARGIN_ORDER, normalize as normalizePageSetup, dims as pageDims, describe as describePageSetup, toUnit as pageToUnit, fromUnit as pageFromUnit, planPages } from '../../src/features/projects/page-setup.js';
 
 export { createProjectSheet };
 

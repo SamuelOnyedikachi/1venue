@@ -1,6 +1,7 @@
 import { Extension, Mark, Node, mergeAttributes } from '@tiptap/core';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
+import { dims as pageDims, planPages } from '../../src/features/projects/page-setup.js';
 
 export const FontSize = Extension.create({
   name: 'fontSize',
@@ -131,184 +132,259 @@ export const SlideBoxAttrs = Extension.create({
   },
 });
 
-export const PAGE_H = 1123;
-export const PAGE_GAP = 28;
-export const PAGE_PAD = 72;
-export const PAGE_CONTENT_H = PAGE_H - PAGE_PAD * 2;
-
+// Word-like pages for docs. The text is laid out once, off-screen and without page gaps (a hidden clone of the
+// editor), then planPages() decides where each sheet starts: a block that would cross the bottom margin moves to
+// the next sheet, a long paragraph or list item splits between two lines, and a table splits between rows with
+// its header row repeated. The gaps are editor decorations only, so the Yjs document never changes.
+export const PAGE_GAP = 24;
+const GAP_CLASSES = ['proj-page-gap', 'proj-page-gap-row', 'proj-page-thead-repeat', 'proj-line-gap'];
 const pageKey = new PluginKey('pagePagination');
 
-function blockHeight(el) {
-  const st = el.ownerDocument.defaultView.getComputedStyle(el);
-  return el.offsetHeight + (parseFloat(st.marginTop) || 0) + (parseFloat(st.marginBottom) || 0);
-}
-
 function isGapEl(el) {
-  if (!el || !el.classList) return false;
-  return el.classList.contains('proj-page-gap') || el.classList.contains('proj-page-gap-row') || el.classList.contains('proj-page-thead-repeat');
+  return !!(el && el.classList && GAP_CLASSES.some((c) => el.classList.contains(c)));
 }
+const realKids = (el) => [...el.children].filter((c) => !isGapEl(c) && !c.classList.contains('ProseMirror-widget'));
 
-function contentHeight(view) {
-  const pm = view.dom;
-  const st = pm.ownerDocument.defaultView.getComputedStyle(pm);
-  const padT = parseFloat(st.paddingTop) || PAGE_PAD;
-  const padB = parseFloat(st.paddingBottom) || PAGE_PAD;
-  const h = PAGE_H - padT - padB;
-  pm.style.setProperty('--proj-page-content-h', h + 'px');
-  return h;
+export function hostPageDims(host) {
+  return pageDims(host && host.dataset ? host.dataset.pageSetup : null);
 }
-
-function posBefore(view, el, typeName) {
-  try {
-    const pos = view.posAtDOM(el, 0);
-    const $p = view.state.doc.resolve(pos);
-    for (let d = $p.depth; d > 0; d--) {
-      const n = $p.node(d);
-      if (!typeName || n.type.name === typeName) return $p.before(d);
-    }
-    return pos;
-  } catch (_) { return null; }
+function isPrintLayout(host) {
+  return !!host && host.dataset.layout !== 'web' && host.dataset.kind !== 'slides';
 }
 
 function tableRows(table) {
-  return [...table.querySelectorAll(':scope > thead > tr, :scope > tbody > tr, :scope > tr')]
-    .filter((r) => !isGapEl(r));
+  return [...table.querySelectorAll(':scope > thead > tr, :scope > tbody > tr, :scope > tr')].filter((r) => !isGapEl(r));
 }
-
 function headerRowsOf(table) {
   if (table.tHead && table.tHead.rows.length) return [...table.tHead.rows].filter((r) => !isGapEl(r));
   const first = table.querySelector(':scope > tbody > tr, :scope > tr');
   if (first && first.querySelector('th')) return [first];
   return [];
 }
-
-function measureGaps(view) {
-  const pm = view.dom;
-  const kids = [...pm.children];
-  const gaps = [];
-  let used = 0;
-  const pageH = contentHeight(view);
-  const padT = parseFloat(view.dom.ownerDocument.defaultView.getComputedStyle(pm).paddingTop) || PAGE_PAD;
-  const padB = parseFloat(view.dom.ownerDocument.defaultView.getComputedStyle(pm).paddingBottom) || PAGE_PAD;
-  const spacerExtra = padB + PAGE_GAP + padT;
-  for (const el of kids) {
-    if (isGapEl(el)) continue;
-    const forced = el.matches && (el.matches('[data-type="page-break"]') || el.classList.contains('proj-page-break'));
-    if (el.tagName === 'TABLE') {
-      const rows = tableRows(el);
-      const headers = headerRowsOf(el);
-      const headerH = headers.reduce((n, r) => n + r.offsetHeight, 0);
-      const topMargin = (parseFloat(view.dom.ownerDocument.defaultView.getComputedStyle(el).marginTop) || 0);
-      used += topMargin;
-      for (const row of rows) {
-        const rh = row.offsetHeight;
-        const isHeader = headers.includes(row);
-        if (used > 0 && used + rh > pageH) {
-          const pos = posBefore(view, row, 'tableRow');
-          if (pos == null) continue;
-          const repeat = !isHeader && headers.length > 0;
-          gaps.push({ pos, height: (pageH - used) + spacerExtra, kind: 'table', headerRepeat: repeat });
-          used = (repeat ? headerH : 0) + rh;
-        } else {
-          used += rh;
-        }
-      }
-      used += (parseFloat(view.dom.ownerDocument.defaultView.getComputedStyle(el).marginBottom) || 0);
-      continue;
-    }
-    const h = blockHeight(el);
-    if (used > 0 && (forced || used + h > pageH)) {
-      const pos = posBefore(view, el) || 0;
-      if (!pos) continue;
-      gaps.push({ pos, height: (pageH - used) + spacerExtra });
-      used = Math.min(h, pageH);
-    } else {
-      used += h;
-      if (forced) {
-        const pos = posBefore(view, el) || 0;
-        if (pos) {
-          gaps.push({ pos: pos + (el.nodeName ? 0 : 0), height: (pageH - used) + spacerExtra, after: true });
-          used = 0;
-        }
-      }
-    }
-  }
-  return gaps;
-}
-
 function tableColCount(table) {
   const row = tableRows(table)[0];
   if (!row) return 1;
   return [...row.children].reduce((n, c) => n + (Number(c.colSpan) || 1), 0);
 }
+function tableOf(el) {
+  if (!el) return null;
+  if (el.tagName === 'TABLE') return el;
+  if (el.classList && el.classList.contains('tableWrapper')) return el.querySelector(':scope > table');
+  return null;
+}
 
-function decorationsFromGaps(doc, gaps) {
+/** PM position just before the closest ancestor node (of the DOM element) whose type matches. */
+function posBefore(view, el, types) {
+  try {
+    const $p = view.state.doc.resolve(view.posAtDOM(el, 0));
+    for (let d = $p.depth; d > 0; d--) if (types.includes($p.node(d).type.name)) return $p.before(d);
+  } catch (_) {}
+  return null;
+}
+
+/** Text nodes of an element in document order. */
+function textNodes(el) {
+  const out = [];
+  const w = el.ownerDocument.createTreeWalker(el, 4 /* SHOW_TEXT */);
+  for (let n = w.nextNode(); n; n = w.nextNode()) out.push(n);
+  return out;
+}
+
+/** Line boxes (top/bottom in content coordinates) of a block, from its text and inline images. */
+function lineBoxes(el, y) {
+  const doc = el.ownerDocument;
+  const rects = [];
+  const r = doc.createRange();
+  for (const t of textNodes(el)) {
+    if (!t.nodeValue) continue;
+    r.selectNodeContents(t);
+    for (const q of r.getClientRects()) if (q.height > 0) rects.push({ top: y(q.top), bottom: y(q.bottom) });
+  }
+  for (const img of el.querySelectorAll('img')) {
+    const q = img.getBoundingClientRect();
+    if (q.height > 0) rects.push({ top: y(q.top), bottom: y(q.bottom) });
+  }
+  rects.sort((a, b) => a.top - b.top);
+  const lines = [];
+  for (const q of rects) {
+    const last = lines[lines.length - 1];
+    if (last && q.top < last.bottom - 2) { last.top = Math.min(last.top, q.top); last.bottom = Math.max(last.bottom, q.bottom); }
+    else lines.push({ top: q.top, bottom: q.bottom });
+  }
+  return lines;
+}
+
+/** Character offset (within the block's text) of the first character on the line that starts at lineTop. */
+function lineStartOffset(el, y, lineTop) {
+  const doc = el.ownerDocument;
+  const r = doc.createRange();
+  let acc = 0;
+  const topAt = (t, i) => { r.setStart(t, i); r.setEnd(t, i + 1); const q = r.getClientRects()[0] || r.getBoundingClientRect(); return y(q.top); };
+  for (const t of textNodes(el)) {
+    const len = (t.nodeValue || '').length;
+    if (!len) continue;
+    if (topAt(t, len - 1) < lineTop - 1) { acc += len; continue; }
+    let lo = 0, hi = len - 1;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (topAt(t, mid) >= lineTop - 1) hi = mid; else lo = mid + 1; }
+    return acc + lo;
+  }
+  return null;
+}
+
+/** PM position of the n-th text character inside the node that starts at nodePos. */
+function textOffsetPos(node, nodePos, offset) {
+  let acc = 0, found = null;
+  node.descendants((n, pos) => {
+    if (found != null) return false;
+    if (n.isText) {
+      const len = n.text.length;
+      if (offset < acc + len) { found = nodePos + 1 + pos + (offset - acc); return false; }
+      acc += len;
+    }
+    return true;
+  });
+  return found;
+}
+
+/** Lay the document out without gaps (off-screen clone) and describe each breakable unit. */
+function measure(view, host) {
+  const pm = view.dom;
+  const win = pm.ownerDocument.defaultView;
+  const clone = pm.cloneNode(true);
+  clone.querySelectorAll(GAP_CLASSES.map((c) => '.' + c).join(',') + ', .collaboration-cursor__caret, .collaboration-carets__caret, .ProseMirror-widget').forEach((n) => n.remove());
+  clone.removeAttribute('contenteditable');
+  clone.setAttribute('aria-hidden', 'true');
+  clone.classList.add('proj-measure');
+  Object.assign(clone.style, { position: 'absolute', left: '0', top: '0', width: '100%', visibility: 'hidden', pointerEvents: 'none', zIndex: '-1' });
+  host.append(clone);
+  const box = clone.getBoundingClientRect();
+  // Zoom factor between screen and layout px (CSS zoom on the page, browser zoom is already in both).
+  const cssW = parseFloat(win.getComputedStyle(clone).width) || clone.offsetWidth;
+  const scale = cssW ? (box.width / cssW) || 1 : 1;
+  const padT = parseFloat(win.getComputedStyle(clone).paddingTop) || 0;
+  const origin = box.top + padT * scale;
+  const y = (v) => (v - origin) / scale;
+  const items = [];
+  const offsets = [];
+  view.state.doc.forEach((node, offset) => offsets.push({ node, offset }));
+  const ck = realKids(clone);
+  const ok = realKids(pm);
+  const n = Math.min(ck.length, ok.length, offsets.length);
+  for (let i = 0; i < n; i++) {
+    const c = ck[i], o = ok[i], top = offsets[i];
+    const cs = win.getComputedStyle(c);
+    const mt = parseFloat(cs.marginTop) || 0, mb = parseFloat(cs.marginBottom) || 0;
+    const ctable = tableOf(c), otable = tableOf(o);
+    if (ctable && otable) {
+      const crows = tableRows(ctable), orows = tableRows(otable);
+      const heads = headerRowsOf(ctable);
+      const headH = heads.reduce((s, r) => s + r.getBoundingClientRect().height / scale, 0);
+      crows.forEach((row, ri) => {
+        const q = row.getBoundingClientRect();
+        if (!orows[ri]) return;
+        items.push({ kind: 'row', el: row, orig: orows[ri], table: otable, top: y(q.top), bottom: y(q.bottom), mt: 0, mb: 0, repeatH: heads.length && !heads.includes(row) ? headH : 0 });
+      });
+      continue;
+    }
+    if (/^(UL|OL)$/.test(c.tagName)) {
+      const cli = [...c.children].filter((x) => x.tagName === 'LI'), oli = [...o.children].filter((x) => x.tagName === 'LI');
+      cli.forEach((li, j) => {
+        if (!oli[j]) return;
+        const q = li.getBoundingClientRect();
+        items.push({ kind: 'li', el: li, orig: oli[j], top: y(q.top), bottom: y(q.bottom), mt: 0, mb: 0, splittable: true, lines: () => lineBoxes(li, y) });
+      });
+      continue;
+    }
+    const q = c.getBoundingClientRect();
+    const forced = c.matches('[data-type="page-break"], .proj-page-break');
+    const split = /^(P|PRE|BLOCKQUOTE)$/.test(c.tagName);
+    const isHeading = /^H[1-6]$/.test(c.tagName);
+    items.push({ kind: 'block', el: c, orig: o, pos: top.offset, node: top.node, top: y(q.top), bottom: y(q.bottom), mt, mb, forceAfter: forced, splittable: split, lines: (split || isHeading) ? () => lineBoxes(c, y) : null });
+  }
+  clone.remove();
+  return { items, y };
+}
+
+function buildDecos(view, plan, items, y) {
   const decos = [];
-  for (const g of gaps) {
-    decos.push(Decoration.widget(g.pos, (view) => {
-      if (g.kind === 'table') {
+  const doc = view.state.doc;
+  for (const br of plan.breaks) {
+    const it = items[br.index];
+    if (!it) continue;
+    if (br.line != null) {
+      // Split inside a text block: a block-level spacer at the start of the line that must start the next page.
+      const lines = typeof it.lines === 'function' ? it.lines() : it.lines;
+      const L = lines && lines[br.line];
+      if (!L) continue;
+      const off = lineStartOffset(it.el, y, L.top);
+      if (off == null) continue;
+      let nodePos = it.kind === 'block' ? it.pos : posBefore(view, it.orig, ['listItem', 'taskItem']);
+      if (nodePos == null) continue;
+      const node = doc.nodeAt(nodePos);
+      if (!node) continue;
+      const pos = textOffsetPos(node, nodePos, off);
+      if (pos == null) continue;
+      // +2px: a line box sits a hair below its glyph rectangle, so the moved line clears the top margin.
+      const hgt = Math.max(0, br.shift + 2);
+      decos.push(Decoration.widget(pos, () => {
+        const el = document.createElement('span');
+        el.className = 'proj-line-gap';
+        el.style.height = hgt + 'px';
+        el.setAttribute('contenteditable', 'false');
+        el.setAttribute('aria-hidden', 'true');
+        return el;
+      }, { side: -1, ignoreSelection: true, marks: [], key: 'lg-' + pos + '-' + Math.round(hgt) }));
+      continue;
+    }
+    if (it.kind === 'row') {
+      const pos = posBefore(view, it.orig, ['tableRow']);
+      if (pos == null) continue;
+      const hgt = Math.max(0, br.shift - (it.repeatH || 0));
+      const cols = tableColCount(it.table);
+      decos.push(Decoration.widget(pos, () => {
         const tr = document.createElement('tr');
         tr.className = 'proj-page-gap-row';
         tr.setAttribute('contenteditable', 'false');
         tr.setAttribute('aria-hidden', 'true');
         const td = document.createElement('td');
-        let cols = 1;
-        try {
-          const $p = view.state.doc.resolve(g.pos);
-          for (let d = $p.depth; d > 0; d--) {
-            if ($p.node(d).type.name === 'table') {
-              const table = view.nodeDOM($p.before(d));
-              if (table && table.tagName === 'TABLE') cols = tableColCount(table);
-              break;
-            }
-          }
-        } catch (_) {}
         td.colSpan = cols;
-        td.style.height = g.height + 'px';
-        td.style.padding = '0';
-        td.style.border = '0';
-        td.style.background = 'transparent';
+        Object.assign(td.style, { height: hgt + 'px', padding: '0', border: '0', background: 'transparent' });
         tr.append(td);
         return tr;
+      }, { side: -1, ignoreSelection: true, key: 'pr-' + pos + '-' + Math.round(hgt) }));
+      if (it.repeatH) {
+        const head = headerRowsOf(it.table)[0];
+        const html = head ? head.innerHTML : '';
+        decos.push(Decoration.widget(pos, () => {
+          const tr = document.createElement('tr');
+          tr.className = 'proj-page-thead-repeat';
+          tr.setAttribute('contenteditable', 'false');
+          tr.setAttribute('aria-hidden', 'true');
+          tr.innerHTML = html;
+          return tr;
+        }, { side: -1, ignoreSelection: true, key: 'th-' + pos }));
       }
+      continue;
+    }
+    const pos = it.kind === 'block' ? it.pos : posBefore(view, it.orig, ['listItem', 'taskItem']);
+    if (pos == null) continue;
+    // A spacer between two siblings stops their margins collapsing; take that back off the height.
+    const prev = items[br.index - 1];
+    const collapse = prev && prev.kind === it.kind ? Math.min(prev.mb || 0, it.mt || 0) : 0;
+    const hgt = Math.max(0, br.shift - collapse);
+    decos.push(Decoration.widget(pos, () => {
       const el = document.createElement('div');
       el.className = 'proj-page-gap';
-      el.style.height = g.height + 'px';
+      el.style.height = hgt + 'px';
       el.setAttribute('contenteditable', 'false');
       el.setAttribute('aria-hidden', 'true');
       return el;
-    }, { side: -1, ignoreSelection: true, key: 'pg-' + g.pos + '-' + Math.round(g.height) }));
-    if (g.kind === 'table' && g.headerRepeat) {
-      decos.push(Decoration.widget(g.pos, (view) => {
-        const tr = document.createElement('tr');
-        tr.className = 'proj-page-thead-repeat';
-        tr.setAttribute('contenteditable', 'false');
-        tr.setAttribute('aria-hidden', 'true');
-        try {
-          const $p = view.state.doc.resolve(g.pos);
-          for (let d = $p.depth; d > 0; d--) {
-            if ($p.node(d).type.name === 'table') {
-              const table = view.nodeDOM($p.before(d));
-              const headers = table && headerRowsOf(table);
-              const src = headers && headers[0];
-              if (src) {
-                tr.innerHTML = src.innerHTML;
-                return tr;
-              }
-              break;
-            }
-          }
-        } catch (_) {}
-        return tr;
-      }, { side: 1, ignoreSelection: true, key: 'th-' + g.pos }));
-    }
+    }, { side: -1, ignoreSelection: true, key: 'pg-' + pos + '-' + Math.round(hgt) }));
   }
   return DecorationSet.create(doc, decos);
 }
 
-function paintPapers(view, pageCount) {
-  const host = view.dom.parentElement;
-  if (!host) return;
+function paintPapers(host, pages, d) {
   let papers = host.querySelector(':scope > .proj-papers');
   if (!papers) {
     papers = document.createElement('div');
@@ -316,16 +392,25 @@ function paintPapers(view, pageCount) {
     papers.setAttribute('aria-hidden', 'true');
     host.insertBefore(papers, host.firstChild);
   }
-  const n = Math.max(1, pageCount);
+  const n = Math.max(1, pages);
   if (papers.children.length !== n) {
-    papers.replaceChildren(...Array.from({ length: n }, () => {
+    papers.replaceChildren(...Array.from({ length: n }, (_, i) => {
       const p = document.createElement('div');
       p.className = 'proj-paper';
+      p.dataset.page = String(i + 1);
       return p;
     }));
   }
-  const total = n * PAGE_H + (n - 1) * PAGE_GAP;
-  host.style.minHeight = total + 'px';
+  host.style.minHeight = (n * d.px.h + (n - 1) * PAGE_GAP) + 'px';
+  if (host.dataset.pages !== String(n)) {
+    host.dataset.pages = String(n);
+    host.dispatchEvent(new CustomEvent('proj-pages', { detail: { pages: n } }));
+  }
+}
+
+/** Pure planning step on measured items (exported for tests through planPages in page-setup). */
+export function paginate(items, d) {
+  return planPages(items, { contentH: d.px.contentH, pageH: d.px.h, gap: PAGE_GAP });
 }
 
 export const PagePagination = Extension.create({
@@ -338,7 +423,7 @@ export const PagePagination = Extension.create({
           init: () => DecorationSet.empty,
           apply(tr, old) {
             const next = tr.getMeta(pageKey);
-            if (next) return decorationsFromGaps(tr.doc, next.gaps || []);
+            if (next) return next.decos;
             if (tr.docChanged) return old.map(tr.mapping, tr.doc);
             return old;
           },
@@ -348,35 +433,44 @@ export const PagePagination = Extension.create({
         },
         view(view) {
           let timer = 0;
-          paintPapers(view, 1);
+          let last = '';
+          const host = view.dom.parentElement;
           const run = () => {
-            if (!view || !view.dom || !view.dom.isConnected) return;
-            const gaps = measureGaps(view);
-            const sig = gaps.map((g) => g.pos + ':' + Math.round(g.height)).join('|');
-            if (view.dom.dataset.pageSig === sig && view.dom.dataset.pageReady === '1') {
-              paintPapers(view, gaps.length + 1);
+            timer = 0;
+            if (!view || !view.dom || !view.dom.isConnected || !host) return;
+            if (!isPrintLayout(host)) {
+              host.querySelectorAll(':scope > .proj-papers').forEach((x) => x.remove());
+              host.style.minHeight = '';
+              if (last !== 'web') { last = 'web'; view.dispatch(view.state.tr.setMeta(pageKey, { decos: DecorationSet.empty }).setMeta('addToHistory', false)); }
+              if (host.dataset.pages !== '1') { host.dataset.pages = '1'; host.dispatchEvent(new CustomEvent('proj-pages', { detail: { pages: 1 } })); }
               return;
             }
-            view.dom.dataset.pageSig = sig;
-            view.dom.dataset.pageReady = '1';
-            paintPapers(view, gaps.length + 1);
-            const tr = view.state.tr.setMeta(pageKey, { gaps });
-            tr.setMeta('addToHistory', false);
-            view.dispatch(tr);
+            const d = hostPageDims(host);
+            const { items, y } = measure(view, host);
+            const plan = paginate(items, d);
+            const sig = d.px.w + 'x' + d.px.h + '|' + plan.breaks.map((b) => `${b.index}.${b.line == null ? '' : b.line}:${Math.round(b.shift)}`).join('|');
+            paintPapers(host, plan.pages, d);
+            if (sig === last) return;
+            last = sig;
+            const decos = buildDecos(view, plan, items, y);
+            view.dispatch(view.state.tr.setMeta(pageKey, { decos }).setMeta('addToHistory', false));
           };
-          const schedule = () => {
-            cancelAnimationFrame(timer);
-            timer = requestAnimationFrame(run);
-          };
-          schedule();
-          const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : null;
-          if (ro) ro.observe(view.dom);
+          const schedule = (ms = 90) => { clearTimeout(timer); timer = setTimeout(run, ms); };
+          schedule(0);
+          const onLoad = () => schedule();
+          view.dom.addEventListener('load', onLoad, true);
+          const fonts = view.dom.ownerDocument.fonts;
+          if (fonts && fonts.addEventListener) fonts.addEventListener('loadingdone', onLoad);
+          if (fonts && fonts.ready) fonts.ready.then(onLoad, () => {});
+          const onRelayout = () => { last = ''; schedule(0); };
+          if (host) host.addEventListener('proj-relayout', onRelayout);
           return {
-            update: schedule,
+            update: (v, prev) => { if (!prev || v.state.doc !== prev.doc) schedule(); },
             destroy() {
-              cancelAnimationFrame(timer);
-              if (ro) ro.disconnect();
-              /* Leave .proj-papers in the host so the white page does not flash grey. */
+              clearTimeout(timer);
+              view.dom.removeEventListener('load', onLoad, true);
+              if (fonts && fonts.removeEventListener) fonts.removeEventListener('loadingdone', onLoad);
+              if (host) host.removeEventListener('proj-relayout', onRelayout);
             },
           };
         },

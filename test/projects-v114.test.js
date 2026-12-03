@@ -43,9 +43,8 @@ test('client: hairline comment marks, notes sidebar, Ctrl+S, live events, one wh
   // Live updates over the user socket.
   assert.match(page, /liveBus\.addEventListener\('project-event'/);
   assert.match(page, /liveBus\.removeEventListener\('project-event'/);
-  // Docs: one continuous white sheet, no pagination.
-  assert.doesNotMatch(read('scripts/project-editor-src/entry.js'), /extensions\.push\(PagePagination\)/);
-  assert.match(css, /\.proj-page > \.proj-papers, \.proj-app\[data-kind="doc"\] \.proj-page-gap \{ display: none !important; \}/);
+  // Docs: the v114 continuous sheet lives on as Web Layout (v115 made Word-like pages the default).
+  assert.match(css, /\.proj-page\[data-layout="web"\] > \.proj-papers \{ display: none; \}/);
   // File menu: visibility options with icons, rename/delete only when allowed.
   assert.match(page, /f\.canSetVisibility/);
   assert.match(page, /canEdit && f\.canDelete/);
@@ -57,8 +56,8 @@ test('client: hairline comment marks, notes sidebar, Ctrl+S, live events, one wh
   assert.match(call, /call-removed/);
   assert.match(call, /call-muted/);
   const html = read('public/index.html');
-  assert.equal((html.match(/app\.css\?v=(\d+)/) || [])[1], '114');
-  assert.match(read('public/sw.js'), /VERSION = 'v128-/);
+  assert.ok(Number((html.match(/app\.css\?v=(\d+)/) || [])[1]) >= 114);
+  assert.match(read('public/sw.js'), /VERSION = 'v1(2[8-9]|[3-9]\d)-/);
 });
 
 test('commit message fallback summarises only the given diff', () => {

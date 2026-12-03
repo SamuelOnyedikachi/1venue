@@ -37,9 +37,9 @@ describe('project import and sheet format limits', () => {
     const ext = read('scripts/project-editor-src/extensions.js');
     assert.match(ext, /proj-page-gap-row/);
     assert.match(ext, /proj-page-thead-repeat/);
-    assert.match(ext, /headerRepeat/);
+    assert.match(ext, /repeatH/); // v115: header rows repeat via the planner (repeatH)
     const css = read('public/css/src/20-pages/projects.css');
-    assert.match(css, /--proj-page-content-h/);
+    assert.match(css, /--pg-ch/); // v115: the page text height comes from the page setup
     assert.match(css, /proj-page-thead-repeat/);
     assert.match(read('public/index.html'), /app\.css\?v=101/);
     assert.match(read('public/sw.js'), /VERSION = 'v115-2026-12-01'/);

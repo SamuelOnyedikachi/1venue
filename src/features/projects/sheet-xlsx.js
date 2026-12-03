@@ -3,6 +3,8 @@ const ExcelJS = require('exceljs');
 const { sheetToJson, MAX_ROWS, MAX_COLS } = require('./sheet-csv');
 const { asWorkbook, packWorkbook, normalizeSheet, workbookToJson } = require('./sheet-book');
 
+const pageSetup = require('./page-setup');
+
 function colName(x, y) {
   let n = Number(x), s = '';
   while (n >= 0) { s = String.fromCharCode(65 + (n % 26)) + s; n = Math.floor(n / 26) - 1; }
@@ -111,7 +113,7 @@ function colIndex(letters) {
 }
 
 
-function writeWorksheet(wb, sheet, title) {
+function writeWorksheet(wb, sheet, title, setup) {
   const name = String((sheet && sheet.name) || title || 'Sheet').slice(0, 31) || 'Sheet';
   const ws = wb.addWorksheet(name);
   const grid = sheetToJson(sheet);
@@ -131,7 +133,20 @@ function writeWorksheet(wb, sheet, title) {
   for (let c = 1; c <= Math.max(1, grid.cols); c++) {
     try { if (!ws.getColumn(c).width) ws.getColumn(c).width = 14; } catch (_) {}
   }
-  ws.pageSetup = { ...(ws.pageSetup || {}), orientation: grid.cols > 6 ? 'landscape' : 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9, showGridLines: true, horizontalCentered: false };
+  // The file's page setup: paper, orientation and margins. Columns fit one page wide; rows flow onto as many pages
+  // as needed, and a text header row repeats at the top of every printed page.
+  const pg = pageSetup.dims(setup);
+  ws.pageSetup = {
+    ...(ws.pageSetup || {}),
+    orientation: pg.setup.orientation, paperSize: pg.excelPaper,
+    fitToPage: true, fitToWidth: 1, fitToHeight: 0, showGridLines: true, horizontalCentered: false,
+    margins: { left: pg.inches.left, right: pg.inches.right, top: pg.inches.top, bottom: pg.inches.bottom, header: 0.3, footer: 0.3 },
+  };
+  const head = grid.data && grid.data[0];
+  if (grid.data && grid.data.length > 2 && head && head.some((v) => v != null && String(v).trim()) && head.every((v) => v == null || String(v).trim() === '' || (!/^=/.test(String(v)) && !/^-?[\d.,]+$/.test(String(v).trim())))) {
+    ws.pageSetup.printTitlesRow = '1:1';
+  }
+  ws.headerFooter = { oddFooter: '&C&"Calibri"&9Page &P of &N' };
   ws.properties.defaultRowHeight = 18;
 
   for (const [i, w] of Object.entries(extra.colWidths || {})) {
@@ -182,7 +197,10 @@ function writeWorksheet(wb, sheet, title) {
         const fc = st.color && anyCssToArgb(st.color);
         if (fc) font.color = { argb: fc };
         if (st['font-size']) { const px = parseFloat(st['font-size']); if (px > 0) font.size = /pt/.test(st['font-size']) ? px : Math.round(px * 0.75 * 10) / 10; }
-        if (st['font-family']) font.name = st['font-family'].split(',')[0].replace(/["']/g, '').trim();
+        if (st['font-family']) {
+          const fam = st['font-family'].split(',')[0].replace(/["']/g, '').trim();
+          font.name = !fam || /^(inter|carlito)$/i.test(fam) ? 'Calibri' : fam;
+        }
         if (Object.keys(font).length) cell.font = font;
         const bg = st['background-color'] || st.background;
         const fill = bg && anyCssToArgb((/(#[0-9a-f]{3,8}|rgba?\([^)]*\))/i.exec(bg) || [bg])[0]);
@@ -210,11 +228,11 @@ function writeWorksheet(wb, sheet, title) {
   return ws;
 }
 
-async function toXlsx(json, title = 'Sheet') {
+async function toXlsx(json, title = 'Sheet', setup = null) {
   const wb = new ExcelJS.Workbook();
   const book = asWorkbook(json);
-  for (const sheet of book.sheets) writeWorksheet(wb, sheet, title);
-  if (!wb.worksheets.length) writeWorksheet(wb, book, title);
+  for (const sheet of book.sheets) writeWorksheet(wb, sheet, title, setup);
+  if (!wb.worksheets.length) writeWorksheet(wb, book, title, setup);
   const buf = await wb.xlsx.writeBuffer();
   return Buffer.from(buf);
 }

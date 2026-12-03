@@ -8,6 +8,8 @@ const VISIBILITIES = new Set(['public', 'contributors', 'private']);
 const TITLES = { doc: 'Document', sheet: 'Spreadsheet', slides: 'Presentation' };
 const { MIN_ROWS } = require('./sheet-csv');
 
+const pageSetup = require('./page-setup');
+
 function fail(status, message) {
   return Object.assign(new Error(message), { status, expose: true });
 }
@@ -23,6 +25,7 @@ function shapeFile(row, extra = {}) {
     theme: row.theme || 'light',
     createdBy: row.created_by != null ? Number(row.created_by) : null,
     visibility: VISIBILITIES.has(row.visibility) ? row.visibility : 'public',
+    pageSetup: pageSetup.normalize(row.page_setup || null),
     html: extra.includeSnapshot ? (row.latest_snapshot_html || '') : undefined,
     text: extra.includeSnapshot ? (row.latest_snapshot_text || '') : undefined,
     json: extra.includeSnapshot ? (row.latest_snapshot_json || '') : undefined,
@@ -141,6 +144,7 @@ async function updateFile(projectId, fileId, patch = {}) {
   if (patch.title != null) add('title', String(patch.title).trim().slice(0, 120) || row.title || 'Untitled');
   if (patch.theme != null && THEMES.has(patch.theme)) add('theme', patch.theme);
   if (patch.visibility != null && VISIBILITIES.has(patch.visibility)) add('visibility', patch.visibility);
+  if (patch.pageSetup != null) add('page_setup', JSON.stringify(pageSetup.normalize(patch.pageSetup)));
   if (patch.position != null && Number.isFinite(Number(patch.position))) add('position', Number(patch.position));
   if (patch.html != null) add('latest_snapshot_html', String(patch.html));
   if (patch.text != null) add('latest_snapshot_text', String(patch.text));
@@ -285,6 +289,8 @@ async function duplicateFile(projectId, fileId, createdBy = null) {
     createdBy,
     visibility: src.visibility,
   });
+  if (src.pageSetup) await one('UPDATE project_files SET page_setup=$1 WHERE id=$2 RETURNING id', [JSON.stringify(src.pageSetup), created.id]);
+  created.pageSetup = src.pageSetup || created.pageSetup;
   const doc = await loadFileDocument(fileId);
   if (doc) await saveFileDocument(created.id, doc);
   return created;

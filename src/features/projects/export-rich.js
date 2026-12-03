@@ -130,8 +130,17 @@ async function normImage(buf, { density = 192 } = {}) {
 }
 
 /* ======================================================================= DOCX */
-const PAGE = { w: 11906, h: 16838, marginTop: 1080, marginBottom: 1080, marginX: 960 }; // A4, platform page padding 72/64px
-const CONTENT_PX = Math.round(((PAGE.w - PAGE.marginX * 2) / 1440) * 96);
+// Page size and margins come from the file's page setup (default A4 portrait, Normal 2.54 cm margins).
+const pageSetup = require('./page-setup');
+const DEFAULT_PAGE = pageSetup.dims(null);
+const CONTENT_PX = Math.floor(DEFAULT_PAGE.px.contentW);
+// Calibri is the default face. Old files saved with the previous default (Inter) and Carlito (Calibri's
+// metric-compatible stand-in) are written as Calibri so Word uses the real font.
+const DOC_FONT = 'Calibri';
+const fontName = (css) => {
+  const first = String(css || '').split(',')[0].replace(/["']/g, '').trim();
+  return !first || /^(inter|carlito|var\(--font\))$/i.test(first) ? DOC_FONT : first;
+};
 
 function runFmt(base, node) {
   const f = { ...base };
@@ -153,7 +162,7 @@ function runFmt(base, node) {
   const bg = st['background-color'] || (st.background && firstColorIn(st.background));
   if (bg && name !== 'mark') f.shade = solidHex(bg) || f.shade;
   if (st['font-size']) { const px = lenPx(st['font-size'], { em: f.px || 16 }); if (px) f.px = px; }
-  if (st['font-family']) f.font = st['font-family'].split(',')[0].replace(/["']/g, '').trim() || f.font;
+  if (st['font-family']) f.font = fontName(st['font-family']) || f.font;
   if (st['font-weight']) f.bold = isBold(st['font-weight']) || (f.bold && !/normal|[1-5]00/.test(st['font-weight']));
   if (st['font-style']) f.italics = /italic/.test(st['font-style']);
   if (st['text-decoration'] || st['text-decoration-line']) {
@@ -202,10 +211,14 @@ async function docxImage(D, node, ctx) {
   const norm = await normImage(await imageBytes(node.attrs.src));
   if (!norm) return new D.TextRun({ text: node.attrs.alt ? `[${node.attrs.alt}]` : '', italics: true, color: '64748B' });
   const st = styleMap(node.attrs.style);
-  let w = lenPx(node.attrs.width || st.width, { pct: ctx.maxPx || CONTENT_PX }) || norm.width;
-  const maxW = ctx.maxPx || CONTENT_PX;
+  const contentPx = ctx.contentPx || CONTENT_PX;
+  let w = lenPx(node.attrs.width || st.width, { pct: ctx.maxPx || contentPx }) || norm.width;
+  const maxW = ctx.maxPx || contentPx;
   if (w > maxW) w = maxW;
-  const h = Math.round(norm.height * (w / norm.width));
+  let h = Math.round(norm.height * (w / norm.width));
+  // Never taller than the text area of a page either (scale down, keep the aspect ratio).
+  const maxH = Math.floor((ctx.contentHPx || DEFAULT_PAGE.px.contentH) - 4);
+  if (h > maxH) { w = w * (maxH / h); h = maxH; }
   return new D.ImageRun({ type: norm.type, data: norm.data, transformation: { width: Math.round(w), height: h } });
 }
 
@@ -251,7 +264,7 @@ async function docxBlock(D, n, ctx) {
       mode: attrs['data-mode'] || 'range', chartId: attrs['data-chart-id'] || '',
     });
     if (b && b.kind === 'img-bytes' && b.bytes) {
-      const w = Math.min(CONTENT_PX, 640);
+      const w = Math.min(ctx.contentPx || CONTENT_PX, 640);
       return [new D.Paragraph({ children: [new D.ImageRun({ type: 'png', data: b.bytes, transformation: { width: w, height: Math.round((b.height || 500) * (w / (b.width || 900))) } })] })];
     }
     if (b && b.kind === 'table') {
@@ -329,7 +342,7 @@ async function docxTable(D, table, ctx) {
   const walk = (node) => { for (const c of node.children || []) { if (c.name === 'tr') rows.push(c); else if (/^(thead|tbody|tfoot)$/.test(c.name)) walk(c); } };
   walk(table);
   const cols = Math.max(1, ...rows.map((r) => r.children.filter((c) => c.name === 'td' || c.name === 'th').reduce((s, c) => s + (Number(c.attrs.colspan) || 1), 0)));
-  const total = PAGE.w - PAGE.marginX * 2;
+  const total = ctx.contentTw || DEFAULT_PAGE.twips.contentW;
   const colgroup = (table.children.find((c) => c.name === 'colgroup') || { children: [] }).children.map((c) => lenPx(styleMap(c.attrs.style).width || c.attrs.width) || 0);
   const firstRowW = (rows[0] ? rows[0].children.filter((c) => c.name === 'td' || c.name === 'th') : []).flatMap((c) => String(c.attrs.colwidth || '').split(',').map(Number).filter(Boolean));
   const pxW = colgroup.length === cols && colgroup.every(Boolean) ? colgroup : firstRowW.length === cols ? firstRowW : null;
@@ -360,7 +373,9 @@ async function docxTable(D, table, ctx) {
       if (va) cell.verticalAlign = va === 'middle' ? D.VerticalAlign.CENTER : va === 'bottom' ? D.VerticalAlign.BOTTOM : D.VerticalAlign.TOP;
       cells.push(new D.TableCell(cell));
     }
-    if (cells.length) trs.push(new D.TableRow({ children: cells }));
+    // Rows never split across pages, and a leading all-<th> row repeats at the top of each page (like the editor).
+    const isHead = trs.length === 0 && tr.children.some((c) => c.name === 'th') && tr.children.every((c) => c.name !== 'td');
+    if (cells.length) trs.push(new D.TableRow({ children: cells, cantSplit: true, ...(isHead ? { tableHeader: true } : {}) }));
   }
   if (!trs.length) trs.push(new D.TableRow({ children: [new D.TableCell({ children: [new D.Paragraph({ children: [] })] })] }));
   return new D.Table({ rows: trs, width: { size: total, type: D.WidthType.DXA }, columnWidths: widths, layout: D.TableLayoutType.FIXED });
@@ -370,7 +385,8 @@ async function richDocx(project, { resolveEmbed } = {}) {
   const D = require('docx');
   const html = project.latestSnapshotHtml || project.html || '';
   const tree = parseHtmlTree(html);
-  const ctx = { counter: { n: 0 }, resolveEmbed };
+  const pg = pageSetup.dims(project.pageSetup);
+  const ctx = { counter: { n: 0 }, resolveEmbed, contentPx: Math.floor(pg.px.contentW), contentHPx: pg.px.contentH, contentTw: pg.twips.contentW };
   let children = await docxBlocks(D, tree.children, ctx);
   if (!children.length) {
     children = String(project.latestSnapshotText || project.text || '').split('\n').map((line) => new D.Paragraph({ children: [new D.TextRun(line)] }));
@@ -378,12 +394,14 @@ async function richDocx(project, { resolveEmbed } = {}) {
   const bulletChars = ['•', '◦', '▪', '•', '◦', '▪', '•', '◦', '▪'];
   const numFmts = [D.LevelFormat.DECIMAL, D.LevelFormat.LOWER_LETTER, D.LevelFormat.LOWER_ROMAN, D.LevelFormat.DECIMAL, D.LevelFormat.LOWER_LETTER, D.LevelFormat.LOWER_ROMAN, D.LevelFormat.DECIMAL, D.LevelFormat.LOWER_LETTER, D.LevelFormat.LOWER_ROMAN];
   const lvl = (i, format, text) => ({ level: i, format, text, alignment: D.AlignmentType.LEFT, style: { paragraph: { indent: { left: 720 * (i + 1), hanging: 360 } } } });
-  const heading = (id, name, pt) => ({ id, name, basedOn: 'Normal', next: 'Normal', quickFormat: true, run: { size: pt * 2, bold: true, color: '1A1A1A', font: 'Inter' } });
+  const page = pageSetup.dims(project.pageSetup);
+  const heading = (id, name, pt) => ({ id, name, basedOn: 'Normal', next: 'Normal', quickFormat: true, run: { size: pt * 2, bold: true, color: '1A1A1A', font: DOC_FONT }, paragraph: { spacing: { before: 240, after: 120 }, keepNext: true } });
   const doc = new D.Document({
     title: project.title || 'Document',
     creator: '1venue',
     styles: {
-      default: { document: { run: { font: 'Inter', size: 24, color: '1A1A1A' }, paragraph: { spacing: { after: 168, line: 360 } } } },
+      // Calibri 11 pt, 1.15 line spacing, 8 pt after: the Word defaults (and the editor's).
+      default: { document: { run: { font: DOC_FONT, size: 22, color: '1A1A1A' }, paragraph: { spacing: { after: 160, line: 276 } } } },
       paragraphStyles: [heading('Heading1', 'Heading 1', 26), heading('Heading2', 'Heading 2', 18), heading('Heading3', 'Heading 3', 14), heading('Heading4', 'Heading 4', 12), heading('Heading5', 'Heading 5', 12), heading('Heading6', 'Heading 6', 12)],
     },
     numbering: {
@@ -393,7 +411,13 @@ async function richDocx(project, { resolveEmbed } = {}) {
       ],
     },
     sections: [{
-      properties: { page: { size: { width: PAGE.w, height: PAGE.h }, margin: { top: PAGE.marginTop, bottom: PAGE.marginBottom, left: PAGE.marginX, right: PAGE.marginX } } },
+      properties: { page: {
+        // docx expects portrait width/height plus an orientation flag; it swaps them for landscape.
+        size: page.setup.orientation === 'landscape'
+          ? { width: page.twips.h, height: page.twips.w, orientation: D.PageOrientation.LANDSCAPE }
+          : { width: page.twips.w, height: page.twips.h, orientation: D.PageOrientation.PORTRAIT },
+        margin: { top: page.twips.top, bottom: page.twips.bottom, left: page.twips.left, right: page.twips.right, header: 708, footer: 708, gutter: 0 },
+      } },
       children,
     }],
   });
@@ -546,7 +570,7 @@ async function slideFromSection(pres, sec, theme) {
   if (paras.length) {
     slide.addText(paras, {
       x: pxIn(padX), y: pxIn(padY), w: pxIn(SLIDE.wPx - padX * 2), h: pxIn(SLIDE.hPx - padY * 2),
-      valign: layout === 'title' ? 'middle' : 'top', fontFace: 'Inter', margin: 0,
+      valign: layout === 'title' ? 'middle' : 'top', fontFace: DOC_FONT, margin: 0,
     });
   }
   for (const it of items.filter((i) => i.img)) {
@@ -589,7 +613,7 @@ async function addBox(pres, slide, b, baseColor, parent = { x: 0, y: 0, w: SLIDE
   }, '');
   if (runs.length) delete runs[runs.length - 1].options.breakLine;
   const textOpts = {
-    ...geo, margin: 0, valign: 'top', fontFace: 'Inter',
+    ...geo, margin: 0, valign: 'top', fontFace: DOC_FONT,
     align: ({ center: 'center', right: 'right', justify: 'justify' })[st['text-align']] || 'left',
     lineSpacingMultiple: Number(st['line-height']) > 0 && Number(st['line-height']) < 4 ? Number(st['line-height']) : 1.2,
   };
