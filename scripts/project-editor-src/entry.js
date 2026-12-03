@@ -166,12 +166,15 @@ export async function createProjectEditor(element, opts = {}) {
       attributes: { class: 'proj-doc ProseMirror' + (isSlides ? ' proj-slides' : ''), spellcheck: 'true' },
       transformPastedHTML: cleanPasted,
     },
-    onUpdate: ({ editor: ed }) => {
-      if (onUpdate) onUpdate({ html: ed.getHTML(), text: ed.getText(), words: ed.storage.characterCount.words(), chars: ed.storage.characterCount.characters() });
+    onUpdate: ({ editor: ed, transaction }) => {
+      const sync = transaction && (transaction.getMeta('y-sync') || transaction.getMeta('ySync'));
+      const remote = !!(sync && sync.isChangeOrigin && !sync.isUndoRedoOperation);
+      const local = !!(transaction && transaction.docChanged && !remote);
+      if (onUpdate) onUpdate({ html: ed.getHTML(), text: ed.getText(), words: ed.storage.characterCount.words(), chars: ed.storage.characterCount.characters(), local });
     },
     onCreate: ({ editor: ed }) => {
       if (onReady) onReady(ed);
-      if (onUpdate) onUpdate({ html: ed.getHTML(), text: ed.getText(), words: ed.storage.characterCount.words(), chars: ed.storage.characterCount.characters() });
+      if (onUpdate) onUpdate({ html: ed.getHTML(), text: ed.getText(), words: ed.storage.characterCount.words(), chars: ed.storage.characterCount.characters(), local: false });
     },
   });
 

@@ -263,7 +263,7 @@ function ribGroupBtn(name, label, onClick) {
 function buildTemplateStrip(kind, onPick) {
   const row = h('div', { class: 'proj-rib-templates' });
   for (const tpl of (TEMPLATES_BY_KIND[kind] || [])) {
-    const thumb = `/img/templates/${encodeURIComponent(tpl.id)}.webp?v=112`;
+    const thumb = `/img/templates/${encodeURIComponent(tpl.id)}.webp?v=113`;
     row.append(h('button', {
       type: 'button',
       class: 'proj-rib-tpl',
@@ -872,8 +872,23 @@ export async function mount(view, params) {
     },
   });
 
-  function pushSnapshot(html, text, json) {
-    snapshot = { html, text, json: json != null ? json : snapshot.json };
+  function contentKey(html, text, json) {
+    return JSON.stringify({
+      html: html == null ? '' : String(html),
+      text: text == null ? '' : String(text),
+      json: json == null ? '' : String(json),
+    });
+  }
+  let lastSavedKey = contentKey(snapshot.html, snapshot.text, snapshot.json);
+  let lastPushedKey = lastSavedKey;
+
+  function pushSnapshot(html, text, json, { local } = {}) {
+    if (local === false) return;
+    const next = { html, text, json: json != null ? json : snapshot.json };
+    const key = contentKey(next.html, next.text, next.json);
+    if (key === lastSavedKey || key === lastPushedKey) return;
+    snapshot = next;
+    lastPushedKey = key;
     saveState = 'Saving…';
     paintChrome();
     saveSoon();
@@ -881,12 +896,20 @@ export async function mount(view, params) {
 
   const saveSoon = debounce(async () => {
     if (!canEdit) return;
+    const key = contentKey(snapshot.html, snapshot.text, snapshot.json);
+    if (key === lastSavedKey) {
+      if (saveState === 'Saving…') { saveState = 'Saved'; paintChrome(); }
+      return;
+    }
     try {
       const r = await q('/snapshot', { method: 'POST', body: snapshot });
       if (canEdit && r.uncommitted) uncommitted = r.uncommitted;
-      saveState = 'Saved';
+      lastSavedKey = key;
+      if (!r.unchanged && !r.kept) saveState = 'Saved';
+      else if (saveState === 'Saving…') saveState = 'Saved';
       paintChrome();
     } catch (e) {
+      lastPushedKey = lastSavedKey;
       saveState = 'Couldn’t save';
       chromeStatus.classList.add('err');
       chromeStatus.textContent = saveState;
@@ -953,7 +976,7 @@ export async function mount(view, params) {
       defaultMessage: preset || '',
       onSubmit: async ({ message, description }) => {
         const r = await q('/commits', { method: 'POST', body: { message, description, ...snapshot } });
-        uncommitted = { changes: 0, additions: 0, deletions: 0 };
+        uncommitted = r.uncommitted || { changes: 0, additions: 0, deletions: 0 };
         paintChrome();
         toast(`Committed ${r.commit.shortHash}`, { icon: 'check', group: 'content' });
         if (sideTab === 'history') await paintHistory();
@@ -1217,17 +1240,21 @@ export async function mount(view, params) {
   paintVisBadge(visBadge);
   const backBtn = h('a', { href: '/projects', 'data-link': '', class: 'icon-btn proj-back', 'data-tip': 'All projects', 'aria-label': 'All projects', html: icon('chevronLeft', { size: 18 }) });
   const titleCluster = h('div', { class: 'proj-title-cluster' }, titleInp, titleStatus);
-  titleRow = h('div', { class: 'proj-title-row' }, titleCluster, visBadge);
-  const chromeLine1 = h('div', { class: 'proj-chrome-line1' },
-    backBtn,
-    titleRow,
+  titleRow = h('div', { class: 'proj-title-row' }, titleCluster);
+  const chromeRight = h('div', { class: 'proj-chrome-right' },
+    chromeStatus,
+    uncommittedSlot,
+    visBadge,
     presence,
     pchat ? h('div', { class: 'pchat-chrome' }, pchat.callButton('proj-team-call'), pchat.chatButton('proj-team-chat')) : null,
     moreBtnMobile,
   );
+  const chromeLine1 = h('div', { class: 'proj-chrome-line1' },
+    backBtn,
+    titleRow,
+    chromeRight,
+  );
   const chromeLine2 = h('div', { class: 'proj-chrome-line2' },
-    chromeStatus,
-    uncommittedSlot,
     histBtn, mediaBtn, excerptBtn, commentsBtn, shareBtn, importBtn, exportBtn, fullBtn, moreBtn,
   );
   const chrome = h('div', { class: 'proj-chrome' }, chromeLine1, chromeLine2);
@@ -1465,7 +1492,7 @@ export async function mount(view, params) {
     if (tpl && tpl.id) {
       preview.append(h('img', {
         class: 'proj-template-thumb',
-        src: '/img/templates/' + tpl.id + '.webp?v=112',
+        src: '/img/templates/' + tpl.id + '.webp?v=113',
         alt: '',
         width: '480',
         height: '300',
@@ -2602,7 +2629,7 @@ export async function mount(view, params) {
         },
         onUpdate: ({ text, json, words: w, chars: c, dirty }) => {
           words = w; chars = c;
-          if (canEdit && allowSave && dirty !== false) pushSnapshot('', text, json);
+          if (canEdit && allowSave && dirty !== false) pushSnapshot('', text, json, { local: true });
           foot.querySelector('.words').textContent = `${w} cell${w === 1 ? '' : 's with values'} · ${c} characters`;
         },
       });
@@ -2679,9 +2706,9 @@ export async function mount(view, params) {
         presence.replaceChildren(...list.slice(0, 8).map((p) => avatar(p.name, p.avatarUrl || p.avatar || p.avatar_url || null, 'sm')));
         presence.title = list.map((p) => p.name).join(', ');
       },
-      onUpdate: ({ html, text, words: w, chars: c }) => {
+      onUpdate: ({ html, text, words: w, chars: c, local }) => {
         words = w; chars = c;
-        if (canEdit && allowSave) pushSnapshot(html, text);
+        if (canEdit && allowSave && local !== false) pushSnapshot(html, text, snapshot.json, { local: true });
         foot.querySelector('.words').textContent = `${w} word${w === 1 ? '' : 's'} · ${c} characters`;
       },
     });

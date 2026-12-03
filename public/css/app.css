@@ -12354,7 +12354,8 @@ button.proj-vis { cursor: pointer; }
 .proj-title { flex: 1 1 auto; min-width: 0; max-width: none; font-weight: 600; font-size: 1rem; border: 0; background: transparent; color: inherit; padding: .2rem .35rem; border-radius: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .proj-title:hover, .proj-title:focus { background: var(--s2, #f1f5f9); outline: none; }
 .proj-title-row .proj-vis { flex: 0 0 auto; white-space: nowrap; border: 0; cursor: pointer; font: inherit; }
-.proj-presence { display: flex; align-items: center; margin-left: auto; }
+.proj-chrome-right { display: flex; align-items: center; gap: inherit; margin-left: auto; flex: 0 0 auto; min-width: 0; }
+.proj-presence { display: flex; align-items: center; margin-left: 0; }
 .proj-presence .av { width: 26px; height: 26px; border: 2px solid var(--s1, #fff); margin-left: -8px; font-size: 10px; }
 .proj-presence .av:first-child { margin-left: 0; }
 .proj-status { font-size: .75rem; color: var(--muted); white-space: nowrap; }
@@ -13264,7 +13265,11 @@ tr.proj-page-thead-repeat td {
     field-sizing: content;
   }
   .proj-chrome-line1 .proj-title-row { max-width: none; }
+  .proj-chrome-line1 .proj-chrome-right { margin-left: auto; }
+  .proj-chrome-line1 .proj-chrome-right .proj-vis { margin-left: 0; flex: 0 0 auto; }
   .proj-chrome-line1 .proj-vis { margin-left: auto; flex: 0 0 auto; }
+  .proj-chrome-right .proj-status,
+  .proj-chrome-right .proj-uncommitted { display: none !important; }
 
   .proj-uncommitted.compact {
     font-size: .72rem;

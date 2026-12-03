@@ -24,8 +24,10 @@ describe('out54: mobile project chrome, sheet trays, and Me footer icon', () => 
     assert.match(line1, /moreBtnMobile/);
     assert.doesNotMatch(line1, /histBtn|mediaBtn|exportBtn|commentsBtn/);
     const line2 = page.slice(page.indexOf("class: 'proj-chrome-line2'"), page.indexOf("class: 'proj-chrome' }, chromeLine1"));
-    assert.match(line2, /chromeStatus/);
-    assert.match(line2, /uncommittedSlot/);
+    assert.match(line1, /chromeStatus/);
+    assert.match(line1, /uncommittedSlot/);
+    assert.match(line1, /chromeRight/);
+    assert.doesNotMatch(line2, /chromeStatus/);
     assert.match(line2, /histBtn/);
     assert.match(line2, /mediaBtn/);
     assert.match(line2, /commentsBtn/);

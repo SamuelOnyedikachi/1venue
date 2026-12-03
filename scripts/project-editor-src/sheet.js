@@ -960,7 +960,7 @@ export async function createProjectSheet(element, opts = {}) {
     if (idx < 0) idx = book.active;
     book = packWorkbook(book.sheets, idx);
     applySheetToGrid(book.sheets[book.active], { keepSelection: true });
-    emit();
+    emit({ silent: true });
   }
 
   if (ydoc) {

@@ -34,8 +34,9 @@ test('v112 client: push column, Chat (C) shortcut, leave vs end-for-everyone', (
   assert.match(call, /\/calls\/\$\{id\}\/end/);
   assert.match(call, /'data-tip': 'Leave'/);
   const html = read('public/index.html');
-  assert.equal((html.match(/app\.css\?v=(\d+)/) || [])[1], '112');
-  assert.match(read('public/sw.js'), /VERSION = 'v126-/);
+  const ver = Number((html.match(/app\.css\?v=(\d+)/) || [])[1] || 0);
+  assert.ok(ver >= 112, 'cache-bust is v112 or later, got ' + ver);
+  assert.match(read('public/sw.js'), /VERSION = 'v12[6-9]-|VERSION = 'v1[3-9]\d-/);
 });
 
 test('v112 end-for-everyone is enforced on the server', { skip, timeout: 90000 }, async (t) => {

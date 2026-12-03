@@ -774,35 +774,64 @@ async function resolveCompareRef(projectId, ref, fileId) {
 
 async function createCommit({ projectId, authorId, message, description = '', html = '', text = '', snapshot = null, parentId = null, fileId = null, json = null }) {
   const files = require('./files');
+  const uncommitted = require('./uncommitted');
   let fid = fileId ? Number(fileId) : 0;
   if (!fid) {
     const f = await files.defaultFile(projectId);
     fid = f && f.id;
   }
-  const msg = String(message || '').trim().slice(0, 160) || 'Update';
-  const desc = String(description || '').trim().slice(0, 2000);
+  const file = fid ? await files.getFile(projectId, fid, { includeSnapshot: true }) : null;
+  const kind = file && file.kind;
   const parent = parentId
     ? await one('SELECT * FROM project_commits WHERE id=$1 AND project_id=$2', [parentId, projectId])
     : await latestCommit(projectId, fid);
+  if (file && (html != null || text != null || json != null)) {
+    await uncommitted.recordUserEdit({
+      file,
+      userId: authorId,
+      kind,
+      incoming: {
+        html: html != null ? html : (file.html || ''),
+        text: text != null ? text : (file.text || ''),
+        json: json != null ? json : (file.json || ''),
+      },
+      head: parent,
+    });
+  }
+  const personal = fid ? await uncommitted.loadPersonal(fid, authorId) : null;
+  if (file && (!personal || !(Number(personal.additions || 0) + Number(personal.deletions || 0)))) {
+    const err = new Error('Nothing to commit');
+    err.status = 400;
+    err.expose = true;
+    throw err;
+  }
+  const htmlOut = personal ? String(personal.html || '') : String(html || '');
+  const after = personal ? String(personal.text || '') : String(text || '');
+  const jsonOut = personal ? personal.json : json;
+  const msg = String(message || '').trim().slice(0, 160) || 'Update';
+  const desc = String(description || '').trim().slice(0, 2000);
   const before = parent ? parent.plain_text || '' : '';
-  const after = String(text || '');
   const d = diffLines(before, after);
   const hash = await uniqueHash();
+  const storedSnapshot = uncommitted.encodeSnapshot({ html: htmlOut, json: jsonOut, kind }) || snapshot || null;
   const row = await one(
     `INSERT INTO project_commits
        (project_id, author_id, hash, message, description, parent_id, snapshot, html, plain_text, additions, deletions, file_id)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
      RETURNING *`,
-    [projectId, authorId, hash, msg, desc, parent ? parent.id : null, snapshot, String(html || ''), after, d.additions, d.deletions, fid || null]
+    [projectId, authorId, hash, msg, desc, parent ? parent.id : null, storedSnapshot, htmlOut, after, d.additions, d.deletions, fid || null]
   );
-  if (fid) {
-    const patch = { html: String(html || ''), text: after };
-    if (json != null) patch.json = json;
+  if (fid) await uncommitted.clearUser(fid, authorId);
+  if (fid) await uncommitted.rebaseUncommitted(fid, { html: htmlOut, text: after, json: jsonOut }, parent, kind);
+  const others = fid ? await uncommitted.remainingOnFile(fid) : false;
+  if (fid && !others) {
+    const patch = { html: htmlOut, text: after };
+    if (jsonOut != null) patch.json = jsonOut;
     await files.updateFile(projectId, fid, patch);
-  } else {
+  } else if (!fid) {
     await q(
       `UPDATE projects SET latest_snapshot_html=$2, latest_snapshot_text=$3, updated_at=NOW() WHERE id=$1`,
-      [projectId, String(html || ''), after]
+      [projectId, htmlOut, after]
     );
   }
   const full = await getCommit(projectId, row.id);
@@ -965,6 +994,10 @@ module.exports = {
   requestJoin, listRequests, resolveRequest, pendingRequest,
   saveDocument, loadDocument,
   latestCommit, getCommit, listCommits, resolveCompareRef, createCommit, compareCommits, uncommittedDiff,
+  uncommittedForUser: require("./uncommitted").uncommittedForUser,
+  recordUserEdit: require("./uncommitted").recordUserEdit,
+  sameSnapshot: require("./uncommitted").sameSnapshot,
+  emptyUncommitted: require("./uncommitted").emptyUncommitted,
   listMedia, addMedia, getMedia, removeMedia,
   activeShare, shareInMeeting, updateSharePresent, endShare,
   listComments, addComment, resolveComment, removeComment,

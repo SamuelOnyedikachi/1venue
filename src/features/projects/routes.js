@@ -54,7 +54,15 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
 
   function snapOf(file, row) {
     if (!file) return row;
-    return { ...row, latest_snapshot_html: file.html || '', latest_snapshot_text: file.text || '', updated_at: file.updatedAt };
+    return { ...row, latest_snapshot_html: file.html || '', latest_snapshot_text: file.text || '', latest_snapshot_json: file.json || '', updated_at: file.updatedAt };
+  }
+
+  async function uncommittedPayload(ctxp, file, snap) {
+    if (!ctxp.canEdit || !ctxp.user) return null;
+    const head = await data.latestCommit(ctxp.project.id, file && file.id);
+    if (file) return data.uncommittedForUser(file, ctxp.user.id, head, file.kind);
+    const d = data.uncommittedDiff(snap || snapOf(file, ctxp.row), head, { kind: file && file.kind });
+    return { additions: d.additions, deletions: d.deletions, changes: d.changes };
   }
 
   function shapeShare(row, file, extra = {}) {
@@ -193,8 +201,7 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
       meetingShare: ctxp.meetingShare ? shapeShare(ctxp.meetingShare, file ? await files.getFile(ctxp.project.id, ctxp.meetingShare.file_id) : null) : null,
     };
     if (ctxp.canEdit) {
-      const diff = data.uncommittedDiff(snap, head, { kind: file && file.kind });
-      payload.uncommitted = { additions: diff.additions, deletions: diff.deletions, changes: diff.changes };
+      payload.uncommitted = await uncommittedPayload(ctxp, file, snap);
     }
     return payload;
   });
@@ -279,20 +286,25 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     if (kind === 'sheet') {
       existingMeaningful = bookMod.workbookHasContent(snap.latest_snapshot_json || '') || !!csv.compactSheetText(snap.latest_snapshot_text || '').trim();
     }
+    const incoming = { html: b.html || '', text: b.text || '', json: b.json };
     if (incomingEmpty && existingMeaningful) {
-      const head = await data.latestCommit(ctxp.project.id, file && file.id);
-      const diff = data.uncommittedDiff(snap, head, { kind });
-      return { ok: true, updatedAt: snap.updated_at, uncommitted: { additions: diff.additions, deletions: diff.deletions, changes: diff.changes }, kept: true, fileId: file && file.id };
+      return { ok: true, updatedAt: snap.updated_at, uncommitted: await uncommittedPayload(ctxp, file, snap), kept: true, fileId: file && file.id };
     }
+    if (file && data.sameSnapshot(incoming, { html: snap.latest_snapshot_html, text: snap.latest_snapshot_text, json: (file && file.json) || snap.latest_snapshot_json, latest_snapshot_html: snap.latest_snapshot_html, latest_snapshot_text: snap.latest_snapshot_text, latest_snapshot_json: (file && file.json) || snap.latest_snapshot_json }, kind)) {
+      return { ok: true, updatedAt: snap.updated_at, uncommitted: await uncommittedPayload(ctxp, file, snap), unchanged: true, fileId: file && file.id };
+    }
+    const head = await data.latestCommit(ctxp.project.id, file && file.id);
+    let uncommitted;
     if (file) {
+      uncommitted = await data.recordUserEdit({ file: { ...file, html: snap.latest_snapshot_html, text: snap.latest_snapshot_text, json: file.json || snap.latest_snapshot_json || '' }, userId: ctxp.user.id, kind, incoming, head });
       await files.updateFile(ctxp.project.id, file.id, { html: b.html, text: b.text, json: b.json });
     } else {
       await data.update(ctxp.project.id, { html: b.html, text: b.text });
+      const d = data.uncommittedDiff({ latest_snapshot_html: b.html, latest_snapshot_text: b.text, latest_snapshot_json: b.json, kind }, head, { kind });
+      uncommitted = { additions: d.additions, deletions: d.deletions, changes: d.changes };
     }
     const next = file ? await files.getFile(ctxp.project.id, file.id, { includeSnapshot: true }) : null;
-    const head = await data.latestCommit(ctxp.project.id, file && file.id);
-    const diff = data.uncommittedDiff({ latest_snapshot_html: b.html, latest_snapshot_text: b.text, latest_snapshot_json: b.json, kind }, head, { kind });
-    return { ok: true, updatedAt: (next && next.updatedAt) || undefined, uncommitted: { additions: diff.additions, deletions: diff.deletions, changes: diff.changes }, fileId: file && file.id };
+    return { ok: true, updatedAt: (next && next.updatedAt) || undefined, uncommitted, fileId: file && file.id };
   });
 
   route('GET', '/api/projects/([^/]+)/collab-token', async (ctx, [id]) => {
@@ -471,12 +483,8 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     const qstr = ctx.url.searchParams.get('q') || '';
     const limit = Number(ctx.url.searchParams.get('limit')) || 200;
     const commits = await data.listCommits(ctxp.project.id, { limit, q: qstr, fileId: file && file.id });
-    const head = await data.latestCommit(ctxp.project.id, file && file.id);
     const out = { commits };
-    if (ctxp.canEdit) {
-      const uncommitted = data.uncommittedDiff(snapOf(file, ctxp.row), head, { kind: file && file.kind });
-      out.uncommitted = { additions: uncommitted.additions, deletions: uncommitted.deletions, changes: uncommitted.changes };
-    }
+    if (ctxp.canEdit) out.uncommitted = await uncommittedPayload(ctxp, file, snapOf(file, ctxp.row));
     return out;
   });
 
@@ -506,7 +514,11 @@ module.exports = function routes(route, { requireUser, getAuthUser, httpError, r
     if (!ctxp.canEdit) throw httpError(403, 'Editors only');
     const file = await currentFile(ctx, ctxp);
     const head = await data.latestCommit(ctxp.project.id, file && file.id);
-    const d = data.uncommittedDiff(snapOf(file, ctxp.row), head, { kind: file && file.kind });
+    const mine = await uncommittedPayload(ctxp, file, snapOf(file, ctxp.row));
+    const row = mine && mine.changes ? await require('./uncommitted').loadPersonal(file && file.id, ctxp.user.id) : null;
+    const d = row
+      ? data.uncommittedDiff({ latest_snapshot_html: row.html, latest_snapshot_text: row.text, latest_snapshot_json: row.json, kind: file && file.kind }, head, { kind: file && file.kind })
+      : { additions: 0, deletions: 0, changes: 0, truncated: false, lines: [] };
     return { additions: d.additions, deletions: d.deletions, changes: d.changes, truncated: d.truncated, lines: d.lines, against: head ? data.shapeCommit(head) : null, fileId: file && file.id };
   });
 
