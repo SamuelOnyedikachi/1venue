@@ -12378,9 +12378,9 @@ button.proj-vis { cursor: pointer; }
   /* White A4 shell is visible immediately; papers take over once pagination runs. */
   background: #fff; box-shadow: 0 8px 30px rgba(15,23,42,.12); padding: 0; min-height: 1123px;
 }
-.proj-app[data-kind="doc"] .proj-page:has(.proj-papers) {
-  background: transparent; box-shadow: none;
-}
+/* v114: docs are one continuous white sheet that grows with the text (no A4 page blocks or gaps). */
+.proj-app[data-kind="doc"] .proj-page { height: auto; }
+.proj-app[data-kind="doc"] .proj-page > .proj-papers, .proj-app[data-kind="doc"] .proj-page-gap { display: none !important; }
 .proj-papers { position: absolute; left: 0; top: 0; width: 100%; pointer-events: none; z-index: 0; }
 .proj-paper {
   width: 100%; height: 1123px; background: #fff; color: #111;
@@ -12428,7 +12428,35 @@ button.proj-vis { cursor: pointer; }
 .proj-page .ProseMirror th { background: #f1f5f9; font-weight: 600; }
 .proj-page .ProseMirror ul[data-type="taskList"] { list-style: none; padding-left: 0; }
 .proj-page .ProseMirror ul[data-type="taskList"] li { display: flex; gap: .5em; }
-.proj-page .ProseMirror .proj-comment-mark { background: rgba(250, 204, 21, .45); border-bottom: 2px solid #ca8a04; }
+.proj-page .ProseMirror .proj-comment-mark {
+  /* v114: a hairline underline, set per open comment by the page (resolved/deleted comments show none). */
+  background: none; border: 0; text-decoration-line: none;
+  text-decoration-thickness: .5px; text-underline-offset: 3px;
+  text-decoration-color: var(--accent, #2563eb); text-decoration-skip-ink: none;
+  border-radius: 2px; transition: background-color .3s;
+}
+.proj-page .ProseMirror .proj-comment-mark.is-flash { background-color: color-mix(in srgb, var(--accent, #2563eb) 18%, transparent); }
+
+/* v114: comments read like notes, not cards. */
+.pc-notes { display: flex; flex-direction: column; font-family: Inter, var(--font); }
+.pc-note { padding: .55rem .15rem .6rem; border-bottom: .5px solid var(--line); cursor: pointer; outline: none; }
+.pc-note:hover, .pc-note:focus-visible { background: color-mix(in srgb, var(--s2, #eef2f7) 55%, transparent); }
+.pc-note.is-resolved { opacity: .72; }
+.pc-line1 { display: flex; align-items: center; gap: .4rem; min-width: 0; line-height: 1.2; }
+.pc-name { font-size: .8rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.pc-time { font-size: .72rem; color: var(--muted); white-space: nowrap; flex: 0 0 auto; }
+.pc-acts { display: inline-flex; gap: 0; margin-left: .15rem; flex: 0 0 auto; }
+.pc-act.icon-btn { width: 24px; height: 24px; color: var(--muted); border-radius: 6px; }
+.pc-act.icon-btn:hover { color: var(--text, inherit); background: var(--s2, #eef2f7); }
+.pc-act.pc-del { background: transparent; }
+.pc-act.pc-del:hover { color: #dc2626; background: #fef2f2; }
+.pc-quote { margin-top: .2rem; font-size: .76rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-left: 2px solid var(--line); padding-left: .4rem; }
+.pc-body { margin-top: .2rem; font-size: .84rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pc-focus { display: flex; align-items: center; gap: .35rem; padding: 0 0 .35rem; border-bottom: .5px solid var(--line); }
+.pc-section { margin-top: .8rem; padding-bottom: .2rem; font-size: .7rem; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); border-bottom: .5px solid var(--line); }
+.proj-file-vis { display: inline-flex; color: var(--muted); flex: 0 0 auto; margin-left: .2rem; }
+.call-person.is-mod { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; }
+.call-person.is-mod:hover small { text-decoration: underline; }
 .proj-page-break { border: 0; border-top: 1px dashed #94a3b8; margin: 2.5rem 0; position: relative; height: 0; }
 .proj-page-break-label { position: absolute; top: -0.7rem; left: 50%; transform: translateX(-50%); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: #64748b; background: #fff; padding: 0 .5rem; }
 .proj-page .ProseMirror p.is-editor-empty:first-child::before,

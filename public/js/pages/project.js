@@ -7,6 +7,7 @@ import { saveRoomSeat, resolveMeetingConflict } from '../meet-conflict.js';
 import { loadMoney, moneyConfig } from '../money.js';
 import { createCommitCombobox, specialCompareOptions } from './project-compare.js';
 import { projectChat } from './project-chat.js';
+import { bus as liveBus } from '../messages/live.js';
 
 const FONTS = [
   ['Inter, var(--font), sans-serif', 'Inter'],
@@ -94,11 +95,28 @@ function uncommittedBtn(uncommitted, onClick, { compact } = {}) {
   }, label);
 }
 
-function commitDialog({ defaultMessage = '', onSubmit }) {
+function commitDialog({ defaultMessage = '', onSubmit, suggest = null }) {
   const s = sheet({ title: 'Commit changes', icon: 'fileText', group: 'content', wide: true });
   const msg = h('input', { class: 'input', placeholder: 'Commit message', maxlength: 160, value: defaultMessage });
   msg.value = defaultMessage;
   const desc = h('textarea', { class: 'textarea', placeholder: 'Description (optional)', rows: 5, maxlength: 2000 });
+  // v114: prefill from this person's own uncommitted changes (AI when configured, else a summary of the diff).
+  let touched = !!defaultMessage;
+  msg.addEventListener('input', () => { touched = true; });
+  desc.addEventListener('input', () => { touched = true; });
+  const note = h('span', { class: 'tiny muted proj-commit-note' });
+  const runSuggest = async (force) => {
+    if (!suggest) return;
+    note.textContent = 'Writing a message from your changes…';
+    msg.placeholder = 'Writing a message…';
+    try {
+      const r = await suggest();
+      if (r && r.message && (force || !touched)) { msg.value = r.message; desc.value = r.description || ''; touched = false; }
+      note.textContent = !r || !r.message ? '' : r.source === 'ai' ? 'Suggested by AI from your changes. Edit as you like.' : 'Suggested from your changes. Edit as you like.';
+    } catch (_) { note.textContent = ''; }
+    msg.placeholder = 'Commit message';
+  };
+  const suggestBtn = suggest ? h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'Suggest a message', 'aria-label': 'Suggest a message', html: icon('sparkles', { size: 16 }), onclick: () => runSuggest(true) }) : null;
   const go = async () => {
     const message = msg.value.trim();
     if (!message) { toast('Write a commit message', { icon: 'alert' }); return; }
@@ -108,9 +126,10 @@ function commitDialog({ defaultMessage = '', onSubmit }) {
     } catch (e) { toastErr(e); }
   };
   s.body.append(
-    h('div', { class: 'proj-form' },
-      h('label', null, 'Message', msg),
+    h('div', { class: 'proj-form proj-commit-form' },
+      h('label', null, h('span', { class: 'row gap-s' }, h('span', { class: 'grow' }, 'Message'), suggestBtn), msg),
       h('label', null, 'Description', desc),
+      suggest ? note : null,
       h('div', { class: 'row', style: { justifyContent: 'flex-end' } },
         h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Cancel'),
         h('button', { class: 'btn primary', type: 'button', onclick: go }, 'Commit'),
@@ -118,6 +137,7 @@ function commitDialog({ defaultMessage = '', onSubmit }) {
     ),
   );
   setTimeout(() => msg.focus(), 50);
+  runSuggest(false);
 }
 
 function ribBtn(name, tip, fn) {
@@ -263,7 +283,7 @@ function ribGroupBtn(name, label, onClick) {
 function buildTemplateStrip(kind, onPick) {
   const row = h('div', { class: 'proj-rib-templates' });
   for (const tpl of (TEMPLATES_BY_KIND[kind] || [])) {
-    const thumb = `/img/templates/${encodeURIComponent(tpl.id)}.webp?v=113`;
+    const thumb = `/img/templates/${encodeURIComponent(tpl.id)}.webp?v=114`;
     row.append(h('button', {
       type: 'button',
       class: 'proj-rib-tpl',
@@ -807,6 +827,9 @@ export async function mount(view, params) {
   let compareFrom = '', compareTo = '';
   let fromCombo = null, toCombo = null;
   let comments = data.comments || [];
+  let commentFocus = null; // mark ids when the sidebar shows only the comments on clicked text
+  const commentStyle = h('style', { 'data-proj-comments': '' });
+  document.head.append(commentStyle);
   let fileList = data.files || [];
   let currentFile = data.file || fileList[0] || null;
   if (params.fileId) {
@@ -964,25 +987,57 @@ export async function mount(view, params) {
     }
   }
 
+  /** Save the open file now. Only POSTs when the content differs from what was last saved. */
+  async function saveNow() {
+    if (!canEdit || !edApi) return false;
+    snapshot = edApi.editor
+      ? { html: edApi.editor.getHTML(), text: edApi.editor.getText(), json: snapshot.json }
+      : { html: snapshot.html, text: edApi.exportCsv ? edApi.exportCsv() : snapshot.text, json: edApi.getJson ? JSON.stringify(edApi.getJson()) : snapshot.json };
+    const key = contentKey(snapshot.html, snapshot.text, snapshot.json);
+    if (key === lastSavedKey) return false;
+    try {
+      const r = await q('/snapshot', { method: 'POST', body: snapshot });
+      if (r && r.uncommitted) uncommitted = r.uncommitted;
+      lastSavedKey = key; lastPushedKey = key;
+      saveState = 'Saved';
+      paintChrome();
+      return true;
+    } catch (e) { toastErr(e); return false; }
+  }
+
   async function openCommitDialog(preset) {
     if (!canEdit) return;
-    if (edApi) {
-      snapshot = edApi.editor
-        ? { html: edApi.editor.getHTML(), text: edApi.editor.getText(), json: snapshot.json }
-        : { html: snapshot.html, text: edApi.exportCsv ? edApi.exportCsv() : snapshot.text, json: edApi.getJson ? JSON.stringify(edApi.getJson()) : snapshot.json };
-      await q('/snapshot', { method: 'POST', body: snapshot }).catch(() => {});
-    }
+    await saveNow();
     commitDialog({
       defaultMessage: preset || '',
+      suggest: preset ? null : () => q('/commit-message', { method: 'POST', body: {} }),
       onSubmit: async ({ message, description }) => {
         const r = await q('/commits', { method: 'POST', body: { message, description, ...snapshot } });
         uncommitted = r.uncommitted || { changes: 0, additions: 0, deletions: 0 };
         paintChrome();
         toast(`Committed ${r.commit.shortHash}`, { icon: 'check', group: 'content' });
-        if (sideTab === 'history') await paintHistory();
+        openSide('history');
       },
     });
   }
+
+  /** v114: Ctrl/Cmd+S saves now, then offers Commit changes for this person's own uncommitted work. */
+  async function saveAndCommit() {
+    if (!canEdit) { toast('You can view this file, but not edit it', { icon: 'info' }); return; }
+    const before = saveState;
+    await saveNow();
+    if (uncommitted && uncommitted.changes) openCommitDialog();
+    else toast(before.startsWith('Could') ? 'Saved' : 'Saved. You have no changes to commit', { icon: 'check', ms: 1600 });
+  }
+  const onSaveKey = (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+    if (String(e.key || '').toLowerCase() !== 's') return;
+    e.preventDefault();
+    if (embed || presenting) return;
+    if (document.querySelector('.proj-commit-form')) return; // the commit overlay is already open
+    saveAndCommit();
+  };
+  document.addEventListener('keydown', onSaveKey);
 
   async function doExport(format, file) {
     const target = file || currentFile;
@@ -1279,9 +1334,8 @@ export async function mount(view, params) {
     );
   }
   function showDocShell() {
-    if (!pageEl.querySelector(':scope > .proj-papers')) {
-      pageEl.prepend(h('div', { class: 'proj-papers', 'aria-hidden': 'true' }, h('div', { class: 'proj-paper' })));
-    }
+    // v114: one continuous white sheet; no A4 paper blocks behind the text.
+    pageEl.querySelectorAll(':scope > .proj-papers').forEach((n) => n.remove());
     if (!pageEl.querySelector('.ProseMirror') && !pageEl.querySelector(':scope > .proj-page-skeleton')) {
       pageEl.append(docPageSkeleton());
     }
@@ -1327,12 +1381,29 @@ export async function mount(view, params) {
     try { localStorage.setItem(FILES_WIDE_KEY, on ? '1' : '0'); } catch (_) {}
   }
 
+  const FILE_VIS = {
+    public: { icon: 'globe', label: 'Public', tip: 'Public: anyone who can open the project' },
+    contributors: { icon: 'users', label: 'Contributors only', tip: 'Contributors only: people on the project' },
+    private: { icon: 'lock', label: 'Private', tip: 'Private: you and the project owner' },
+  };
+  async function setFileVisibility(f, visibility) {
+    try {
+      const r = await q(`/files/${f.id}`, { method: 'PATCH', body: { visibility } });
+      const i = fileList.findIndex((x) => Number(x.id) === Number(f.id));
+      if (i >= 0) fileList[i] = { ...fileList[i], ...r.file };
+      paintFiles();
+      toast(`${f.title || 'File'} is now ${FILE_VIS[visibility].label.toLowerCase()}`, { icon: FILE_VIS[visibility].icon, ms: 1500 });
+    } catch (e) { toastErr(e); }
+  }
   function openFileMenu(anchor, f) {
+    const vis = f.visibility || 'public';
     const items = [
-      canEdit ? { label: 'Rename', icon: 'fileText', run: () => startInlineRename(f) } : null,
+      canEdit && f.canRename ? { label: 'Rename', icon: 'fileText', run: () => startInlineRename(f) } : null,
       canEdit ? { label: 'Duplicate', icon: 'copy', run: () => duplicateFileRow(f) } : null,
       { label: 'Download / Export', icon: 'download', run: () => exportMenu(anchor, f) },
-      canEdit ? { label: 'Delete', icon: 'trash', group: 'admin', run: () => trashFile(f) } : null,
+      ...(f.canSetVisibility ? ['-', ...Object.entries(FILE_VIS).map(([k, v]) => ({ label: v.label + (k === vis ? ' ✓' : ''), icon: v.icon, run: () => { if (k !== vis) setFileVisibility(f, k); } }))] : []),
+      canEdit && f.canDelete ? '-' : null,
+      canEdit && f.canDelete ? { label: 'Delete', icon: 'trash', group: 'admin', run: () => trashFile(f) } : null,
     ].filter(Boolean);
     if (!items.length) return;
     menu(anchor, items);
@@ -1447,7 +1518,9 @@ export async function mount(view, params) {
         'data-tip': f.title || KIND_LABEL[f.kind] || 'Untitled',
         title: f.title || KIND_LABEL[f.kind] || 'Untitled',
         onclick: () => openFile(f.id),
-      }, h('span', { class: 'i', html: icon(KIND_ICON[f.kind] || 'file', { size: 14 }) }), h('span', { class: 'proj-file-name', title: f.title }, f.title || KIND_LABEL[f.kind] || 'Untitled'), more);
+      }, h('span', { class: 'i', html: icon(KIND_ICON[f.kind] || 'file', { size: 14 }) }), h('span', { class: 'proj-file-name', title: f.title }, f.title || KIND_LABEL[f.kind] || 'Untitled'),
+        f.visibility && f.visibility !== 'public' ? h('span', { class: 'proj-file-vis', 'data-tip': FILE_VIS[f.visibility].tip, 'aria-label': FILE_VIS[f.visibility].tip, html: icon(FILE_VIS[f.visibility].icon, { size: 12 }) }) : null,
+        more);
       if (canEdit) {
         btn.addEventListener('contextmenu', (e) => {
           e.preventDefault();
@@ -1492,7 +1565,7 @@ export async function mount(view, params) {
     if (tpl && tpl.id) {
       preview.append(h('img', {
         class: 'proj-template-thumb',
-        src: '/img/templates/' + tpl.id + '.webp?v=113',
+        src: '/img/templates/' + tpl.id + '.webp?v=114',
         alt: '',
         width: '480',
         height: '300',
@@ -1828,6 +1901,8 @@ export async function mount(view, params) {
       currentFile = r.file;
       fileList = r.files || fileList;
       comments = r.comments || [];
+      commentFocus = null;
+      paintCommentMarks();
       if (canEdit) uncommitted = r.uncommitted || { changes: 0 };
       snapshot = { html: (currentFile && currentFile.html) || '', text: (currentFile && currentFile.text) || '', json: (currentFile && currentFile.json) || '' };
     } catch (e) { toastErr(e); return; }
@@ -1904,6 +1979,17 @@ export async function mount(view, params) {
     });
     mobileSheet = s;
     paintTab(tab);
+  }
+
+  /** Open a side panel (never toggles it closed). */
+  function openSide(tab) {
+    if (isMobile()) {
+      if (sideTab === tab && mobileSheet) { paintTab(tab); return; }
+      sideTab = tab; side.hidden = true; app.classList.remove('has-side'); openMobileTray(tab); return;
+    }
+    if (sideTab === tab && !side.hidden) { paintTab(tab); return; }
+    closeMobileSheet();
+    sideTab = tab; side.hidden = false; app.classList.add('has-side'); paintSide();
   }
 
   function toggleSide(tab) {
@@ -2460,27 +2546,76 @@ export async function mount(view, params) {
     body.replaceChildren(...parts);
   }
 
-  async function paintComments() {
+  /** v114: only open comments get the hairline underline; resolved and deleted ones show none. */
+  function paintCommentMarks() {
+    const esc2 = (v) => (window.CSS && CSS.escape ? CSS.escape(String(v)) : String(v).replace(/["\\]/g, ''));
+    const ids = (comments || []).filter((c) => !c.resolved && c.markId).map((c) => esc2(c.markId));
+    commentStyle.textContent = ids.length
+      ? ids.map((id) => `.proj-page .ProseMirror .proj-comment-mark[data-comment-id="${id}"]`).join(',\n') + ' { text-decoration-line: underline; cursor: pointer; }'
+      : '';
+  }
+  function jumpToComment(c) {
+    if (!c || !c.markId) return;
+    const sel = `.proj-comment-mark[data-comment-id="${window.CSS && CSS.escape ? CSS.escape(String(c.markId)) : c.markId}"]`;
+    const el = pageEl.querySelector(sel);
+    if (!el) { toast('The commented text is no longer in this file', { icon: 'info', ms: 1600 }); return; }
+    if (isMobile()) closeMobileSheet();
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    pageEl.querySelectorAll(sel).forEach((n) => { n.classList.remove('is-flash'); void n.offsetWidth; n.classList.add('is-flash'); setTimeout(() => n.classList.remove('is-flash'), 1600); });
+  }
+  async function refreshComments() {
+    try { comments = (await q('/comments')).comments || []; } catch (_) { return; }
+    paintCommentMarks();
+    if (sideTab === 'comments') paintComments({ fetch: false });
+  }
+  async function paintComments({ fetch = true } = {}) {
     const body = panelBody();
     if (!body) return;
-    body.replaceChildren(h('p', { class: 'tiny muted' }, 'Loading…'));
-    try { comments = (await q('/comments')).comments || []; } catch (e) { toastErr(e); }
-    if (panelBody() !== body) return;
-    const list = h('div', { class: 'col', style: { gap: '.7rem' } });
-    const open = comments.filter((c) => !c.resolved);
-    const done = comments.filter((c) => c.resolved);
-    const render = (c) => h('div', { class: 'shade', style: { padding: '.6rem' } },
-      h('div', { class: 'row gap-s' }, avatar(c.author.name, c.author.avatarUrl || c.author.avatar_url, 'xs'), h('b', { class: 'grow small' }, c.author.name), h('span', { class: 'tiny muted' }, timeAgo(c.createdAt))),
-      c.quote ? h('p', { class: 'tiny muted', style: { fontStyle: 'italic' } }, c.quote) : null,
-      h('p', { class: 'small', style: { margin: '.3rem 0 0' } }, c.body),
-      h('div', { class: 'row gap-s', style: { marginTop: '.35rem' } },
-        canEdit ? h('button', { class: 'btn xs ghost', type: 'button', onclick: async () => { try { await q(`/comments/${c.id}/resolve`, { method: 'POST', body: { resolved: !c.resolved } }); notifyCommentsChanged(); paintComments(); } catch (e) { toastErr(e); } } }, c.resolved ? 'Reopen' : 'Resolve') : null,
-        h('button', { class: 'btn xs ghost', type: 'button', onclick: async () => { try { await api(`/api/projects/${project.id}/comments/${c.id}`, { method: 'DELETE' }); notifyCommentsChanged(); paintComments(); } catch (e) { toastErr(e); } } }, 'Delete'),
+    if (fetch) {
+      if (!body.querySelector('.pc-notes')) body.replaceChildren(h('p', { class: 'tiny muted' }, 'Loading…'));
+      try { comments = (await q('/comments')).comments || []; } catch (e) { toastErr(e); }
+      if (panelBody() !== body) return;
+      paintCommentMarks();
+    }
+    const focus = commentFocus && commentFocus.length ? new Set(commentFocus.map(String)) : null;
+    const shown = focus ? comments.filter((c) => focus.has(String(c.markId))) : comments;
+    if (focus && !shown.length) { commentFocus = null; return paintComments({ fetch: false }); }
+    const meId = state.user && Number(state.user.id);
+    const act = (ic, tip, fn, cls = '') => h('button', { class: 'icon-btn xs pc-act ' + cls, type: 'button', 'data-tip': tip, 'aria-label': tip, html: icon(ic, { size: 14 }), onclick: (e) => { e.stopPropagation(); fn(); } });
+    const resolve = async (c) => { try { await q(`/comments/${c.id}/resolve`, { method: 'POST', body: { resolved: !c.resolved } }); notifyCommentsChanged(); paintComments(); } catch (e) { toastErr(e); } };
+    const remove = async (c) => {
+      try {
+        await api(`/api/projects/${project.id}/comments/${c.id}`, { method: 'DELETE' });
+        comments = comments.filter((x) => Number(x.id) !== Number(c.id));
+        if (!comments.some((x) => String(x.markId) === String(c.markId))) { try { edApi && edApi.removeComment && edApi.removeComment(c.markId); } catch (_) {} }
+        paintCommentMarks();
+        notifyCommentsChanged();
+        paintComments();
+      } catch (e) { toastErr(e); }
+    };
+    const render = (c) => h('div', { class: 'pc-note' + (c.resolved ? ' is-resolved' : ''), role: 'button', tabindex: '0', 'data-tip': 'Show in the document', onclick: () => jumpToComment(c), onkeydown: (e) => { if (e.key === 'Enter') jumpToComment(c); } },
+      h('div', { class: 'pc-line1' },
+        h('b', { class: 'pc-name' }, (c.author && (c.author.name || c.author.username)) || 'Someone'),
+        h('span', { class: 'pc-time', title: c.createdAt ? new Date(c.createdAt).toLocaleString() : '' }, timeAgo(c.createdAt)),
+        h('span', { class: 'pc-acts' },
+          canEdit ? (c.resolved ? act('undo', 'Reopen', () => resolve(c)) : act('check', 'Resolve', () => resolve(c))) : null,
+          (canManage || Number(c.author.id) === meId) ? act('trash', 'Delete', () => remove(c), 'pc-del') : null,
+        ),
       ),
+      c.quote ? h('div', { class: 'pc-quote', title: c.quote }, c.quote) : null,
+      h('div', { class: 'pc-body' }, c.body),
     );
+    const list = h('div', { class: 'pc-notes' });
+    if (focus) {
+      list.append(h('div', { class: 'pc-focus' },
+        h('button', { class: 'icon-btn sm', type: 'button', 'data-tip': 'All comments', 'aria-label': 'All comments', html: icon('chevronLeft', { size: 16 }), onclick: () => { commentFocus = null; paintComments({ fetch: false }); } }),
+        h('span', { class: 'tiny muted' }, `${shown.length} comment${shown.length === 1 ? '' : 's'} on this text`)));
+    }
+    const open = shown.filter((c) => !c.resolved);
+    const done = shown.filter((c) => c.resolved);
     if (!comments.length) list.append(h('p', { class: 'tiny muted' }, 'Select text in the document and click Comment to leave a note.'));
     open.forEach((c) => list.append(render(c)));
-    if (done.length) { list.append(h('p', { class: 'tiny muted', style: { marginTop: '.6rem' } }, 'Resolved')); done.forEach((c) => list.append(render(c))); }
+    if (done.length) { list.append(h('div', { class: 'pc-section' }, 'Resolved')); done.forEach((c) => list.append(render(c))); }
     body.replaceChildren(list);
   }
 
@@ -2517,9 +2652,7 @@ export async function mount(view, params) {
     if (typeof msg === 'string') {
       try { msg = JSON.parse(msg); } catch (_) { return; }
     }
-    if (msg && msg.type === 'comments') {
-      if (sideTab === 'comments') paintComments();
-    }
+    if (msg && msg.type === 'comments') refreshComments();
   }
 
   async function addComment() {
@@ -2547,6 +2680,7 @@ export async function mount(view, params) {
         if (!comments.some((c) => Number(c.id) === id)) comments = [r.comment, ...comments];
       }
       try { edApi.insertComment(markId); } catch (_) {}
+      paintCommentMarks();
       notifyCommentsChanged();
       toast('Comment added', { icon: 'chat', ms: 1200 });
       if (sideTab === 'comments') paintComments();
@@ -2784,8 +2918,62 @@ export async function mount(view, params) {
     pageEl.append(h('p', { class: 'muted' }, 'The editor could not start. You can still export the last saved version.'));
   }
 
+  paintCommentMarks();
+  // v114: clicking commented text opens the comments panel with just that text's comments.
+  const onMarkClick = (e) => {
+    const t = e.target && e.target.closest ? e.target.closest('.proj-comment-mark[data-comment-id]') : null;
+    if (!t || !pageEl.contains(t)) return;
+    const ids = [];
+    for (let n = t; n && n !== pageEl; n = n.parentElement) if (n.dataset && n.dataset.commentId) ids.push(n.dataset.commentId);
+    const live = ids.filter((id) => comments.some((c) => String(c.markId) === String(id) && !c.resolved));
+    if (!live.length) return;
+    commentFocus = live;
+    if (sideTab === 'comments' && (mobileSheet || !side.hidden)) paintComments({ fetch: false });
+    else openSide('comments');
+  };
+  pageEl.addEventListener('click', onMarkClick);
+
+  // v114: live file and comment updates for everyone on the project (user socket), no refresh needed.
+  let liveT = null;
+  const liveKinds = new Set();
+  const onProjectEvent = (ev) => {
+    const m = ev && ev.detail;
+    if (!m || Number(m.projectId) !== Number(project.id)) return;
+    liveKinds.add(m.kind + ':' + (m.fileId == null ? '' : m.fileId));
+    clearTimeout(liveT);
+    liveT = setTimeout(applyLive, 150);
+  };
+  async function applyLive() {
+    const kinds = [...liveKinds]; liveKinds.clear();
+    const has = (k) => kinds.some((x) => x.startsWith(k));
+    if (has('file-') || has('files-')) {
+      try {
+        const r = await q('/files');
+        fileList = r.files || fileList;
+        const still = currentFile && fileList.some((f) => Number(f.id) === Number(currentFile.id));
+        if (currentFile && !still && fileList[0]) {
+          toast('That file was removed or made private', { icon: 'info', ms: 1800 });
+          await openFile(fileList[0].id);
+        } else {
+          if (currentFile) { const f = fileList.find((x) => Number(x.id) === Number(currentFile.id)); if (f) currentFile = { ...currentFile, ...f }; }
+          paintFiles();
+        }
+      } catch (_) {}
+    }
+    if (has('comment-')) {
+      const mine = kinds.filter((x) => x.startsWith('comment-')).some((x) => { const fid = x.split(':')[1]; return !fid || !currentFile || Number(fid) === Number(currentFile.id); });
+      if (mine) refreshComments();
+    }
+    if (has('committed') && sideTab === 'history') paintHistory();
+  }
+  liveBus.addEventListener('project-event', onProjectEvent);
+
   return {
     unmount() {
+      try { liveBus.removeEventListener('project-event', onProjectEvent); } catch (_) {}
+      clearTimeout(liveT);
+      try { commentStyle.remove(); } catch (_) {}
+      document.removeEventListener('keydown', onSaveKey);
       try { if (pchat) pchat.destroy(); } catch (_) {}
       try { destroyCompareCombos(); } catch (_) {}
       try { closeMobileSheet(); } catch (_) {}

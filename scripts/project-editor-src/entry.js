@@ -143,7 +143,7 @@ export async function createProjectEditor(element, opts = {}) {
     SheetEmbed.configure({ embed: embed || {} }),
   );
   if (isSlides) extensions.push(Slide, SlideBoxAttrs);
-  else extensions.push(PagePagination);
+  // Docs are one continuous white sheet (no fake A4 page blocks): PagePagination stays exported, unused.
   if (bindCollab && provider) {
     extensions.push(Collaboration.configure({ document: provider.document }));
     extensions.push(CollaborationCursor.configure({
@@ -205,6 +205,22 @@ export async function createProjectEditor(element, opts = {}) {
   function insertComment(id) {
     editor.chain().focus().setMark('comment', { id }).run();
   }
+  /** Take the comment underline off every range carrying this comment id (after the comment is deleted). */
+  function removeComment(id) {
+    if (!id || !canEdit) return 0;
+    const type = editor.schema.marks.comment;
+    if (!type) return 0;
+    const { tr, doc } = editor.state;
+    let n = 0;
+    doc.descendants((node, pos) => {
+      if (!node.isText) return;
+      for (const m of node.marks) {
+        if (m.type === type && String(m.attrs.id) === String(id)) { tr.removeMark(pos, pos + node.nodeSize, m); n += 1; }
+      }
+    });
+    if (n) editor.view.dispatch(tr);
+    return n;
+  }
   function counts() {
     return { words: editor.storage.characterCount.words(), chars: editor.storage.characterCount.characters() };
   }
@@ -231,7 +247,7 @@ export async function createProjectEditor(element, opts = {}) {
     if (provider && typeof provider.sendStateless === 'function') provider.sendStateless(payload);
   }
 
-  return { editor, provider, destroy, setEditable, setContent, focus, insertImage, insertComment, sendStateless, counts, slideEls, slideCount, insertSlide, setSlideLayout, kind: isSlides ? 'slides' : 'doc' };
+  return { editor, provider, destroy, setEditable, setContent, focus, insertImage, insertComment, removeComment, sendStateless, counts, slideEls, slideCount, insertSlide, setSlideLayout, kind: isSlides ? 'slides' : 'doc' };
 }
 
 export { FontSize, PageBreak, CommentMark, Slide, SlideBoxAttrs, PagePagination, SheetEmbed };

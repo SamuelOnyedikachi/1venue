@@ -366,7 +366,7 @@ async function create({ ownerId, title, description = '', visibility = 'private'
     [project.id, ownerId, colorFor(ownerId)]
   );
   await q(`INSERT INTO project_documents (project_id, data) VALUES ($1, NULL)`, [project.id]);
-  await require('./files').createFile(project.id, { kind: 'doc', title: name });
+  await require('./files').createFile(project.id, { kind: 'doc', title: name, createdBy: ownerId });
   const owner = await one('SELECT display_name AS owner_name, username AS owner_username, avatar_url AS owner_avatar FROM users WHERE id=$1', [ownerId]);
   await chatSync(project.id);
   return shapeProject({ ...project, ...owner }, { role: 'owner' });

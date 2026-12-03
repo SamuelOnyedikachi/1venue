@@ -239,12 +239,90 @@ async function canEndUserId(call, conv = null) {
   return null;
 }
 async function projectBits(call, conv) {
-  const bits = { participants: await people(call.id), group: true, canEndUserId: null };
+  const bits = { participants: await people(call.id), group: true, canEndUserId: null, moderatorIds: [] };
   if (conv && conv.project_id) {
     bits.projectId = Number(conv.project_id);
     bits.canEndUserId = await canEndUserId(call, conv);
+    bits.moderatorIds = await moderatorIds(call, conv);
   }
   return bits;
+}
+/** Who may mute or remove people on a project call: the project owner and the person who started it. */
+async function moderatorIds(call, conv) {
+  const owner = await one('SELECT owner_id FROM projects WHERE id=$1', [conv.project_id]);
+  return [...new Set([owner && Number(owner.owner_id), call.started_by == null ? null : Number(call.started_by)].filter(Boolean))];
+}
+let roomClient = null;
+function lkRooms() {
+  if (roomClient !== null) return roomClient;
+  try {
+    if (!isLiveKitConfigured()) { roomClient = false; return roomClient; }
+    const { RoomServiceClient } = require('livekit-server-sdk');
+    roomClient = new RoomServiceClient(config.LIVEKIT_URL.replace(/^ws/, 'http'), config.LIVEKIT_API_KEY, config.LIVEKIT_API_SECRET, { requestTimeout: 4 });
+  } catch (_) { roomClient = false; }
+  return roomClient;
+}
+async function lkMute(room, identity) {
+  const rc = lkRooms();
+  if (!rc) return false;
+  try {
+    const p = await rc.getParticipant(room, identity);
+    let n = 0;
+    for (const t of (p && p.tracks) || []) {
+      const mic = (TrackSource && t.source === TrackSource.MICROPHONE) || t.type === 0;
+      if (mic && !t.muted) { await rc.mutePublishedTrack(room, identity, t.sid, true); n += 1; }
+    }
+    return true; // reached LiveKit (n tracks muted; 0 when they were already muted)
+  } catch (_) { return false; }
+}
+async function lkRemove(room, identity) {
+  const rc = lkRooms();
+  if (!rc) return false;
+  try { await rc.removeParticipant(room, identity); return true; } catch (_) { return false; }
+}
+/**
+ * Project call moderation. action: 'mute' | 'remove' (needs userId) | 'mute-all'.
+ * Allowed for the project owner and the call starter while they are on the call. The starter cannot
+ * moderate the owner. A muted person can unmute themselves; a removed person can be added back.
+ */
+async function moderate(user, callId, action, targetId) {
+  const call = await getCall(callId);
+  await joinedOrThrow(user, call);
+  const c = await one('SELECT id, project_id FROM conversations WHERE id=$1', [call.conversation_id]);
+  if (!c || !c.project_id) throw fail(400, 'You can mute or remove people on project calls.');
+  if (!['mute', 'remove', 'mute-all'].includes(action)) throw fail(400, 'Choose mute, remove, or mute everyone');
+  const owner = await one('SELECT owner_id FROM projects WHERE id=$1', [c.project_id]);
+  const ownerId = owner ? Number(owner.owner_id) : null;
+  const me = Number(user.id);
+  const isOwner = me === ownerId;
+  if (!isOwner && Number(call.started_by) !== me) throw fail(403, 'Only the project owner or the person who started the call can mute or remove people.');
+  const joined = (await many("SELECT user_id FROM call_participants WHERE call_id=$1 AND state='joined'", [call.id])).map((r) => Number(r.user_id));
+  let targets;
+  if (action === 'mute-all') targets = joined.filter((id) => id !== me && (isOwner || id !== ownerId));
+  else {
+    const tid = Number(targetId);
+    if (!tid || tid === me) throw fail(400, 'Choose someone else on the call');
+    if (tid === ownerId && !isOwner) throw fail(403, 'You can’t mute or remove the project owner.');
+    if (!joined.includes(tid)) throw fail(404, 'They are not on the call');
+    targets = [tid];
+  }
+  const by = { id: me, name: nameOf(user) };
+  let reached = 0;
+  for (const tid of targets) {
+    if (action === 'remove') {
+      await q("UPDATE call_participants SET state='left', left_at=NOW() WHERE call_id=$1 AND user_id=$2 AND state='joined'", [call.id, tid]);
+      if (await lkRemove(call.livekit_room, `u:${tid}`)) reached += 1;
+      socket.sendToUser(tid, { type: 'call-removed', callId: call.id, by });
+    } else {
+      if (await lkMute(call.livekit_room, `u:${tid}`)) reached += 1;
+      socket.sendToUser(tid, { type: 'call-muted', callId: call.id, by });
+    }
+  }
+  if (action === 'remove') {
+    const bits = await projectBits(call, c);
+    await notifyMembers(c.id, { type: 'call-left', callId: call.id, userId: targets[0], removed: true, conversationId: Number(c.id), ...bits });
+  }
+  return { ok: true, action, targets, livekit: reached };
 }
 /** The open call in a conversation (if any), with who is on it. For the project banner. */
 async function openCall(convId) {
@@ -351,4 +429,4 @@ function startWorker() {
   return timer;
 }
 
-module.exports = { start, accept, decline, leave, endForAll, invite, openCall, people, canEndUserId, upgradeVideo, refreshToken, current, end, sweep, startWorker, ringTimeout };
+module.exports = { start, accept, decline, leave, endForAll, moderate, moderatorIds, invite, openCall, people, canEndUserId, upgradeVideo, refreshToken, current, end, sweep, startWorker, ringTimeout };

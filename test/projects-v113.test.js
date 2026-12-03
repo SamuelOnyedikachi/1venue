@@ -50,8 +50,8 @@ describe('v113 client: chrome order, no-op saves, per-user uncommitted', () => {
     assert.match(routes, /unchanged: true/);
     assert.match(routes, /sameSnapshot/);
     const html = read('public/index.html');
-    assert.equal((html.match(/app\.css\?v=(\d+)/) || [])[1], '113');
-    assert.match(read('public/sw.js'), /VERSION = 'v127-/);
+    assert.ok(Number((html.match(/app\.css\?v=(\d+)/) || [])[1]) >= 113);
+    assert.match(read('public/sw.js'), /VERSION = 'v1(2[7-9]|[3-9]\d)-/);
   });
 });
 

@@ -87,6 +87,7 @@ module.exports = function routes(route, { requireUser, httpError, int, db }) {
   });
   route('POST', '/api/messages/calls/([0-9a-f-]{36})/invite', async (ctx, [cid]) => { const u = await me(ctx); const b = await ctx.body(); return calls.invite(u, cid, b.userIds || b.userId); });
   route('GET', '/api/messages/calls/current', async (ctx) => calls.current(await me(ctx)));
+  route('POST', '/api/messages/calls/([0-9a-f-]{36})/moderate', async (ctx, [cid]) => { const u = await me(ctx); const b = await ctx.body(); return calls.moderate(u, cid, String(b.action || ''), b.userId); });
   route('POST', '/api/messages/calls/([0-9a-f-]{36})/(accept|decline|leave|video|token|end)', async (ctx, [cid, action]) => {
     const u = await me(ctx);
     if (action === 'accept') return calls.accept(u, cid);

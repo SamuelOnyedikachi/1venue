@@ -184,13 +184,48 @@ function paintPeople() {
   }
   const here = new Set(list.map((p) => p.id));
   const ringingP = (cur.invited || []).filter((p) => !here.has(`u:${p.userId}`));
+  const mod = canModerate();
+  const person = (p) => {
+    const uid = Number(String(p.id).replace(/^u:/, ''));
+    const kids = [avatar(p.name, null, 'sm'), h('small', { class: 'ellipsis' }, p.me ? 'You' : p.name.split(' ')[0])];
+    const cls = 'call-person' + (cur.speaking && cur.speaking.has(p.id) ? ' speaking' : '');
+    if (!mod || p.me || !uid || uid === ownerOf()) return h('span', { class: cls, 'data-tip': p.me ? 'You' : p.name }, ...kids);
+    return h('button', { class: cls + ' is-mod', type: 'button', 'data-tip': `${p.name}: mute or remove`, 'aria-label': `${p.name}: mute or remove`, onclick: (e) => moderateMenu(e.currentTarget, uid, p.name) }, ...kids);
+  };
   box.replaceChildren(
-    ...list.map((p) => h('span', { class: 'call-person' + (cur.speaking && cur.speaking.has(p.id) ? ' speaking' : ''), 'data-tip': p.me ? 'You' : p.name }, avatar(p.name, null, 'sm'), h('small', { class: 'ellipsis' }, p.me ? 'You' : p.name.split(' ')[0]))),
+    ...list.map(person),
     ...ringingP.map((p) => h('span', { class: 'call-person ringing', 'data-tip': `Ringing ${p.name}` }, avatar(p.name, p.avatarUrl, 'sm'), h('small', { class: 'ellipsis' }, 'Ringing…'))),
   );
   const n = list.length;
   const cnt = cur.el.querySelector('.call-count');
   if (cnt) cnt.textContent = n > 1 ? `${n} in call` : '';
+}
+/** v114: the project owner and the call starter can mute or remove people (server-enforced). */
+function canModerate() {
+  return !!(cur && cur.group && cur.meId && Array.isArray(cur.call.moderatorIds) && cur.call.moderatorIds.map(Number).includes(Number(cur.meId)));
+}
+function ownerOf() {
+  // The starter cannot moderate the owner; the owner is the moderator who is not the starter (or the starter when they are the same).
+  const ids = (cur && cur.call && cur.call.moderatorIds) || [];
+  const starter = cur && cur.call && Number(cur.call.startedBy);
+  if (Number(cur.meId) !== starter) return null; // I am the owner: I can moderate anyone
+  const other = ids.map(Number).find((x) => x !== starter);
+  return other || null;
+}
+async function moderateMenu(anchor, userId, name) {
+  const { menu } = await import('../ui.js');
+  menu(anchor, [
+    { label: `Mute ${name}`, icon: 'micOff', run: () => moderate('mute', userId, name) },
+    { label: `Remove ${name} from the call`, icon: 'userX', group: 'admin', run: () => moderate('remove', userId, name) },
+  ]);
+}
+async function moderate(action, userId, name) {
+  if (!cur) return;
+  try {
+    const r = await api(`/api/messages/calls/${cur.call.id}/moderate`, { method: 'POST', body: { action, userId } });
+    const n = (r.targets || []).length;
+    toast(action === 'remove' ? `${name} was removed from the call` : action === 'mute-all' ? (n ? `Muted ${n} ${n === 1 ? 'person' : 'people'}` : 'Nobody else to mute') : `${name} is muted`, { icon: action === 'remove' ? 'userX' : 'micOff', ms: 1600 });
+  } catch (e) { toastErr(e); }
 }
 /** Project calls: ring more contributors into this call (1:1 becomes a group call, same room). */
 async function addPeople(anchor) {
@@ -235,6 +270,13 @@ function paint() {
   cur.el.querySelector('[data-k="mute"]').replaceWith(ib(cur.muted ? 'micOff' : 'mic', cur.muted ? 'Unmute' : 'Mute', toggleMute, cur.muted ? 'on' : ''));
   const v = cur.el.querySelector('[data-k="cam"]'); v && v.replaceWith(ib(cur.camOn ? 'video' : 'videoOff', cur.camOn ? 'Turn camera off' : 'Turn camera on', toggleCam, cur.camOn ? '' : 'on'));
   const endSlot = cur.el.querySelector('[data-k="endall"]');
+  const muteAll = cur.el.querySelector('[data-k="muteall"]');
+  if (muteAll) {
+    muteAll.replaceWith(canModerate()
+      ? ib('volumeX', 'Mute everyone else', () => moderate('mute-all', null, ''), 'call-mute-all')
+      : h('span', { 'data-k': 'muteall' }));
+    const b = cur.el.querySelector('.call-mute-all'); if (b) b.dataset.k = 'muteall';
+  }
   if (endSlot) {
     const allowed = cur.call && cur.call.canEndUserId != null && Number(cur.call.canEndUserId) === Number(cur.meId);
     endSlot.replaceWith(allowed
@@ -260,12 +302,13 @@ async function join(r, title, { outgoing = false, ai = null } = {}) {
       h('span', { 'data-k': 'mute' }), isAi || group ? null : h('span', { 'data-k': 'cam' }),
       projectId ? ib('userPlus', 'Add people to this call', (e) => addPeople(e.currentTarget), 'call-add') : null,
       isAi || group ? null : ib('users', 'Make it a meeting (screen share, more people)', toMeeting),
+      group ? h('span', { 'data-k': 'muteall' }) : null,
       group ? h('span', { 'data-k': 'endall' }) : null,
       h('button', { class: 'call-btn decline sm', type: 'button', 'aria-label': 'Leave', 'data-tip': 'Leave', html: icon('phoneOff', { size: 20 }), onclick: hangUp })));
   placeCallUi(el);
   cur = { call: r.call, el, title, outgoing, muted: false, camOn: video, t0: 0, timer: null, room: null, ai: isAi ? (r.ai || ai) : null,
     group, projectId, invited: ((r.call && r.call.participants) || []).filter((p) => p.state === 'invited'), speaking: new Set(), server: [], meId: null };
-  me().then((u) => { if (cur && cur.call && cur.call.id === r.call.id) { cur.meId = u && u.id; paint(); } }).catch(() => {});
+  me().then((u) => { if (cur && cur.call && cur.call.id === r.call.id) { cur.meId = u && u.id; paint(); paintPeople(); } }).catch(() => {});
   setServerPeople((r.call && r.call.participants) || []);
   paint();
   try {
@@ -339,6 +382,16 @@ export async function onEvent(m) {
   if (ringing && ringing.call.id === id && ['call-ended', 'call-declined'].includes(m.type)) dismissRing();
   if (m.type === 'call-accepted' && ringing && ringing.call.id === id && Number(m.userId) === Number((await me())?.id)) dismissRing(); // answered on another device
   if (!cur || cur.call.id !== id) return;
+  if (m.type === 'call-removed') { teardown(`${(m.by && m.by.name) || 'A moderator'} removed you from the call`); return; }
+  if (m.type === 'call-muted') {
+    cur.muted = true;
+    await cur.room?.localParticipant.setMicrophoneEnabled(false).catch(() => {});
+    paint();
+    toast(`${(m.by && m.by.name) || 'A moderator'} muted you. Unmute when you’re ready.`, { icon: 'micOff' });
+    return;
+  }
+  const mods = (m.call && m.call.moderatorIds) || m.moderatorIds;
+  if (Array.isArray(mods)) { cur.call.moderatorIds = mods; paint(); paintPeople(); }
   if (m.call && m.call.canEndUserId !== undefined) { cur.call.canEndUserId = m.call.canEndUserId; paint(); }
   else if (m.canEndUserId !== undefined) { cur.call.canEndUserId = m.canEndUserId; paint(); }
   if (cur.group && Array.isArray(m.participants || m.call?.participants)) { setServerPeople(m.participants || m.call.participants); paintPeople(); }
