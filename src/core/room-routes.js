@@ -25,15 +25,35 @@ function duplicateAccount(meeting, userId, participant) {
 
 async function maybeLeaveOthers(userId, body, exceptCode) {
   const endControl = require('../rooms/end-control');
-  await endControl.endStaleMeetingsForUser(userId);
+  const trigger = exceptCode ? `join:${exceptCode}` : 'create-meeting';
+  await endControl.endStaleMeetingsForUser(userId, { exceptCode, trigger });
   const conflict = joinPolicy.openingConflict(meetings, userId, { clients, exceptCode });
-  if (conflict.ghosts && conflict.ghosts.length) await endControl.endStaleMeetingsForUser(userId);
   if (conflict.ok) return null;
   if (body && body.leaveOther) {
     await endControl.endLiveMeetingsForUser(userId, { exceptCode });
     return null;
   }
   return conflict.error;
+}
+
+const EMPTY_GRACE_MS = Math.max(0, Number(process.env.MEETING_EMPTY_GRACE_SECONDS ?? 90)) * 1000;
+const emptyTimers = new Map();
+/** End a room that everyone left, but only if it is still empty (same room object) after the grace period. */
+function scheduleEmptyEnd(code, meeting, byId) {
+  const fire = () => {
+    emptyTimers.delete(code);
+    const live = meetings.get(code);
+    if (live !== meeting) return;
+    if ([...live.participants.values()].some((x) => x.status === 'ACTIVE')) return;
+    Promise.resolve(endMeeting(code, 'empty', { by: byId, trigger: 'api-leave', graceSec: EMPTY_GRACE_MS / 1000 }))
+      .catch((e) => console.warn('[meeting-end] failed', code, e.message));
+  };
+  if (!EMPTY_GRACE_MS) return fire();
+  if (emptyTimers.has(code)) return;
+  console.warn(`[meeting-end] empty-grace code=${code} by=${byId} endsInSec=${EMPTY_GRACE_MS / 1000} (the room ends only if nobody is back by then)`);
+  const t = setTimeout(fire, EMPTY_GRACE_MS);
+  if (t.unref) t.unref();
+  emptyTimers.set(code, t);
 }
 
 async function withAccountReservation(participant, userId, action) {
@@ -950,7 +970,9 @@ module.exports = async function handle(req, res, parsed) {
 
         const activeLeft = [...meeting.participants.values()].filter((x) => x.status === 'ACTIVE').length;
         if (activeLeft === 0) {
-          await endMeeting(code, 'empty');
+          // Not instant: a page reload, a phone backgrounding the tab or a flaky connection all send
+          // /api/leave, and the room (and its billing) used to be destroyed on the spot.
+          scheduleEmptyEnd(code, meeting, participantId);
         } else {
           broadcast(code, {
             type: 'participant-left',

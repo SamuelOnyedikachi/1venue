@@ -11,7 +11,10 @@ async function cleanup(session,client) {
   if(!client)throw new Error('LiveKit cleanup needs configuration');
   const rooms=typeof session.media_rooms==='string'?JSON.parse(session.media_rooms):session.media_rooms;
   for(const room of new Set([session.media_room,...rooms])) {
-    try {await client.deleteRoom(room);}
+    try {
+      logEnd('media-room-delete',{room,billingId:session.id,billingState:session.state,reason:session.end_reason});
+      await client.deleteRoom(room);
+    }
     catch(e) {if(e.code!=='not_found'&&e.status!==404&&e.statusCode!==404)throw e;}
   }
 }

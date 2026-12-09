@@ -297,6 +297,7 @@ async function kickParticipant(meeting, participantId, reason) {
   try {
     const { roomClient } = require('../../livekit/cleanup');
     const client = roomClient();
+    require('../../lib/meeting-log').logDisconnect('removed-from-media', { code: meeting.code, participantId, reason: reason || 'credits', room: meeting.mediaRoom, trigger: 'paid-usage-kick' });
     if (client && meeting.mediaRoom) await client.removeParticipant(meeting.mediaRoom, participantId);
   } catch (e) {
     if (!(e && (e.status === 404 || e.code === 'not_found'))) console.warn('[usage] removeParticipant', e.message);
@@ -357,10 +358,10 @@ async function mediaGate(code, participant) {
   if (meter.state === 'grace') {
     const left = Math.max(0, Number(meter.grace_until_ms) - Date.now());
     if (left <= 0) return { ok: false, status: 402, error: 'Add credits to continue', topUp: true, graceUntilMs: Number(meter.grace_until_ms) };
-    return { ok: true, ttl: Math.max(1, Math.min(60, Math.ceil(left / 1000))), graceUntilMs: Number(meter.grace_until_ms) };
+    return { ok: true, ttl: require('./billing-data').tokenTtl(left / 1000), graceUntilMs: Number(meter.grace_until_ms) };
   }
   const bal = Number((await one('SELECT balance_units FROM credit_wallets WHERE user_id=$1', [participant.userId]))?.balance_units || 0);
-  return { ok: true, ttl: Math.max(1, Math.min(60, Math.floor(bal / 1000) || 15)) };
+  return { ok: true, ttl: require('./billing-data').tokenTtl(bal / 1000) };
 }
 
 async function markPending(code, { userId, participantId, now = Date.now() }) {

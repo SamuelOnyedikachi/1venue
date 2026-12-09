@@ -143,6 +143,12 @@ async function settleLocked(c,row,now,endReason=null,counts={}) {
     const updated=res.rows[0];
     if(!updated)throw Object.assign(new Error('billing row changed concurrently'),{status:409});
     if(reason)await c.query('UPDATE meeting_history SET ended_at=$2 WHERE id=$1 AND ended_at IS NULL',[row.history_id,new Date(ended).toISOString()]);
+    if(reason)require('../../lib/meeting-log').logEnd('billing-closed',{
+      reason,code:row.code,billingId:id,userId:row.user_id,
+      exhausted,balanceCreditsBefore:available/U,balanceCreditsAfter:balance/U,debitCredits:debit/U,dueCredits:due/U,
+      elapsedMin:Math.round(elapsed/600)/100,freeUntil:new Date(freeUntil).toISOString(),startedMin:Math.round((Math.floor(now)-Number(row.started_ms))/600)/100,
+      walletRow:wallet?'yes':(row.user_id==null?'none(anonymous host)':'MISSING'),
+    });
     return shape(updated);
 }
 async function reconcileLocked(c,userId,now=Date.now()) {
@@ -177,14 +183,22 @@ async function mediaToken(id,room,now=Date.now()) {
     if(!rooms.includes(room))rooms.push(room);
     await c.query('UPDATE credit_billing_sessions SET media_rooms=$2,media_issued=$3 WHERE id=$1',[id,JSON.stringify(rooms),true]);
     const freeUntil=Number(row.free_until_ms||row.started_ms);
-    if(now<freeUntil)return Math.max(1,Math.min(60,Math.ceil((freeUntil-now)/1000)));
+    if(now<freeUntil)return tokenTtl((freeUntil-now)/1000);
     if(row.user_id==null)throw fail(410,'Sign in and add credits to continue this meeting');
     const balance=Number((await c.query('SELECT balance_units FROM credit_wallets WHERE user_id=$1',[row.user_id])).rows[0]?.balance_units||0);
     const remaining=balance-Math.max(0,now-Math.max(Number(row.accounted_ms),freeUntil));
     if(remaining<=0)throw fail(410,'The host has run out of credits');
-    return Math.max(1,Math.min(60,Math.floor(remaining/1000)));
+    return tokenTtl(remaining/1000);
   });
 }
+/**
+ * LiveKit only checks a token when a client connects or reconnects. It used to be capped at 60 seconds, so any
+ * network blip a minute after joining could not resume the call (expired token) and people were dropped.
+ * Credits are enforced by billing (deleteRoom when they run out), not by token expiry, so keep tokens long
+ * enough to survive reconnects: at least 10 minutes, at most 2 hours.
+ */
+const TOKEN_TTL_MIN_S=10*60,TOKEN_TTL_MAX_S=2*60*60;
+function tokenTtl(seconds){return Math.max(TOKEN_TTL_MIN_S,Math.min(TOKEN_TTL_MAX_S,Math.floor(seconds)));}
 async function pendingCleanup(now=Date.now()) {return (await db.q("SELECT * FROM credit_billing_sessions WHERE state='closing' OR (state='closed' AND cleanup_until_ms>$1 AND (last_cleanup_ms IS NULL OR last_cleanup_ms<=$2))",[now,now-5000])).rows.map(shape);}
 async function markCleaned(id,now=Date.now()) {await db.q("UPDATE credit_billing_sessions SET state='closed',last_cleanup_ms=$2 WHERE id=$1 AND state<>'active'",[id,now]);}
 // A running process re-registers itself (stopped=false). stop() sets stopping first, waits
@@ -268,5 +282,5 @@ async function ensureLive(meeting,{ownerId,now=Date.now(),force=false}={}) {
   });
 }
 
-module.exports={RESTARTISH,catchUp,closeEnded,markPresent,queueCleanup,claimHost,claim,closeLost,skipDowntime,open,settle,get,current,mediaToken,pendingCleanup,markCleaned,heartbeat,reconcileLocked,ensureLive,workerIsLive,takeIfIdle};
+module.exports={tokenTtl,RESTARTISH,catchUp,closeEnded,markPresent,queueCleanup,claimHost,claim,closeLost,skipDowntime,open,settle,get,current,mediaToken,pendingCleanup,markCleaned,heartbeat,reconcileLocked,ensureLive,workerIsLive,takeIfIdle};
 

@@ -20,7 +20,7 @@ async function check(meeting) {
   // reopen a leftover closing/manual-stop row instead of 409/410.
   const ensured=await data.ensureLive(meeting,{ownerId,force});
   if(!ensured||ensured.state!=='active') {
-    await require('../../rooms/lifecycle').endMeeting(meeting.code,ensured?.end_reason||'credits-exhausted');
+    await require('../../rooms/lifecycle').endMeeting(meeting.code,ensured?.end_reason||'credits-exhausted',{trigger:'billing-check',billingState:ensured&&ensured.state});
     throw fail(410,'This meeting has ended because its credits ran out or it was closed');
   }
   let row;
@@ -30,7 +30,7 @@ async function check(meeting) {
     row=ensured;
   }
   if(!row||row.state!=='active') {
-    await require('../../rooms/lifecycle').endMeeting(meeting.code,row?.end_reason||'credits-exhausted');
+    await require('../../rooms/lifecycle').endMeeting(meeting.code,row?.end_reason||'credits-exhausted',{trigger:'billing-check',billingState:row&&row.state});
     throw fail(410,'This meeting has ended because its credits ran out or it was closed');
   }
   return row;
@@ -89,7 +89,7 @@ async function sweepEndedCopies(now=Date.now()) {
     if(r.state&&r.state!=='active'&&data.RESTARTISH.has(r.end_reason))continue;
     if(r.state==='active')continue; // tick closes it first (closeEnded), then ends the copy
     console.log(`[billing] ${code} ended on another server; closing the local copy`);
-    await require('../../rooms/lifecycle').endMeeting(code,r.end_reason||'history-ended').catch(e=>console.warn('[billing] end copy',code,e.message));
+    await require('../../rooms/lifecycle').endMeeting(code,r.end_reason||'history-ended',{trigger:'ended-on-another-server'}).catch(e=>console.warn('[billing] end copy',code,e.message));
   }
 }
 async function closeMedia(row,now=Date.now(),client) {
@@ -103,6 +103,13 @@ async function sweepRetired(client=roomClient(),now=Date.now()) {
   if(!bases.length)return;
   const retired=(await db.q("SELECT * FROM credit_billing_sessions WHERE media_room = ANY($1::text[]) AND state<>'active'",[bases])).rows;
   for(const row of retired) {
+    // A row that is closing/closed while its room is still live in this process is cleanupTick's call
+    // (it reopens billing if people are there, or ends the room first). Never pull the media out from under a live room.
+    const liveHere=store.getMeeting(row.code);
+    if(liveHere&&String(liveHere.billingId)===String(row.id)){
+      console.warn(`[meeting-end] media-sweep-skipped code=${row.code} billingId=${row.id} state=${row.state} endReason=${row.end_reason} why="room is still live in this process"`);
+      continue;
+    }
     const observed=rooms.map(room=>room.name).filter(name=>name===row.media_room||name.startsWith(row.media_room+'-bo-'));
     const recorded=typeof row.media_rooms==='string'?JSON.parse(row.media_rooms):row.media_rooms;
     try {await closeMedia({...row,media_issued:true,media_rooms:[...new Set([...recorded,...observed])]},now,client);}
@@ -149,7 +156,7 @@ async function tick(now=Date.now()) {
           // Persisted end wins over any in-memory copy or owner: close billing at the end time.
           const closed=await data.closeEnded(row.id,{now});
           const local=store.getMeeting(row.code);
-          if(local&&String(local.billingId)===String(row.id))await require('../../rooms/lifecycle').endMeeting(row.code,closed?.end_reason||'history-ended');
+          if(local&&String(local.billingId)===String(row.id))await require('../../rooms/lifecycle').endMeeting(row.code,closed?.end_reason||'history-ended',{trigger:'billing-tick:history-ended'});
           continue;
         }
         if(Number(row.deferred||0))continue; // paid-entry usage meters bill this meeting instead
@@ -159,19 +166,43 @@ async function tick(now=Date.now()) {
           await recoverSession(row,now);
           continue;
         }
+        const balanceUnits=Number(row.balance_units??0);
+        let counts=meeting._counts||{publishers:1,viewers:0};
         const due=row.user_id==null ? now>=Number(row.free_until_ms||row.started_ms) : now>=Number(row.free_until_ms||row.started_ms) && now-Number(row.accounted_ms)>=Math.min(5000,Number(row.balance_units??0));
         if(due){
-          let counts=meeting._counts&&now-(meeting._presenceAt||0)<config.RESTART.presenceWriteMs?meeting._counts:null;
-          if(!counts){ await observe(meeting,now); counts=meeting._counts; }
+          let fresh=meeting._counts&&now-(meeting._presenceAt||0)<config.RESTART.presenceWriteMs?meeting._counts:null;
+          if(!fresh){ await observe(meeting,now); fresh=meeting._counts; }
+          counts=fresh;
           if(meeting._present) await data.markPresent(row.id,now);
           row=await data.settle(row.id,{now,ownerId,force:true,publishers:counts.publishers,viewers:counts.viewers});
         }
-        if(row.state!=='active')await require('../../rooms/lifecycle').endMeeting(row.code,row.end_reason);
+        if(row.state!=='active')await require('../../rooms/lifecycle').endMeeting(row.code,row.end_reason,{trigger:'billing-tick',userId:row.user_id,chargedUnits:row.charged_units});
+        else warnLowCredit(meeting,row,balanceUnits,counts,now);
       } catch(e) {console.warn('[billing] reconcile',row.id,e.message);}
     }
     await sweepEndedCopies(now).catch(e=>console.warn('[billing] ended copies',e.message));
     cleanupTick(now).catch(e=>console.warn('[billing] cleanup job',e.message));
   } finally {busy=false;}
+}
+const LOW_CREDIT_STEPS=[1,2,5]; // minutes left; each is announced once per room (again if credits are topped up and run down again)
+/**
+ * Tell everyone in the room, before the cut-off, that the host's credits (plus any free time left) are
+ * about to run out. The meeting still ends at zero, but never without this warning first.
+ */
+function warnLowCredit(meeting,row,balanceUnits,counts,now=Date.now()) {
+  try {
+    const rates=require('./rates');
+    const freeUntil=Number(row.free_until_ms||row.started_ms);
+    const perMin=Math.max(1,rates.unitsForElapsed(60000,(counts||{}).publishers??1,(counts||{}).viewers??0));
+    const left=Math.max(0,(freeUntil-now)/60000)+Math.max(0,balanceUnits)/perMin;
+    const step=LOW_CREDIT_STEPS.find(m=>left<=m);
+    if(step===undefined){ if(left>LOW_CREDIT_STEPS[LOW_CREDIT_STEPS.length-1]+1)delete meeting._lowCreditStep; return; }
+    if(meeting._lowCreditStep!==undefined&&step>=meeting._lowCreditStep)return;
+    meeting._lowCreditStep=step;
+    const msg={type:'credits-low',minutesLeft:Math.round(left*10)/10,endsAtMs:Math.round(now+left*60000),balanceCredits:balanceUnits/require('./rules').UNITS_PER_CREDIT,inFreePeriod:now<freeUntil,hostSignedIn:row.user_id!=null};
+    store.broadcast(meeting.code,msg);
+    console.warn(`[meeting-end] warning code=${meeting.code} reason=credits-low minutesLeft=${msg.minutesLeft} balanceCredits=${msg.balanceCredits} billingId=${row.id} userId=${row.user_id}`);
+  } catch(e){ console.warn('[billing] low-credit warning',e.message); }
 }
 async function cleanupTick(now=Date.now()) {
   if(mediaBusy||stopping)return;mediaBusy=true;
@@ -190,7 +221,7 @@ async function cleanupTick(now=Date.now()) {
             continue;
           }
           // A real end (host, admin, credits, inactivity, ...) is final: end the copy here too.
-          await require('../../rooms/lifecycle').endMeeting(row.code,row.end_reason||'history-ended');
+          await require('../../rooms/lifecycle').endMeeting(row.code,row.end_reason||'history-ended',{trigger:'billing-cleanup'});
           if(store.getMeeting(row.code))continue;
         }
         await closeMedia(row,now);
@@ -230,4 +261,4 @@ async function stop(){
   catch(e){ console.warn('[billing] flush', e.message); }
   await data.heartbeat(ownerId,true);
 }
-module.exports={cleanupTick,sweepRetired,start,check,end,tick,recover,stop,flush,observe,refreshPresence,sweepEndedCopies,closeMedia,recoverSession,ownerId};
+module.exports={warnLowCredit,cleanupTick,sweepRetired,start,check,end,tick,recover,stop,flush,observe,refreshPresence,sweepEndedCopies,closeMedia,recoverSession,ownerId};

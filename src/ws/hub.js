@@ -133,6 +133,7 @@ function attachWebSocket(server) {
               detail: verified.error,
             }));
             ws.close(4401, 'unauthorized');
+            require('../lib/meeting-log').logDisconnect('ws-refused', { code: claimedCode, participantId: claimedId, close: 4401, why: verified.error });
           } catch (_) {}
           return;
         }
@@ -152,6 +153,7 @@ function attachWebSocket(server) {
           try {
             ws.send(JSON.stringify({ type: 'error', error: 'Meeting not found' }));
             ws.close(4404, 'meeting not found');
+            require('../lib/meeting-log').logDisconnect('ws-refused', { code: meetingCode, participantId, close: 4404, why: 'meeting not live in this process and could not be restored (restarted/ended?)' });
           } catch (_) {}
           return;
         }
@@ -162,6 +164,7 @@ function attachWebSocket(server) {
           try {
             ws.send(JSON.stringify({ type: 'error', error: 'Not a participant of this meeting' }));
             ws.close(4403, 'forbidden');
+            require('../lib/meeting-log').logDisconnect('ws-refused', { code: meetingCode, participantId, close: 4403, status: p && p.status, why: !p ? 'not a participant' : (p.joinKey && p.joinKey !== verified.joinKey ? 'joinKey replaced (account joined again elsewhere)' : 'status ' + p.status) });
           } catch (_) {}
           return;
         }
@@ -271,14 +274,14 @@ function attachWebSocket(server) {
         const isOwner = p.isHost || p.role === 'host';
         const isAdmin = p.role === 'cohost';
         if (isOwner) {
-          Promise.resolve(endMeeting(meetingCode, 'host-ended')).catch(() => {});
+          Promise.resolve(endMeeting(meetingCode, 'host-ended', { by: participantId, trigger: 'ws:end-meeting' })).catch(() => {});
         } else if (isAdmin && meeting.venue) {
           // Admin cannot close if the owner is currently in the venue
           const ownerPresent = [...meeting.participants.values()].some((x) => x.isHost || x.role === 'host');
           if (ownerPresent) {
             try { sendToParticipant(participantId, { type: 'error', error: 'Cannot close the venue while the owner is present' }); } catch {}
           } else {
-            Promise.resolve(endMeeting(meetingCode, 'admin-ended')).catch(() => {});
+            Promise.resolve(endMeeting(meetingCode, 'admin-ended', { by: participantId, trigger: 'ws:end-meeting' })).catch(() => {});
           }
         }
         return;

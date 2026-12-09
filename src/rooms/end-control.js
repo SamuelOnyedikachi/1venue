@@ -5,6 +5,7 @@
 const db = require('../../db');
 const { getMeeting, allMeetings, getClient } = require('./store');
 const { endMeeting } = require('./lifecycle');
+const { logEnd, logDisconnect } = require('../lib/meeting-log');
 const joinPolicy = require('./join-policy');
 const { clients } = require('./store');
 
@@ -171,9 +172,10 @@ async function closeMeeting(history, reason) {
   await persistWarning(history.id, { deadlineMs: null, keptAt: null, requestedBy: null });
   if (meeting) {
     if (meeting.endWarning) delete meeting.endWarning;
-    await endMeeting(history.code, reason);
+    await endMeeting(history.code, reason, { trigger: 'end-control' });
     return { ended: true, onServer: true };
   }
+  logEnd('orphan-closing', { reason, code: history.code, historyId: history.id, trigger: 'end-control' });
   await closeOrphan(history, reason);
   return { ended: true, onServer: false };
 }
@@ -191,9 +193,10 @@ async function endByHost(code, user, { historyId } = {}) {
   }
   if (meeting) {
     await persistWarning(h.id, {});
-    await endMeeting(h.code, 'host-ended');
+    await endMeeting(h.code, 'host-ended', { by: `user:${user.id}`, trigger: 'end-by-host-http' });
     return { ok: true, ended: true, onServer: true };
   }
+  logEnd('orphan-closing', { reason: 'host-ended', code: h.code, historyId: h.id, by: `user:${user.id}`, trigger: 'end-by-host-http' });
   await closeOrphan(h, 'host-ended');
   return { ok: true, ended: true, onServer: false };
 }
@@ -332,15 +335,28 @@ async function hydrate(now = Date.now()) {
 }
 
 
-/** End in-memory meetings for this user that have no live socket (closed tab / crash). */
-async function endStaleMeetingsForUser(userId) {
+/**
+ * End in-memory meetings for this user that nobody is in any more (closed tab / crash), so the
+ * account's one-open-meeting billing slot frees up.
+ *
+ * A "ghost" only means THIS user has no live socket in it. It used to end the meeting for everyone
+ * (including people still talking, and the very room being rejoined after a reload or a Wi-Fi drop).
+ * Now a meeting is only ended when nobody at all is present in it, and `exceptCode` is never touched.
+ */
+async function endStaleMeetingsForUser(userId, { exceptCode = null, trigger = 'account-check' } = {}) {
   if (userId == null) return { ended: [] };
   await reconcileEndedHostMeetings(userId);
+  const except = exceptCode ? norm(exceptCode) : null;
   const { ghosts } = joinPolicy.findMeetingsForUser(allMeetings(), userId, clients);
   const ended = [];
   for (const hit of ghosts) {
+    if (except && norm(hit.code) === except) continue;
+    if (joinPolicy.meetingIsLive(hit.meeting, clients)) {
+      logDisconnect('kept-ghost-meeting', { code: hit.code, userId, trigger, why: 'other people are still in it, not ending it for them' });
+      continue;
+    }
     try {
-      await endMeeting(hit.code, 'stale-presence');
+      await endMeeting(hit.code, 'stale-presence', { by: `user:${userId}`, trigger });
       ended.push(hit.code);
     } catch (_) {}
   }
@@ -356,11 +372,13 @@ async function endStaleMeetingsForUser(userId) {
       [userId]
     )).rows;
     for (const history of rows) {
+      if (except && norm(history.code) === except) continue;
       const meeting = getMeeting(history.code);
       if (meeting && joinPolicy.meetingIsLive(meeting, clients)) continue;
       if (meeting) {
-        try { await endMeeting(history.code, 'stale-presence'); ended.push(history.code); } catch (_) {}
+        try { await endMeeting(history.code, 'stale-presence', { by: `user:${userId}`, trigger }); ended.push(history.code); } catch (_) {}
       } else {
+        logEnd('orphan-closing', { reason: 'stale-presence', code: history.code, historyId: history.id, by: `user:${userId}`, trigger });
         await closeOrphan(history, 'stale-presence');
         ended.push(history.code);
       }
@@ -376,11 +394,11 @@ async function endLiveMeetingsForUser(userId, { exceptCode } = {}) {
   for (const hit of live) {
     if (exceptCode && String(hit.code).toLowerCase() === String(exceptCode).toLowerCase()) continue;
     try {
-      await endMeeting(hit.code, 'host-switched');
+      await endMeeting(hit.code, 'host-switched', { by: `user:${userId}`, trigger: 'leave-other-and-join' });
       ended.push(hit.code);
     } catch (_) {}
   }
-  await endStaleMeetingsForUser(userId);
+  await endStaleMeetingsForUser(userId, { exceptCode, trigger: 'leave-other-and-join' });
   return { ended };
 }
 

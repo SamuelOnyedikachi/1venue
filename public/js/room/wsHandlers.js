@@ -23,6 +23,16 @@ export function handle(R, m) {
     case 'paid-entry-switch': R.showPaidSwitch?.(m); break;
     case 'paid-usage-low-balance': R.showLowBalance?.(m); break;
     case 'kicked': R.kicked?.(m); return;
+    case 'credits-low': {
+      const mins = Math.max(1, Math.ceil(Number(m.minutesLeft) || 1));
+      const host = R.me?.role === 'host';
+      toast(host
+        ? `Heads up: your credits cover about ${mins} more minute${mins === 1 ? '' : 's'}${m.inFreePeriod ? ' after the free time' : ''}. Add credits now or this meeting will end for everyone.`
+        : `This meeting may end in about ${mins} minute${mins === 1 ? '' : 's'} because the host is running low on credits.`, { icon: 'wallet', group: 'billing', ms: 15000 });
+      chime(660, 0.1);
+      return;
+    }
+    case 'replaced': R._leaving = true; R.destroy(); R.view.replaceChildren(h('div', { class: 'waiting' }, h('h2', null, 'You joined from another device'), h('p', { class: 'muted' }, 'This account joined the meeting somewhere else, so this tab was disconnected. The meeting is still running.'), h('a', { class: 'btn primary', href: location.pathname + location.search }, 'Rejoin here'))); return;
     case 'permissions-updated': if (R.meP()) R.meP().permissions = m.permissions; R.applyPerms(); break;
     case 'force-stop-share': R.media.setShare(false).catch(() => {}); toast('The host stopped your screen share', { icon: 'screenOff', group: 'media' }); break;
     case 'share-started': case 'share-stopped': roster(); break;
