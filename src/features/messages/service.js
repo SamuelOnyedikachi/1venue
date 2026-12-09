@@ -159,7 +159,7 @@ async function decorate(rows, me, { unread = true } = {}) {
     out.push({
       id: c.id, type: c.type, subtype: subtype(c),
       title: c.type === 'dm' ? (pu ? pu.display_name || pu.username : ANON) : c.title || 'Group',
-      peer: c.type === 'dm' ? (pu ? { id: Number(pu.id), username: pu.username, name: pu.display_name || pu.username, avatarUrl: pu.avatar_url || null, verified: isVerified(pu), system: !!(pu.is_system || pu.isSystem) } : { id: null, name: ANON, deleted: true }) : null,
+      peer: c.type === 'dm' ? (pu ? { id: Number(pu.id), username: pu.username, name: pu.display_name || pu.username, avatarUrl: pu.avatar_url || null, verified: isVerified(pu), system: !!(pu.is_system || pu.isSystem), support: pu.email === 'support@system.1venue.invalid' || undefined } : { id: null, name: ANON, deleted: true }) : null,
       avatarUrl: pu ? pu.avatar_url || null : null,
       lastMessageAt: c.last_message_at || c.created_at, lastPreview: c.last_preview || '',
       unread: unread ? await unreadCount(c, me, cutoff) : 0,
@@ -222,6 +222,7 @@ async function syncProjections(me, { force = false } = {}) {
 
 async function listConversations(me, { filter = 'all', archived = false, type = '' } = {}) {
   await syncProjections(me);
+  await require('../support/service').ensureForUser(me).catch((e) => console.warn('[support] ensure', e.message)); // pinned Support chat
   const rows = await many(`${CONV_SELECT} WHERE m.user_id=$1 AND m.left_at IS NULL ORDER BY m.pinned DESC, COALESCE(c.last_message_at, c.created_at) DESC, c.id DESC LIMIT 200`, [me]);
   let list = await decorate(rows, me);
   list = list.filter((c) => (archived ? c.archived : !c.archived));
@@ -364,6 +365,7 @@ async function sendMessage(user, convId, body) {
   const row = await insertMessage(c, { senderUserId: user.id, senderName: nameOf(user), text, attachment, replyToId });
   const out = await deliver(c, row, { senderId: user.id });
   setImmediate(() => { require('./notify').onUserMessage(user, c, out).catch((e) => console.warn('[notify] reply', e.message)); });
+  setImmediate(() => { require('../support/service').onUserMessage(user, c, out).catch((e) => console.warn('[support] reply', e.message)); });
   return { ...out, mine: true };
 }
 /** A reply target must be a message in the same conversation; anything else is silently dropped. */

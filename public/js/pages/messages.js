@@ -230,7 +230,7 @@ export async function mount(view, params) {
     return c.presence.online ? 'Online' : c.presence.lastSeenAt ? `Last seen ${timeAgo(c.presence.lastSeenAt)}` : '';
   }
   async function maybeShowCallsOptIn(c, el) {
-    if (!c || !c.peer || !c.peer.system || !el) return;
+    if (!c || !c.peer || !c.peer.system || c.peer.support || !el) return;
     try {
       const r = await api('/api/account/notifications');
       const calls = r.calls || {};
@@ -256,7 +256,7 @@ export async function mount(view, params) {
     const titleEl = h('span', { class: 'who-name' },
       c.type === 'dm' && c.peer && c.peer.username ? h('a', { href: `/u/${c.peer.username}`, 'data-link': '', class: 'ellipsis' }, c.title) : h('span', { class: 'ellipsis' }, c.title),
       vMark(c.peer && c.peer.verified));
-    const canCall = c.canSend && c.type !== 'meeting';
+    const canCall = c.canSend && c.type !== 'meeting' && !(c.peer && c.peer.support); // Support is a text desk
     const head = h('header', { class: 'msg-thread-head' }, back, h('button', { class: 'msg-head-who', type: 'button', 'aria-label': 'Contact details', onclick: () => toggleSide() }, av,
       h('div', { class: 'msg-thread-title' }, h('b', { class: 'who-title' }, titleEl), h('span', { class: 'muted tiny msg-presence' }, presenceText(c)))),
       ib('star', c.starred ? 'Unstar' : 'Star', () => patch({ starred: !c.starred }, c.starred ? 'Unstarred' : 'Starred').then(paintThread), `msg-star-btn${c.starred ? ' on' : ''}`),
@@ -373,6 +373,18 @@ export async function mount(view, params) {
   }
   function cardEl(p) {
     if (!p) return null;
+    if (p.type === 'support_chips') {
+      // v119 Support: category tags (premium pills). Tapping one sends it as the user's message.
+      const pick = async (c) => {
+        try {
+          const r = await api(`/api/messages/conversations/${S.conv.id}/messages`, { method: 'POST', body: { text: c.label } });
+          upsert(r.message, true);
+        } catch (e) { toastErr(e); }
+      };
+      return h('div', { class: 'support-chips', role: 'group', 'aria-label': 'Pick a topic' },
+        (p.chips || []).map((c) => h('button', { class: 'support-chip', type: 'button', 'data-cat': c.id, disabled: !(S.conv && S.conv.canSend), onclick: () => pick(c) },
+          h('span', { class: 'support-chip-ic', html: icon(c.icon || 'tag', { size: 13 }) }), c.label)));
+    }
     if (p.type === 'speaker_invite') {
       const resolved = p.status === 'active' || p.status === 'accepted' || p.status === 'declined' || p.status === 'superseded';
       const comment = h('input', { class: 'input sm', placeholder: 'Comment to decline (required)', hidden: true });
@@ -451,7 +463,10 @@ export async function mount(view, params) {
     const body = m.deleted ? h('div', { class: 'msg-txt deleted' }, I('trash', 14), 'Message deleted')
       : h('div', null, m.payload && m.payload.forwarded ? h('span', { class: 'msg-fwd' }, I('forward', 12), 'Forwarded') : null,
         m.replyTo ? quoteEl(m.replyTo) : null,
-        m.text ? h('div', { class: 'msg-txt', html: linkify(m.text) }) : null, attEl(m.attachment, m), m.kind === 'card' ? cardEl(m.payload) : null);
+        m.text ? h('div', { class: 'msg-txt', html: linkify(m.text) }) : null,
+        // A Support reply written by a person: blank line, then their first name, small and muted, inside the bubble.
+        m.payload && m.payload.staff && m.payload.staff.firstName ? h('div', { class: 'support-signoff' }, m.payload.staff.firstName) : null,
+        attEl(m.attachment, m), m.kind === 'card' ? cardEl(m.payload) : null);
     const reacts = m.reactions && m.reactions.length ? h('div', { class: 'msg-reacts' }, m.reactions.map((r) => h('button', { type: 'button', class: `msg-react${r.mine ? ' on' : ''}`, 'aria-label': `${r.emoji} ${r.count}`, onclick: () => react(m, r.emoji), disabled: !c.canSend }, `${r.emoji} ${r.count}`))) : null;
     // Ticks: delivered (grey) until the other person has replied in this chat AND read it (accent).
     const read = mine && c.type === 'dm' && c.peerReplied && c.peerReadId >= m.id;

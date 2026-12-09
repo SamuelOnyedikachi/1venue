@@ -172,6 +172,7 @@ const ROUTES = [
   [/^\/whiteboard\/?$/, () => import('./pages/whiteboard.js')],
   [/^\/login\/?$/, () => import('./pages/login.js')],
   [/^\/admin\/?$/, () => import('./pages/admin.js')],
+  [/^\/supports\/?$/, () => import('./pages/supports.js')],
   [/^\/signup\/?$/, () => import('./pages/login.js'), { mode: 'signup' }],
   [/^\/forgot-password\/?$/, () => import('./pages/login.js'), { mode: 'forgot' }],
   [/^\/reset-password\/?$/, () => import('./pages/reset.js')],
@@ -227,6 +228,7 @@ const PAGE_TITLES = [
   [/^\/replay\/[^/]+\/?$/, 'Replay'],
   [/^\/settings\/?$/, 'Settings'],
   [/^\/(?:books|bible)\/?$/, 'Books'],
+  [/^\/supports\/?$/, 'Supports'],
   [/^\/sessions\/?$/, 'Sessions'],
   [/^\/whiteboard\/?$/, 'Whiteboard'],
   [/^\/login\/?$/, 'Log in'],
@@ -410,6 +412,7 @@ function renderUserSlot() {
   slot.innerHTML = '';
   setCreditUser(state.user?.id || null);
   import('./messages/live.js').then((m) => m.startLive(state.user?.id || null)).catch(() => {});
+  import('./support-nav.js').then((m) => m.initSupportNav(state.user, navigate)).catch(() => {});
   if (state.user) import('./messages/notify.js').then((m) => m.initNotifyPrompt()).catch(() => {});
   if (state.user) {
     const b = h('button', { class: 'icon-btn', 'data-tip': state.user.displayName, 'aria-label': 'Account menu', style: { width: 'auto', padding: '0 2px' } }, avatar(state.user.displayName, state.user.avatarUrl, 'sm ring'));

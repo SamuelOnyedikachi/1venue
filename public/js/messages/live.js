@@ -77,6 +77,7 @@ function connect() {
     } else if (m.type === 'unread' || m.type === 'read' || m.type === 'conversation-updated') refreshUnread();
     else if (m.type === 'call-ring') import('./call.js').then((c) => c.incoming(m.call)).catch(() => {});
     else if (m.type && m.type.startsWith('call-')) import('./call.js').then((c) => c.onEvent(m)).catch(() => {});
+    else if (m.type === 'support-ticket' || m.type === 'support-update') import('../support-nav.js').then((s) => s.onSupportEvent(m)).catch(() => {});
     emit(m.type, m);
   };
   ws.onclose = () => { ws = null; emit('close'); schedule(); };

@@ -13,7 +13,9 @@ let cached = null; let cachedAt = 0;
 
 async function systemUser() {
   if (cached && Date.now() - cachedAt < 60_000) return cached;
-  let row = await one('SELECT * FROM users WHERE is_system=TRUE OR lower(username)=lower($1) LIMIT 1', [USERNAME()]);
+  // The Support account (v119) is also is_system; never pick it as Notification.
+  let row = await one(`SELECT * FROM users WHERE lower(username)=lower($1) OR (is_system=TRUE AND email <> 'support@system.1venue.invalid')
+    ORDER BY CASE WHEN lower(username)=lower($1) THEN 0 ELSE 1 END LIMIT 1`, [USERNAME()]);
   if (!row) {
     await q(`INSERT INTO users (username, email, password_hash, display_name, email_verified_at, verified_active, is_system, handle)
       VALUES ($1,$2,$3,$4,NOW(),TRUE,TRUE,$1)

@@ -104,8 +104,8 @@ test('the client explains every end and gets the call back after a drop', () => 
   assert.match(ws, /case 'credits-low'/);
   assert.match(ws, /case 'replaced'/);
   const html = read('public/index.html');
-  assert.match(html, /app\.js\?v=118/);
-  assert.match(read('public/sw.js'), /v132-/);
+  assert.ok(Number((html.match(/app\.js\?v=(\d+)/) || [])[1]) >= 118);
+  assert.ok(Number((read('public/sw.js').match(/VERSION = 'v(\d+)-/) || [])[1]) >= 132);
 });
 
 test('server logs every end path and last-person-out has a grace period', () => {
