@@ -12435,10 +12435,6 @@ button.proj-vis { cursor: pointer; }
 .proj-app[data-kind="doc"] .proj-page .ProseMirror table { table-layout: fixed; width: 100% !important; max-width: 100%; min-width: 0 !important; }
 .proj-app[data-kind="doc"] .proj-page .ProseMirror td, .proj-app[data-kind="doc"] .proj-page .ProseMirror th { overflow-wrap: anywhere; word-break: break-word; }
 .proj-app[data-kind="doc"] .proj-page .ProseMirror img, .proj-app[data-kind="doc"] .proj-page .ProseMirror video, .proj-app[data-kind="doc"] .proj-page .ProseMirror iframe { max-width: 100%; }
-/* Print Layout: a page break shows as the gap to the next sheet (Web Layout keeps the dashed marker). */
-.proj-app[data-kind="doc"] .proj-page:not([data-layout="web"]) .proj-page-break { margin: 0; border-top-color: transparent; }
-.proj-app[data-kind="doc"] .proj-page:not([data-layout="web"]) .proj-page-break-label { display: none; }
-.proj-app[data-kind="doc"] .proj-page:not([data-layout="web"]) .proj-page-break.ProseMirror-selectednode { border-top-color: var(--accent, #2563eb); }
 .proj-page .ProseMirror h1 { font-size: 26pt; line-height: 1.2; margin: 0 0 .6em; font-weight: 700; }
 .proj-page .ProseMirror h2 { font-size: 18pt; line-height: 1.25; margin: 1.1em 0 .45em; font-weight: 700; }
 .proj-page .ProseMirror h3 { font-size: 14pt; line-height: 1.3; margin: 1em 0 .4em; font-weight: 650; }
@@ -12486,8 +12482,21 @@ button.proj-vis { cursor: pointer; }
 .proj-file-vis { display: inline-flex; color: var(--muted); flex: 0 0 auto; margin-left: .2rem; }
 .call-person.is-mod { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; }
 .call-person.is-mod:hover small { text-decoration: underline; }
-.proj-page-break { border: 0; border-top: 1px dashed #94a3b8; margin: 2.5rem 0; position: relative; height: 0; }
-.proj-page-break-label { position: absolute; top: -0.7rem; left: 50%; transform: translateX(-50%); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: #64748b; background: #fff; padding: 0 .5rem; }
+/* Hard page break: a subtle editor-only marker (the label is CSS, so it never reaches saved HTML or exports). */
+.proj-page-break {
+  position: relative; height: 18px; margin: 4px 0; border: 0; display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(to right, #cbd5e1 50%, transparent 0) center / 8px 1px repeat-x;
+  user-select: none; -webkit-user-select: none; cursor: default;
+}
+.proj-page-break::after {
+  content: 'Page break'; padding: 0 .55rem; background: #fff; color: #94a3b8;
+  font: 600 10px/1 Inter, system-ui, sans-serif; letter-spacing: .08em; text-transform: uppercase;
+}
+.proj-page-break.ProseMirror-selectednode { background-image: linear-gradient(to right, var(--accent, #2563eb) 50%, transparent 0); }
+.proj-page-break.ProseMirror-selectednode::after { color: var(--accent, #2563eb); }
+/* Scroll is compensated by the steady-view plugin; the browser's own anchoring must not double-correct. */
+.proj-desk, .proj-page, .proj-page .ProseMirror { overflow-anchor: none; }
+
 .proj-page .ProseMirror p.is-editor-empty:first-child::before,
 .proj-page .ProseMirror .is-empty.has-focus::before,
 .proj-page .ProseMirror p.is-empty:first-child::before { content: attr(data-placeholder); float: left; color: #94a3b8; pointer-events: none; height: 0; }
@@ -13817,6 +13826,9 @@ body.proj-presenting .proj-shape-bar, body.proj-presenting .proj-shape-pop { dis
 .menu.proj-obj-menu button.proj-obj-text { width: 100%; height: 36px; padding: 0 10px; display: flex; align-items: center; gap: 8px; justify-content: flex-start; font: 500 13px Inter, system-ui, sans-serif; }
 .proj-obj-btn svg { width: 20px; height: 20px; }
 .menu.proj-obj-menu.menu-sheet { width: auto; }
+
+.proj-foot .hint-brk { display: none; }
+.proj-app[data-kind="doc"] .proj-foot .hint-brk { display: inline; }
 /* --- src/20-pages/sessions.css --- */
 /* Sessions list and an individual session: compact host-tools panels, transcript, AI cards. */
 .main.sess-view,

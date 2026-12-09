@@ -22,6 +22,7 @@ import Collaboration from '@tiptap/extension-collaboration';
 import CollaborationCursor from '@tiptap/extension-collaboration-cursor';
 import { FontSize, PageBreak, CommentMark, Slide, SlideBoxAttrs, PagePagination, SheetEmbed } from './extensions.js';
 import { ShapeObject } from './shape-node.js';
+import { SteadyView } from './steady-view.js';
 import { SHAPE_KINDS, SHAPE_ICONS, createShapeBox } from './shape-ui.js';
 import { createCollabProvider } from './collab-client.js';
 import { createProjectSheet } from './sheet.js';
@@ -145,7 +146,7 @@ export async function createProjectEditor(element, opts = {}) {
     SheetEmbed.configure({ embed: embed || {} }),
   );
   if (isSlides) extensions.push(Slide, SlideBoxAttrs);
-  extensions.push(ShapeObject);
+  extensions.push(ShapeObject, SteadyView);
   // Docs render as Word-like pages (print layout); the plugin turns itself off in web layout.
   if (!isSlides) extensions.push(PagePagination);
   if (bindCollab && provider) {

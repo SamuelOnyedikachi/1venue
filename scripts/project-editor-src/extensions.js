@@ -1,6 +1,7 @@
 import { Extension, Mark, Node, mergeAttributes } from '@tiptap/core';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
+import { Mapping, StepMap } from '@tiptap/pm/transform';
 import { dims as pageDims, planPages } from '../../src/features/projects/page-setup.js';
 
 export const FontSize = Extension.create({
@@ -26,17 +27,76 @@ export const FontSize = Extension.create({
   },
 });
 
+/** Hard page break: one node for the ribbon button and Ctrl/Cmd+Enter. The pagination engine starts the next
+ *  block on a new page; the "Page break" label is editor chrome only (CSS), never part of the saved HTML. */
 export const PageBreak = Node.create({
   name: 'pageBreak',
   group: 'block',
   atom: true,
+  selectable: true,
+  priority: 1000,
   parseHTML() { return [{ tag: 'div[data-type="page-break"]' }, { tag: 'div.proj-page-break' }]; },
   renderHTML({ HTMLAttributes }) {
-    return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'page-break', class: 'proj-page-break', contenteditable: 'false' }), ['span', { class: 'proj-page-break-label' }, 'Page break']];
+    return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'page-break', class: 'proj-page-break', contenteditable: 'false' })];
   },
   addCommands() {
     return {
-      setPageBreak: () => ({ commands }) => commands.insertContent({ type: this.name }),
+      setPageBreak: () => ({ state, dispatch, tr }) => {
+        const type = state.schema.nodes[this.name];
+        const para = state.schema.nodes.paragraph;
+        if (!type || !para) return false;
+        if (!state.selection.empty) tr.deleteSelection();
+        const $from = tr.selection.$from;
+        const top = $from.depth >= 1 ? $from.node(1) : null;
+        let at;
+        if ($from.depth === 1 && top.isTextblock && $from.parentOffset > 0 && $from.parentOffset < top.content.size) {
+          // Mid-paragraph (Word-like): the text after the caret moves to the new page.
+          tr.split($from.pos);
+          at = $from.pos + 1;
+        } else if ($from.depth === 1 && top.isTextblock && $from.parentOffset === 0 && top.content.size > 0) {
+          at = $from.before(1);
+        } else {
+          // End of a paragraph, empty line, or inside a list/table/quote: break after the top-level block.
+          at = $from.depth >= 1 ? $from.after(1) : tr.doc.content.size;
+        }
+        if (!dispatch) return true;
+        tr.insert(at, type.create());
+        const afterBreak = at + 1;
+        const next = tr.doc.nodeAt(afterBreak);
+        if (!next || !next.isTextblock) tr.insert(afterBreak, para.create());
+        tr.setSelection(TextSelection.near(tr.doc.resolve(afterBreak + 1)));
+        dispatch(tr.scrollIntoView());
+        return true;
+      },
+    };
+  },
+  addKeyboardShortcuts() {
+    const inSlides = () => !!(this.editor.view.dom.classList && this.editor.view.dom.classList.contains('proj-slides'));
+    const isBreak = (n) => !!n && n.type.name === this.name;
+    return {
+      'Mod-Enter': () => (inSlides() || !this.editor.isEditable ? false : this.editor.commands.setPageBreak()),
+      // Backspace at the start of the line after a break removes the break (one press, not select-then-delete).
+      Backspace: () => {
+        const { selection } = this.editor.state;
+        if (!selection.empty || !this.editor.isEditable) return false;
+        const { $from } = selection;
+        if ($from.parentOffset !== 0 || $from.depth < 1) return false;
+        const idx = $from.index($from.depth - 1);
+        const prev = idx > 0 ? $from.node($from.depth - 1).child(idx - 1) : null;
+        if (!isBreak(prev)) return false;
+        const from = $from.before($from.depth) - prev.nodeSize;
+        return this.editor.commands.command(({ tr, dispatch }) => { if (dispatch) dispatch(tr.delete(from, from + prev.nodeSize)); return true; });
+      },
+      Delete: () => {
+        const { selection } = this.editor.state;
+        if (!selection.empty || !this.editor.isEditable) return false;
+        const { $from } = selection;
+        if ($from.depth < 1 || $from.parentOffset !== $from.parent.content.size) return false;
+        const after = $from.after($from.depth);
+        const next = this.editor.state.doc.nodeAt(after);
+        if (!isBreak(next)) return false;
+        return this.editor.commands.command(({ tr, dispatch }) => { if (dispatch) dispatch(tr.delete(after, after + next.nodeSize)); return true; });
+      },
     };
   },
 });
@@ -138,7 +198,25 @@ export const SlideBoxAttrs = Extension.create({
 // its header row repeated. The gaps are editor decorations only, so the Yjs document never changes.
 export const PAGE_GAP = 24;
 const GAP_CLASSES = ['proj-page-gap', 'proj-page-gap-row', 'proj-page-thead-repeat', 'proj-line-gap'];
-const pageKey = new PluginKey('pagePagination');
+export const pageKey = new PluginKey('pagePagination');
+
+/** How page-gap decorations follow a transaction. A collaborator's edit arrives as one whole-document replace, which
+ *  would send every gap widget to the end of the document (the pages collapse for a moment and the reader's view jumps);
+ *  map it as the single changed range instead, so everything outside the edit keeps its place until the next layout. */
+function decoMapping(tr) {
+  // y-prosemirror's plugin key is 'y-sync' (meta stored as 'y-sync$'); not imported here because this file also loads on the server.
+  const sync = tr.getMeta('y-sync$');
+  if (!(sync && sync.isChangeOrigin) || tr.steps.length === 0) return tr.mapping;
+  const a = tr.before.content; const b = tr.doc.content;
+  const start = a.findDiffStart(b);
+  if (start == null) return tr.mapping;
+  const end = a.findDiffEnd(b);
+  if (!end) return tr.mapping;
+  let { a: endA, b: endB } = end;
+  const over = start - Math.min(endA, endB);
+  if (over > 0) { endA += over; endB += over; }
+  return new Mapping([new StepMap([start, endA - start, endB - start])]);
+}
 
 function isGapEl(el) {
   return !!(el && el.classList && GAP_CLASSES.some((c) => el.classList.contains(c)));
@@ -424,7 +502,7 @@ export const PagePagination = Extension.create({
           apply(tr, old) {
             const next = tr.getMeta(pageKey);
             if (next) return next.decos;
-            if (tr.docChanged) return old.map(tr.mapping, tr.doc);
+            if (tr.docChanged) return old.map(decoMapping(tr), tr.doc);
             return old;
           },
         },

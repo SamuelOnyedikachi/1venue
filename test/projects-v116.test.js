@@ -128,7 +128,7 @@ test('exports: native PPTX shapes, floating DOCX pictures, XLSX pictures anchore
 
 test('objects are wired into all three editors and the ribbons', () => {
   const entry = read('scripts/project-editor-src/entry.js');
-  assert.match(entry, /extensions\.push\(ShapeObject\);/);
+  assert.match(entry, /extensions\.push\(ShapeObject(, SteadyView)?\);/);
   assert.match(entry, /insertShapeObject\(kindId, \{ space: isSlides \? 'slide' : 'page' \}\)/);
   const node = read('scripts/project-editor-src/shape-node.js');
   assert.match(node, /ignoreMutation: \(\) => true/);

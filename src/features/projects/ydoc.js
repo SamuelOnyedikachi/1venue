@@ -347,6 +347,17 @@ const BOX_TYPES = new Set(['paragraph', 'heading', 'image']);
  * free-layout boxes (data-type="slide-box") keep their inline style, as in the editor schema. */
 function blockFrom(node) {
   const attrs = (node && node.attrs) || {};
+  if (node && node.name === 'div' && attrs['data-type'] === 'shape') {
+    // Objects (shapes, text boxes) keep their model in data-* on the inner .proj-shape box.
+    const shapes = require('./shapes');
+    const find = (n) => (n && n.attrs && n.attrs['data-kind'] && /\bproj-shape\b/.test(n.attrs.class || '') ? n : ((n && n.children) || []).map(find).find(Boolean));
+    const box = find(node);
+    if (!box) return [];
+    const textNode = (box.children || []).find((c) => c.attrs && /\bproj-shape-text\b/.test(c.attrs.class || ''));
+    const tx = (n) => (n.text != null ? n.text : n.name === 'br' ? '\n' : (n.children || []).map(tx).join(''));
+    const m = shapes.fromDataAttrs((k) => box.attrs[k], textNode ? tx(textNode) : '');
+    return [{ type: 'shapeObject', attrs: { ...m, space: attrs['data-space'] === 'slide' ? 'slide' : 'page' } }];
+  }
   if (node && node.name === 'section' && (attrs['data-type'] === 'slide' || /\bproj-slide\b/.test(attrs.class || ''))) {
     const content = flattenBlocks(node.children);
     return [{
@@ -446,6 +457,7 @@ async function editorSchema() {
       const TaskItem = pick('@tiptap/extension-task-item');
       const extUrl = pathToFileURL(path.join(__dirname, '../../../scripts/project-editor-src/extensions.js')).href;
       const { FontSize, PageBreak, CommentMark, Slide, SlideBoxAttrs } = await import(extUrl);
+      const { ShapeObject } = await import(pathToFileURL(path.join(__dirname, '../../../scripts/project-editor-src/shape-node.js')).href);
       return getSchema([
         StarterKit.configure({ heading: { levels: [1, 2, 3] }, history: false }),
         Underline,
@@ -467,6 +479,7 @@ async function editorSchema() {
         CommentMark,
         Slide,
         SlideBoxAttrs,
+        ShapeObject,
       ]);
     })();
   }

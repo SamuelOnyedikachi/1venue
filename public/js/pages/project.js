@@ -287,7 +287,7 @@ function ribGroupBtn(name, label, onClick) {
 function buildTemplateStrip(kind, onPick) {
   const row = h('div', { class: 'proj-rib-templates' });
   for (const tpl of (TEMPLATES_BY_KIND[kind] || [])) {
-    const thumb = `/img/templates/${encodeURIComponent(tpl.id)}.webp?v=116`;
+    const thumb = `/img/templates/${encodeURIComponent(tpl.id)}.webp?v=117`;
     row.append(h('button', {
       type: 'button',
       class: 'proj-rib-tpl',
@@ -481,6 +481,7 @@ function buildRibbon(getEditor, { canEdit, onImage, onTable, onComment, onBreak,
   const sheetEmbed = ribBtn('grid', 'Insert from sheet', () => onSheetEmbed && onSheetEmbed());
   const hr = ribBtn('minus', 'Horizontal line', () => getEditor()?.chain().focus().setHorizontalRule().run());
   const pageBreak = ribBtn('file', 'Page break', () => onBreak && onBreak());
+  pageBreak.setAttribute('data-tip', 'Page break (Ctrl+Enter)');
   const comment = ribBtn('chat', 'Comment', () => onComment && onComment());
   const clearFmt = ribBtn('removeFormatting', 'Clear formatting', () => getEditor()?.chain().focus().unsetAllMarks().clearNodes().run());
 
@@ -1085,7 +1086,7 @@ export async function mount(view, params) {
   const foot = h('div', { class: 'proj-foot' },
     h('span', { class: 'words' }, ''),
     h('span', { class: 'grow' }),
-    h('span', { class: 'hint muted' }, 'Ctrl+B / I / U · paste from Word or Google Docs'),
+    h('span', { class: 'hint muted' }, 'Ctrl+B / I / U', h('span', { class: 'hint-brk' }, ' · Ctrl+Enter page break'), ' · paste from Word or Google Docs'),
   );
   const col = h('div', { class: 'proj-col' });
   const side = h('aside', { class: 'proj-side', hidden: true });
@@ -1743,7 +1744,7 @@ export async function mount(view, params) {
     if (tpl && tpl.id) {
       preview.append(h('img', {
         class: 'proj-template-thumb',
-        src: '/img/templates/' + tpl.id + '.webp?v=116',
+        src: '/img/templates/' + tpl.id + '.webp?v=117',
         alt: '',
         width: '480',
         height: '300',

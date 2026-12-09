@@ -7,7 +7,9 @@ import { fileURLToPath } from 'url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(process.env.PLAYWRIGHT_DIR || path.join(here, '..', 'node_modules') + '/');
-const { chromium } = require('playwright');
+let pw; try { pw = require('playwright'); } catch (_) { pw = require('playwright-core'); }
+const exe = ['/usr/bin/google-chrome'].find((f) => require('fs').existsSync(f));
+const chromium = { launch: (o = {}) => pw.chromium.launch({ ...(exe && !process.env.PW_BUNDLED ? { executablePath: exe } : {}), ...o }) };
 const base = process.env.BASE || 'http://127.0.0.1:3007';
 const { TEMPLATES } = await import(path.join(here, '..', 'public/js/pages/project-templates.js'));
 const ids = ['pitch-deck', 'project-update', 'event-agenda'];
