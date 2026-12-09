@@ -444,6 +444,7 @@ async function postSystem(c, { senderUserId = null, senderName = '1venue', text 
 }
 
 // ---------------------------------------------------------------- history, read, edit, react
+const JOINED_NOTICE = / from the 1venue team has joined this chat\.$/;
 async function listMessages(me, convId, { before = null, limit = 50 } = {}) {
   const c = await convRow(me, convId);
   const e = await ent(me); const cutoff = usesRetention(c) ? retentionCutoff(e) : null;
@@ -453,7 +454,8 @@ async function listMessages(me, convId, { before = null, limit = 50 } = {}) {
   if (cutoff) { p.push(cutoff); extra += ` AND created_at >= $${p.length}`; }
   p.push(Math.min(100, Math.max(1, Number(limit) || 50)));
   const rows = (await many(`SELECT * FROM ${s.table} WHERE ${s.col}=$1${extra} AND id > $2 ORDER BY id DESC LIMIT $${p.length}`, p)).reverse();
-  const messages = rows.map((r) => msgOut(r, c, me));
+  // Old "… from the 1venue team has joined this chat." notices are no longer shown (v120); the staff sign-off is enough.
+  const messages = rows.map((r) => msgOut(r, c, me)).filter((m) => !JOINED_NOTICE.test(m.text || ''));
   await attachReactions(messages, s.kind, me);
   await attachReplies(messages, c);
   const hasMore = rows.length === p[p.length - 1];

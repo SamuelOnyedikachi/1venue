@@ -2,7 +2,8 @@
 // filters, who responded, pick up / hand back, assign, reply (signed with your first name), close/reopen.
 // Env admins also manage the Support team here. Live over /ws/me (support-ticket, support-update).
 import { icon } from '../icons.js';
-import { h, api, toast, toastErr, avatar, timeAgo, confirmDlg } from '../ui.js';
+import { h, esc, api, toast, toastErr, avatar, timeAgo, confirmDlg, uploadFile } from '../ui.js';
+import { pillComposer } from '../composer.js';
 import { state, requireLogin } from '../app.js';
 import { bus } from '../messages/live.js';
 import { refreshSupportBadge } from '../support-nav.js';
@@ -25,16 +26,18 @@ export async function mount(view, params = {}) {
   const cats = me.categories || [];
   const catOf = (id) => cats.find((c) => c.id === id);
   const qs = new URLSearchParams(location.search);
-  const S = { status: 'open', category: '', range: '', from: '', to: '', items: [], counts: me.counts || {}, chatId: Number(qs.get('chat')) || null, chat: null, alive: true };
+  const S = { status: 'open', category: '', range: '', from: '', to: '', items: [], counts: me.counts || {}, chatId: Number(qs.get('chat')) || null, drafts: {}, chat: null, alive: true };
 
   const filters = h('div', { class: 'sup-filters', role: 'tablist' });
   const catRow = h('div', { class: 'sup-cats' });
   const dateRow = h('div', { class: 'sup-dates' });
   const listEl = h('div', { class: 'sup-list', role: 'list' });
   const detailEl = h('div', { class: 'sup-detail' });
-  const teamEl = me.admin ? h('section', { class: 'card sup-team' }) : null;
-  const layout = h('div', { class: 'sup-layout' }, h('aside', { class: 'sup-side' }, filters, catRow, dateRow, listEl), detailEl);
-  view.append(head, layout, teamEl || '');
+  const teamEl = me.admin ? h('details', { class: 'sup-team' }) : null;
+  const side = h('aside', { class: 'sup-side' }, filters, catRow, dateRow, listEl);
+  const layout = h('div', { class: 'sup-layout' }, side, detailEl);
+  if (teamEl) side.append(teamEl); // collapsed at the bottom of the list sidebar
+  view.append(head, layout);
 
   function query() {
     const p = new URLSearchParams({ status: S.status });
@@ -104,13 +107,23 @@ export async function mount(view, params = {}) {
   let listT = null;
   function refreshList() { clearTimeout(listT); listT = setTimeout(async () => { try { const r = await api(`/api/support/items?${query()}`); S.items = r.items; S.counts = r.counts || S.counts; paintFilters(); paintList(); } catch { /* offline */ } }, 200); }
 
+  const kb = (n) => (n ? (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`) : '');
+  function attEl(a) {
+    if (!a) return null;
+    const src = a.url || a.dataUrl || '';
+    if (a.kind === 'image' || String(a.mime || '').startsWith('image/')) return h('div', { class: 'sup-att' }, h('a', { href: src, target: '_blank', rel: 'noopener' }, h('img', { class: 'msg-img', src, alt: a.name || 'image', loading: 'lazy' })));
+    if (a.kind === 'voice' || String(a.mime || '').startsWith('audio/')) return h('div', { class: 'sup-att' }, h('audio', { src, controls: true, preload: 'metadata' }));
+    if (String(a.mime || '').startsWith('video/')) return h('div', { class: 'sup-att' }, h('video', { src, controls: true, preload: 'metadata', style: { maxWidth: '260px', borderRadius: '10px' } }));
+    return h('div', { class: 'sup-att' }, h('a', { class: 'msg-file', href: src, target: '_blank', rel: 'noopener', download: a.name || 'file', html: icon('paperclip', { size: 16 }) + `<span>${esc(a.name || 'file')}</span>${a.size ? ` <small class="muted">${kb(a.size)}</small>` : ''}` }));
+  }
   function bubble(m) {
     if (m.senderType === 'system') return h('div', { class: 'sup-sys' }, m.body);
     const mine = m.senderType !== 'user';
     return h('div', { class: `sup-msg${mine ? ' out' : ''} t-${m.senderType}` },
       h('div', { class: 'sup-bubble' },
         h('div', { class: 'sup-who' }, m.senderType === 'user' ? (S.chat.user?.name || 'User') : m.senderType === 'ai' ? 'Support AI' : (m.staff?.name || 'Staff')),
-        h('div', { class: 'sup-txt' }, m.body),
+        m.body ? h('div', { class: 'sup-txt' }, m.body) : null,
+        attEl(m.attachment),
         m.senderType === 'staff' && m.staff ? h('div', { class: 'support-signoff' }, m.staff.firstName) : null,
         h('time', null, timeAgo(m.createdAt))));
   }
@@ -134,20 +147,21 @@ export async function mount(view, params = {}) {
       c.responders.length ? h('span', { class: 'sup-kv' }, I('reply', 12), `Responded: ${c.responders.join(', ')}`) : null,
       t && t.closedBy ? h('span', { class: 'sup-kv' }, I('checkCircle', 12), `Closed by ${t.closedBy.name} ${timeAgo(t.closedAt)}`) : null);
     const log = h('div', { class: 'sup-log' }, ...c.messages.map(bubble));
-    const input = h('textarea', { class: 'input sup-input', rows: 2, placeholder: `Reply as Support, signed “${(state.user.displayName || state.user.username || '').split(/\s+/)[0]}”`, maxlength: 4000 });
-    const send = async () => {
-      const text = input.value.trim(); if (!text) return;
-      input.disabled = true;
-      try { const r = await api(`/api/support/chats/${c.chatId}/reply`, { method: 'POST', body: { text } }); S.chat = r.chat; input.value = ''; paintDetail(); refreshList(); } catch (e) { toastErr(e); }
-      finally { input.disabled = false; }
-    };
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+    const composer = pillComposer({
+      placeholder: `Reply as Support, signed “${(state.user.displayName || state.user.username || '').split(/\s+/)[0]}”`, maxLength: 4000,
+      upload: (f, purpose, opts) => uploadFile(f, { purpose: purpose === 'voice' ? 'voice' : 'chat', ...(opts || {}) }),
+      drafts: S.drafts, draftKey: `c${c.chatId}`,
+      onSend: async (text, attachment) => {
+        try { const r = await api(`/api/support/chats/${c.chatId}/reply`, { method: 'POST', body: { text, attachment: attachment || undefined } }); S.chat = r.chat; delete S.drafts[`c${c.chatId}`]; paintDetail(); refreshList(); }
+        catch (e) { toastErr(e); return false; } // keep the text and attachment in the composer
+      },
+    });
     const tickets = c.tickets.length > 1 ? h('details', { class: 'sup-tix' }, h('summary', null, `${c.tickets.length} tickets`),
       ...c.tickets.map((x) => h('div', { class: 'sup-tix-row' }, statusPill(x), h('span', null, x.subject || x.reason || ''), x.responders.length ? h('span', { class: 'muted' }, `· ${x.responders.join(', ')}`) : null, x.closedBy ? h('span', { class: 'muted' }, `· closed by ${x.closedBy.name}`) : null))) : null;
     detailEl.replaceChildren(
       h('header', { class: 'sup-dhead' }, avatar(c.user?.name, c.user?.avatarUrl, 'sm'), h('div', { class: 'grow min0' }, h('b', null, c.user?.name), h('div', { class: 'tiny muted' }, '@' + (c.user?.username || ''))), actions),
       meta, tickets || '', log,
-      h('div', { class: 'sup-compose' }, input, h('button', { class: 'icon-btn sup-send', type: 'button', 'data-tip': 'Send reply', 'aria-label': 'Send reply', html: icon('send', { size: 18 }), onclick: send })));
+      h('div', { class: 'sup-compose' }, composer.el));
     log.scrollTop = log.scrollHeight;
   }
 
@@ -164,7 +178,7 @@ export async function mount(view, params = {}) {
     const paintRows = () => rows.replaceChildren(...(team.length ? team.map((m) => h('div', { class: 'sup-team-row' }, avatar(m.name, null, 'sm'), h('div', { class: 'grow min0' }, h('b', null, m.name), h('div', { class: 'tiny muted' }, `@${m.username}${m.addedBy ? ` · added by @${m.addedBy}` : ''}`)),
       ib('trash', `Remove @${m.username}`, async () => { if (!(await confirmDlg(`Remove @${m.username} from the Support team?`, { ok: 'Remove', danger: true }))) return; try { team = (await api(`/api/support/team/${m.id}`, { method: 'DELETE' })).team; paintRows(); } catch (e) { toastErr(e); } }))) : [h('p', { class: 'muted small' }, 'No support staff yet. Site admins always have access.')]));
     paintRows();
-    teamEl.replaceChildren(h('header', { class: 'sup-team-head' }, I('users', 18), h('div', null, h('h2', null, 'Support team'), h('p', { class: 'muted small' }, 'They get the Supports page only, not other admin tools.'))),
+    teamEl.replaceChildren(h('summary', null, I('users', 16), h('b', null, 'Support team'), h('span', { class: 'tiny muted sup-team-sub' }, 'Supports page only')),
       h('div', { class: 'sup-team-add' }, input, h('button', { class: 'btn sm primary', type: 'button', onclick: add }, 'Add')), rows);
   }
 
@@ -173,5 +187,5 @@ export async function mount(view, params = {}) {
   bus.addEventListener('support-ticket', onLive);
   await load();
   paintTeam();
-  return { unmount() { S.alive = false; bus.removeEventListener('support-update', onLive); bus.removeEventListener('support-ticket', onLive); } };
+  return { unmount() { view.classList.remove('sup-view'); S.alive = false; bus.removeEventListener('support-update', onLive); bus.removeEventListener('support-ticket', onLive); } };
 }

@@ -128,7 +128,7 @@ async function log(chat, { senderType, body, staffUserId = null, messageId = nul
  * Write as "Support" into the user's DM. `staff` adds the sign-off name (payload.staff); `chips` adds the
  * category tags. Logged as ai/staff/system for the Supports page.
  */
-async function botSay(chat, text, { chips = false, staff = null, notify = true, type = null, ticket = null } = {}) {
+async function botSay(chat, text, { chips = false, staff = null, notify = true, type = null, ticket = null, attachment = null } = {}) {
   const service = require('../messages/service');
   const bot = await botUser();
   const c = await convOf(chat);
@@ -138,7 +138,7 @@ async function botSay(chat, text, { chips = false, staff = null, notify = true, 
   if (staff) payload.staff = { id: Number(staff.id), firstName: firstName(staff) };
   if (ticket) payload.ticket = { id: Number(ticket.id), status: ticket.status };
   const row = await service.insertMessage(c, {
-    senderUserId: bot.id, senderName: 'Support', text, kind: chips ? 'card' : 'text', payload: Object.keys(payload).length ? payload : null,
+    senderUserId: bot.id, senderName: 'Support', text, attachment, kind: chips ? 'card' : 'text', payload: Object.keys(payload).length ? payload : null,
   });
   const msg = await service.deliver(c, row, { senderId: bot.id, notify });
   await log(chat, { senderType: type || (staff ? 'staff' : 'ai'), body: text, staffUserId: staff ? staff.id : null, messageId: Number(row.id) });
@@ -339,10 +339,11 @@ async function chatById(id) {
   if (!chat) throw fail(404, 'Support chat not found');
   return chat;
 }
+function parseAtt(v) { if (!v) return null; if (typeof v === 'object') return v; try { return JSON.parse(v); } catch { return null; } }
 async function detail(chatId) {
   const chat = await chatById(chatId);
   const u = await one('SELECT id, username, display_name, avatar_url, email FROM users WHERE id=$1', [chat.user_id]);
-  const msgs = await many(`SELECT m.*, s.display_name AS staff_name, s.username AS staff_username FROM support_messages m LEFT JOIN users s ON s.id=m.staff_user_id
+  const msgs = await many(`SELECT m.*, s.display_name AS staff_name, s.username AS staff_username, dm.attachments AS dm_attachments FROM support_messages m LEFT JOIN users s ON s.id=m.staff_user_id LEFT JOIN dm_messages dm ON dm.id=m.message_id
     WHERE m.chat_id=$1 ORDER BY m.id ASC LIMIT 500`, [chat.id]);
   const tickets = await many(`SELECT t.*, a.display_name AS assigned_name, a.username AS assigned_username, c.display_name AS closed_name, c.username AS closed_username
     FROM support_tickets t LEFT JOIN users a ON a.id=t.assigned_to LEFT JOIN users c ON c.id=t.closed_by WHERE t.chat_id=$1 ORDER BY t.id DESC`, [chat.id]);
@@ -352,7 +353,10 @@ async function detail(chatId) {
     chatId: Number(chat.id), category: chat.category, user: u && { id: Number(u.id), username: u.username, name: u.display_name || u.username, avatarUrl: u.avatar_url || null },
     handledBy: human ? { id: Number(human.id), name: human.display_name || human.username } : null,
     responders: resp ? [...resp.chat.values()] : [],
-    messages: msgs.map((m) => ({ id: Number(m.id), ticketId: m.ticket_id ? Number(m.ticket_id) : null, senderType: m.sender_type, body: m.body, createdAt: m.created_at,
+    messages: msgs
+      .filter((m) => !(m.sender_type === 'system' && / from the 1venue team has joined this chat\.$/.test(m.body || '')))
+      .map((m) => ({ id: Number(m.id), ticketId: m.ticket_id ? Number(m.ticket_id) : null, senderType: m.sender_type, body: m.body, createdAt: m.created_at,
+      attachment: parseAtt(m.dm_attachments),
       staff: m.staff_user_id ? { id: Number(m.staff_user_id), name: m.staff_name || m.staff_username, firstName: firstName({ display_name: m.staff_name, username: m.staff_username }) } : null })),
     tickets: tickets.map((t) => ({ id: Number(t.id), status: t.status, category: t.category, subject: t.subject, reason: t.reason, createdAt: t.created_at, closedAt: t.closed_at,
       assignedTo: t.assigned_to ? { id: Number(t.assigned_to), name: t.assigned_name || t.assigned_username } : null,
@@ -368,7 +372,6 @@ async function pickUp(staff, chatId) {
     await q('UPDATE support_chats SET human_staff_id=$2 WHERE id=$1', [chat.id, staff.id]);
     const t = await openTicketOf(chat.id);
     if (t && !t.assigned_to) await q('UPDATE support_tickets SET assigned_to=$2, updated_at=NOW() WHERE id=$1', [t.id, staff.id]);
-    await botSay(chat, `${firstName(staff)} from the 1venue team has joined this chat.`, { type: 'system', notify: false });
   }
   await liveStaff({ type: 'support-update', chatId: Number(chat.id) });
   return detail(chat.id);
@@ -381,15 +384,17 @@ async function handBack(staff, chatId) {
   await liveStaff({ type: 'support-update', chatId: Number(chat.id) });
   return detail(chat.id);
 }
-async function reply(staff, chatId, text) {
+async function reply(staff, chatId, text, attachment = null) {
   await requireStaff(staff);
   text = String(text || '').trim().slice(0, 4000);
-  if (!text) throw fail(400, 'Type a reply');
+  // Same attachment rules as a normal message (uploaded via /api/files).
+  attachment = attachment ? require('../../lib/attachment').normalizeAttachment(attachment) : null;
+  if (!text && !attachment) throw fail(400, 'Type a reply or attach a file');
   const chat = await chatById(chatId);
   if (Number(chat.human_staff_id) !== Number(staff.id)) await pickUp(staff, chat.id);
   const t = await openTicketOf(chat.id);
   if (t) await q("UPDATE support_tickets SET status='pending', assigned_to=COALESCE(assigned_to,$2), updated_at=NOW() WHERE id=$1", [t.id, staff.id]);
-  const message = await botSay(chat, text, { staff });
+  const message = await botSay(chat, text, { staff, attachment });
   await liveStaff({ type: 'support-update', chatId: Number(chat.id), ticketId: t ? Number(t.id) : null });
   return { message, chat: await detail(chat.id) };
 }

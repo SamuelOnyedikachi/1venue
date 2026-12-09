@@ -152,5 +152,5 @@ test('client: Support chips, sign-off, Supports nav and page conventions', () =>
   assert.match(css, /\.support-signoff \{ margin-top: 1em;/); assert.match(css, /@media \(max-width: 640px\)/);
   assert.ok(fs.existsSync(path.join(root, 'migrations/sqlite/045_support.sql')));
   assert.ok(fs.existsSync(path.join(root, 'src/features/support/migrations/20261209190000_support.sql')));
-  assert.match(read('public/index.html'), /app\.js\?v=119/); assert.match(read('public/sw.js'), /v133-/);
+  assert.ok(Number((read('public/index.html').match(/app\.js\?v=(\d+)/) || [])[1]) >= 119); assert.ok(Number((read('public/sw.js').match(/VERSION = 'v(\d+)-/) || [])[1]) >= 133);
 });

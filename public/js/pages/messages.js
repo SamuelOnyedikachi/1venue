@@ -464,9 +464,9 @@ export async function mount(view, params) {
       : h('div', null, m.payload && m.payload.forwarded ? h('span', { class: 'msg-fwd' }, I('forward', 12), 'Forwarded') : null,
         m.replyTo ? quoteEl(m.replyTo) : null,
         m.text ? h('div', { class: 'msg-txt', html: linkify(m.text) }) : null,
+        attEl(m.attachment, m), m.kind === 'card' ? cardEl(m.payload) : null,
         // A Support reply written by a person: blank line, then their first name, small and muted, inside the bubble.
-        m.payload && m.payload.staff && m.payload.staff.firstName ? h('div', { class: 'support-signoff' }, m.payload.staff.firstName) : null,
-        attEl(m.attachment, m), m.kind === 'card' ? cardEl(m.payload) : null);
+        m.payload && m.payload.staff && m.payload.staff.firstName ? h('div', { class: 'support-signoff' }, m.payload.staff.firstName) : null);
     const reacts = m.reactions && m.reactions.length ? h('div', { class: 'msg-reacts' }, m.reactions.map((r) => h('button', { type: 'button', class: `msg-react${r.mine ? ' on' : ''}`, 'aria-label': `${r.emoji} ${r.count}`, onclick: () => react(m, r.emoji), disabled: !c.canSend }, `${r.emoji} ${r.count}`))) : null;
     // Ticks: delivered (grey) until the other person has replied in this chat AND read it (accent).
     const read = mine && c.type === 'dm' && c.peerReplied && c.peerReadId >= m.id;
@@ -1059,6 +1059,7 @@ export async function mount(view, params) {
   on('message', (m) => {
     reloadList();
     if (S.conv && Number(m.conversationId) === S.conv.id) {
+      if (/ from the 1venue team has joined this chat\.$/.test(m.message.text || '')) return; // retired notice (v120)
       const mine = m.message.fromUserId === state.user.id;
       if (!mine && S.conv.type === 'dm' && m.message.kind === 'text') S.conv.peerReplied = true;
       S.typing.delete(m.message.fromUserId); paintTyping(); upsert({ ...m.message, mine: m.message.mine || mine }, m.message.mine || mine); markRead();

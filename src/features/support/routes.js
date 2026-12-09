@@ -5,7 +5,7 @@
  * Staff (env admins + support_staff) only, enforced here and in service.requireStaff:
  *   GET  /api/support/items?status=open|pending|closed|chats|all&category=&range=today|7d|30d&from=YYYY-MM-DD&to=YYYY-MM-DD
  *   GET  /api/support/chats/:id               log, tickets, who responded
- *   POST /api/support/chats/:id/pickup | handback | reply { text } | ticket { category }
+ *   POST /api/support/chats/:id/pickup | handback | reply { text, attachment? } | ticket { category }
  *   POST /api/support/tickets/:id/assign | status { status: open|pending|closed }
  * Env admins only:
  *   GET /api/support/team   POST /api/support/team { username }   DELETE /api/support/team/:userId
@@ -33,7 +33,7 @@ module.exports = function routes(route, { requireUser, int }) {
   route('GET', '/api/support/chats/(\\d+)', async (ctx, [id]) => { await staff(ctx); return { chat: await svc.detail(int(id)) }; });
   route('POST', '/api/support/chats/(\\d+)/pickup', async (ctx, [id]) => ({ chat: await svc.pickUp(await staff(ctx), int(id)) }));
   route('POST', '/api/support/chats/(\\d+)/handback', async (ctx, [id]) => ({ chat: await svc.handBack(await staff(ctx), int(id)) }));
-  route('POST', '/api/support/chats/(\\d+)/reply', async (ctx, [id]) => { const u = await staff(ctx); return svc.reply(u, int(id), (await ctx.body()).text); });
+  route('POST', '/api/support/chats/(\\d+)/reply', async (ctx, [id]) => { const u = await staff(ctx); const b = await ctx.body(); return svc.reply(u, int(id), b.text, b.attachment || null); });
   route('POST', '/api/support/chats/(\\d+)/ticket', async (ctx, [id]) => { const u = await staff(ctx); return { chat: await svc.openTicketByStaff(u, int(id), (await ctx.body()).category) }; });
   route('POST', '/api/support/tickets/(\\d+)/assign', async (ctx, [id]) => ({ chat: await svc.assign(await staff(ctx), int(id)) }));
   route('POST', '/api/support/tickets/(\\d+)/status', async (ctx, [id]) => { const u = await staff(ctx); return { chat: await svc.setStatus(u, int(id), (await ctx.body()).status) }; });
